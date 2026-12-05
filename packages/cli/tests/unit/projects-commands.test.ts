@@ -7,7 +7,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { action_projects_create, build_projects_create_input } from "../../src/commands/projects";
+import {
+	action_projects_create,
+	build_projects_create_input,
+	validate_projects_create_options,
+} from "../../src/commands/projects";
+import { is_record } from "../../src/table";
 
 type ApiOk<T> = { ok: true; value: T };
 type ApiErr = { ok: false; error: { message: string; status_code?: number; code?: string } };
@@ -64,7 +69,12 @@ describe("build_projects_create_input", () => {
 		expect(input.visibility).toBe("PRIVATE");
 	});
 
-	test("without --private visibility stays omitted", () => {
+	test("--public maps to visibility PUBLIC (#183: DB default is PRIVATE)", () => {
+		const input = build_projects_create_input({ name: "x", public: true });
+		expect(input.visibility).toBe("PUBLIC");
+	});
+
+	test("without --private/--public visibility stays omitted", () => {
 		expect(build_projects_create_input({ name: "x" }).visibility).toBeUndefined();
 	});
 
@@ -72,6 +82,19 @@ describe("build_projects_create_input", () => {
 		const input = build_projects_create_input({ name: "x", description: "d", id: "custom-slug" });
 		expect(input.description).toBe("d");
 		expect(input.project_id).toBe("custom-slug");
+	});
+});
+
+describe("validate_projects_create_options", () => {
+	test("--private with --public is a usage error", () => {
+		const result = validate_projects_create_options({ name: "x", private: true, public: true });
+		expect(result.ok).toBe(false);
+		expect(result.ok ? "" : result.error).toContain("mutually exclusive");
+	});
+
+	test("either flag alone is fine", () => {
+		expect(validate_projects_create_options({ name: "x", private: true }).ok).toBe(true);
+		expect(validate_projects_create_options({ name: "x", public: true }).ok).toBe(true);
 	});
 });
 
@@ -107,5 +130,25 @@ describe("action_projects_create", () => {
 		await action_projects_create(() => client as never)({ name: "My Tool", id: "custom" });
 		const body = client.calls.filter((c) => c.kind === "upsert")[0].args[0] as Record<string, unknown>;
 		expect(body.project_id).toBe("custom");
+	});
+
+	test("--json prints the full created project as the only stdout output", async () => {
+		const client = build_fake_client();
+		await action_projects_create(() => client as never)({ name: "My Tool", json: true });
+		expect(log_buffer.length).toBe(1);
+		const parsed: unknown = JSON.parse(log_buffer[0]);
+		expect(is_record(parsed)).toBe(true);
+		if (is_record(parsed)) {
+			expect(parsed.id).toBe("project_new");
+			expect(parsed.project_id).toBe("my-tool");
+			expect(parsed.name).toBe("My Tool");
+		}
+		expect(log_buffer[0]).not.toContain("ID:");
+	});
+
+	test("--quiet prints only the created id", async () => {
+		const client = build_fake_client();
+		await action_projects_create(() => client as never)({ name: "My Tool", quiet: true });
+		expect(log_buffer).toEqual(["project_new"]);
 	});
 });

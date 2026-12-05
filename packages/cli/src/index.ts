@@ -3,7 +3,6 @@
 import { ApiClient, getTool } from "@devpad/api";
 import chalk from "chalk";
 import { Command } from "commander";
-import { Table } from "console-table-printer";
 import { register_admin_commands } from "./admin-commands";
 import { register_pipelines_commands } from "./commands/pipelines";
 import { action_projects_create } from "./commands/projects";
@@ -12,10 +11,26 @@ import { register_interface_commands } from "./interface-commands";
 import { register_plans_commands } from "./plans-commands";
 import { register_reviews_commands } from "./reviews-commands";
 import { register_signoff_commands } from "./signoff-commands";
+import { created_output_mode, print_created } from "./output";
 import { make_spinner as createSpinner } from "./printer";
+import {
+	api_key_row,
+	created_key_row,
+	goal_row,
+	history_row,
+	milestone_row,
+	print_table,
+	project_row,
+	tag_row,
+	task_row,
+	type RowProjection,
+	github_repo_row,
+	github_branch_row,
+} from "./table";
 import { resolve_owner_id, task_status_to_progress } from "./task-progress";
 import { parse_task_response } from "./task-response";
 import { type TaskUpdateOptions, build_task_update_input } from "./task-update";
+import { cli_version } from "./version";
 
 // Helper to get API client
 function getApiClient(): ApiClient {
@@ -47,17 +62,20 @@ function is_named_entity(value: unknown): value is NamedEntity {
 	return typeof value === "object" && value !== null && "name" in value && "id" in value;
 }
 
-async function formatOutput(data: unknown, format: string = "json") {
+/**
+ * #186: the table path can never receive raw API objects — every caller must
+ * supply an explicit per-command projection, and every projected cell is a
+ * string, so `[object Object]` is unrepresentable.
+ */
+async function formatOutput(data: unknown, format: string, project_row_fn: RowProjection) {
 	if (format === "json") {
 		const output = JSON.stringify(data, null, 2) + "\n";
 		const flushed = process.stdout.write(output);
 		if (!flushed) {
 			await new Promise<void>((resolve) => process.stdout.once("drain", resolve));
 		}
-	} else if (format === "table" && Array.isArray(data)) {
-		const table = new Table();
-		data.forEach((item: unknown) => table.addRow(item as Record<string, unknown>));
-		table.printTable();
+	} else if (format === "table") {
+		print_table(data, project_row_fn);
 	} else {
 		console.log(data);
 	}
@@ -65,7 +83,7 @@ async function formatOutput(data: unknown, format: string = "json") {
 
 const program = new Command();
 
-program.name("devpad").description("CLI for devpad project and task management").version("0.1.0");
+program.name("devpad").description("CLI for devpad project and task management").version(cli_version);
 
 // Projects command group
 const projects = program.command("projects").description("Manage projects");
@@ -84,7 +102,7 @@ projects
 			const client = getApiClient();
 			const result = await tool.execute(client, { private: options.private });
 			spinner.succeed("Projects fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, project_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch projects");
 			handleError(error);
@@ -106,7 +124,7 @@ projects
 			const input = idOrName.includes("-") ? { id: idOrName } : { name: idOrName };
 			const result = await tool.execute(client, input);
 			spinner.succeed("Project fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, project_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch project");
 			handleError(error);
@@ -118,8 +136,11 @@ projects
 	.description("Create a new project")
 	.requiredOption("-n, --name <name>", "Project name")
 	.option("-d, --description <description>", "Project description")
-	.option("--private", "Make project private", false)
+	.option("--private", "Make project private (the default visibility)", false)
+	.option("--public", "Make project public", false)
 	.option("--id <id>", "Project slug (defaults to the slugified name)")
+	.option("--json", "Print the full created project as JSON (only JSON on stdout)", false)
+	.option("--quiet", "Print only the created project's id", false)
 	.action(async (options) => {
 		await action_projects_create(getApiClient)(options);
 	});
@@ -161,7 +182,7 @@ projects
 			const client = getApiClient();
 			const result = await tool.execute(client, { project_id: id });
 			spinner.succeed("Project history fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, history_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch project history");
 			handleError(error);
@@ -189,7 +210,7 @@ tasks
 				tag_id: options.tag,
 			});
 			spinner.succeed("Tasks fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, task_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch tasks");
 			handleError(error);
@@ -209,7 +230,7 @@ tasks
 			const client = getApiClient();
 			const result = await tool.execute(client, { id });
 			spinner.succeed("Task fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, task_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch task");
 			handleError(error);
@@ -224,9 +245,14 @@ tasks
 	.option("-s, --summary <summary>", "Task summary")
 	.option("--priority <priority>", "Task priority (low|medium|high)", "medium")
 	.option("--status <status>", "Task status (todo|in_progress|done)", "todo")
+	.option("--json", "Print the full created task as JSON (only JSON on stdout)", false)
+	.option("--quiet", "Print only the created task's id", false)
 	.action(async (options) => {
 		const spinner = createSpinner("Creating task...").start();
 		try {
+			const mode = created_output_mode(options);
+			if (!mode.ok) throw new Error(mode.error);
+
 			const tool = getTool("devpad_tasks_upsert");
 			if (!tool) throw new Error("Tool not found");
 
@@ -242,7 +268,7 @@ tasks
 			});
 			const { task } = parse_task_response(result);
 			spinner.succeed(`Task "${task.title}" created`);
-			console.log(chalk.green(`ID: ${task.id}`));
+			print_created(mode.value, { id: task.id, object: result });
 		} catch (error) {
 			spinner.fail("Failed to create task");
 			handleError(error);
@@ -377,7 +403,7 @@ tasks
 			const client = getApiClient();
 			const result = await tool.execute(client, { task_id: id });
 			spinner.succeed("Task history fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, history_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch task history");
 			handleError(error);
@@ -403,7 +429,7 @@ milestones
 				project_id: options.project,
 			});
 			spinner.succeed("Milestones fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, milestone_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch milestones");
 			handleError(error);
@@ -418,9 +444,14 @@ milestones
 	.option("-d, --description <description>", "Milestone description")
 	.option("--target-time <time>", "Target completion time")
 	.option("--target-version <version>", "Target version")
+	.option("--json", "Print the full created milestone as JSON (only JSON on stdout)", false)
+	.option("--quiet", "Print only the created milestone's id", false)
 	.action(async (options) => {
 		const spinner = createSpinner("Creating milestone...").start();
 		try {
+			const mode = created_output_mode(options);
+			if (!mode.ok) throw new Error(mode.error);
+
 			const tool = getTool("devpad_milestones_upsert");
 			if (!tool) throw new Error("Tool not found");
 
@@ -434,7 +465,7 @@ milestones
 			});
 			if (!is_named_entity(result)) throw new Error("Unexpected response from tool");
 			spinner.succeed(`Milestone "${result.name}" created`);
-			console.log(chalk.green(`ID: ${result.id}`));
+			print_created(mode.value, { id: result.id, object: result });
 		} catch (error) {
 			spinner.fail("Failed to create milestone");
 			handleError(error);
@@ -457,7 +488,7 @@ goals
 			const client = getApiClient();
 			const result = await tool.execute(client, {});
 			spinner.succeed("Goals fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, goal_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch goals");
 			handleError(error);
@@ -471,9 +502,14 @@ goals
 	.requiredOption("-m, --milestone <id>", "Milestone ID")
 	.option("-d, --description <description>", "Goal description")
 	.option("--target-time <time>", "Target completion time")
+	.option("--json", "Print the full created goal as JSON (only JSON on stdout)", false)
+	.option("--quiet", "Print only the created goal's id", false)
 	.action(async (options) => {
 		const spinner = createSpinner("Creating goal...").start();
 		try {
+			const mode = created_output_mode(options);
+			if (!mode.ok) throw new Error(mode.error);
+
 			const tool = getTool("devpad_goals_upsert");
 			if (!tool) throw new Error("Tool not found");
 
@@ -486,7 +522,7 @@ goals
 			});
 			if (!is_named_entity(result)) throw new Error("Unexpected response from tool");
 			spinner.succeed(`Goal "${result.name}" created`);
-			console.log(chalk.green(`ID: ${result.id}`));
+			print_created(mode.value, { id: result.id, object: result });
 		} catch (error) {
 			spinner.fail("Failed to create goal");
 			handleError(error);
@@ -509,7 +545,7 @@ tags
 			const client = getApiClient();
 			const result = await tool.execute(client, {});
 			spinner.succeed("Tags fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, tag_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch tags");
 			handleError(error);
@@ -532,7 +568,7 @@ github
 			const client = getApiClient();
 			const result = await tool.execute(client, {});
 			spinner.succeed("Repositories fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, github_repo_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch repositories");
 			handleError(error);
@@ -552,7 +588,7 @@ github
 			const client = getApiClient();
 			const result = await tool.execute(client, { owner, repo });
 			spinner.succeed("Branches fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, github_branch_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch branches");
 			handleError(error);
@@ -573,7 +609,7 @@ keysCmd
 			const result = await client.auth.keys.list();
 			if (!result.ok) throw new Error(result.error.message);
 			spinner.succeed("API keys fetched");
-			await formatOutput(result.value, options.format);
+			await formatOutput(result.value, options.format, api_key_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch API keys");
 			handleError(error);
@@ -587,9 +623,14 @@ keysCmd
 	.option("-s, --scope <scope>", "Key scope (devpad|blog|media|pulse|all)", "devpad")
 	.option("-p, --project <id>", "Scope this key to a single project (least privilege — omit for an all-projects key)")
 	.option("-f, --format <format>", "Output format (json|table)", "json")
+	.option("--json", "Print the full created key response as JSON (only JSON on stdout)", false)
+	.option("--quiet", "Print only the created key's id", false)
 	.action(async (options) => {
 		const spinner = createSpinner("Creating API key...").start();
 		try {
+			const mode = created_output_mode(options);
+			if (!mode.ok) throw new Error(mode.error);
+
 			const client = getApiClient();
 			const result = await client.auth.keys.create({
 				name: options.name,
@@ -598,7 +639,11 @@ keysCmd
 			});
 			if (!result.ok) throw new Error(result.error.message);
 			spinner.succeed("API key created — save the raw key now, it won't be shown again");
-			await formatOutput(result.value, options.format);
+			if (mode.value === "quiet") {
+				print_created("quiet", { id: result.value.key.key.id, object: result.value });
+				return;
+			}
+			await formatOutput(result.value, mode.value === "json" ? "json" : options.format, created_key_row);
 		} catch (error) {
 			spinner.fail("Failed to create API key");
 			handleError(error);
@@ -637,7 +682,7 @@ user
 			const client = getApiClient();
 			const result = await tool.execute(client, {});
 			spinner.succeed("User history fetched");
-			await formatOutput(result, options.format);
+			await formatOutput(result, options.format, history_row);
 		} catch (error) {
 			spinner.fail("Failed to fetch user history");
 			handleError(error);
