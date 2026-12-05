@@ -77,7 +77,7 @@ const full_bindings = [
 const cf_type_for: Record<string, string> = {
 	var: "plain_text",
 	secret: "secret_text",
-	secrets_store: "secret_key",
+	secrets_store: "secrets_store_secret",
 	d1: "d1",
 	r2: "r2_bucket",
 	do: "durable_object_namespace",

@@ -290,6 +290,7 @@ const kind_matches = (cf_type: string, kind: ContractKind): boolean => {
 			return kind === "var";
 		case "secret_text":
 		case "secret_key":
+		case "secrets_store_secret":
 			return kind === "secret" || kind === "secrets_store";
 		case "d1":
 			return kind === "d1";
