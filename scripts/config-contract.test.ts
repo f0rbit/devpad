@@ -138,6 +138,13 @@ describe("preflight main", () => {
 		expect(violations_of(result)).toEqual([]);
 	});
 
+	test("a var declared only at top level does NOT satisfy preview", () => {
+		const [head, preview_tail] = real_toml.split("[env.preview.vars]");
+		const stripped = `${head}[env.preview.vars]${strip_var(preview_tail, "PULSE_API_BASE")}`;
+		const result = preflight({ worker: "main", env: "preview", wrangler_toml: stripped });
+		expect(has_violation(violations_of(result), "missing_required", "PULSE_API_BASE")).toBe(true);
+	});
+
 	test("a binding declared under the wrong section kind fails with kind_mismatch", () => {
 		const mismatched = `${real_toml}\n[[r2_buckets]]\nbinding = "DB"\n`;
 		const result = preflight({ worker: "main", env: "production", wrangler_toml: mismatched });

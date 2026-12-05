@@ -96,11 +96,11 @@ export const production_env_schema = z.object({
 export const preview_env_schema = z.object({
 	ENVIRONMENT: z.literal("preview"),
 
-	// vars ([env.preview.vars] in wrangler.toml). PIPELINES_API_BASE inherits
-	// from the top-level [vars] — wrangler merges vars per environment — and
-	// that is tolerated: the pipelines proxy stays degraded (503
+	// vars ([env.preview.vars] in wrangler.toml). wrangler does NOT inherit top-level
+	// [vars] into preview, so PIPELINES_API_BASE is absent there. It stays
+	// optional (harmless if declared): the pipelines proxy is degraded (503
 	// pipelines_unreachable) without the production-only PIPELINES_TOKEN
-	// secret, which is exactly the designed staging behaviour.
+	// secret either way, which is the designed staging behaviour.
 	API_URL: url_string,
 	FRONTEND_URL: url_string,
 	PULSE_API_BASE: url_string,

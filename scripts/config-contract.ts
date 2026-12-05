@@ -4,10 +4,9 @@
  * `preflight` — BEFORE a deploy, check that every binding the env-schema
  * requires for the target environment is declared in the IaC source:
  * - main: `wrangler.toml` — top-level sections for production,
- *   `[env.preview.*]` sections for preview. Vars inherit from top-level
- *   `[vars]` (wrangler merges vars per environment); binding arrays
- *   (d1/r2/queues/services) do NOT inherit (3.1a verified), so every
- *   preview binding must be declared under `[env.preview.*]` explicitly.
+ *   `[env.preview.*]` sections for preview. Neither vars nor binding arrays
+ *   (d1/r2/queues/services) inherit from the top level, so every preview
+ *   var and binding must be declared under `[env.preview.*]` explicitly.
  * - orchestrator: `packages/pipelines/infra.ts`'s `bindings` object keys
  *   (infra.ts's typed `Bindings` enforces kinds at compile time, so the
  *   static check is name presence only).
@@ -152,16 +151,17 @@ const TOML_BINDING_SECTIONS: ReadonlyArray<{ path: readonly string[]; kind: Work
 ];
 
 /**
- * Declared names in a wrangler.toml, keyed by kind. Preview merges
- * top-level `[vars]` (wrangler inherits vars per environment) but reads
- * binding arrays from `[env.preview.*]` ONLY.
+ * Declared names in a wrangler.toml, keyed by kind. Preview reads vars and
+ * binding arrays from `[env.preview.*]` ONLY — wrangler does NOT inherit
+ * top-level `[vars]` into a named environment (verified via the CF API).
  */
 const declared_from_toml = (root: TomlTable, env: "production" | "preview"): Map<string, ContractKind> => {
 	const declared = new Map<string, ContractKind>();
 	const preview_scope = preview_scope_of(root);
 	const top_vars = is_record(root.vars) ? root.vars : {};
 	const env_vars = preview_scope && is_record(preview_scope.vars) ? preview_scope.vars : {};
-	for (const name of Object.keys({ ...top_vars, ...env_vars })) declared.set(name, "var");
+	const vars = env === "preview" ? env_vars : top_vars;
+	for (const name of Object.keys(vars)) declared.set(name, "var");
 	const sections = env === "preview" ? preview_scope : null;
 	for (const { path, kind } of TOML_BINDING_SECTIONS) {
 		for (const section of as_records(table_at(sections ?? root, path))) {
@@ -175,7 +175,7 @@ const environment_value_of = (root: TomlTable, env: "production" | "preview"): s
 	const top_vars = is_record(root.vars) ? root.vars : {};
 	const preview_scope = preview_scope_of(root);
 	const env_vars = preview_scope && is_record(preview_scope.vars) ? preview_scope.vars : {};
-	const value = env === "production" ? top_vars.ENVIRONMENT : { ...top_vars, ...env_vars }.ENVIRONMENT;
+	const value = env === "production" ? top_vars.ENVIRONMENT : env_vars.ENVIRONMENT;
 	return typeof value === "string" ? value : undefined;
 };
 
