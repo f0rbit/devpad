@@ -280,6 +280,9 @@ export const build_routes_deps_from_env = (env: PipelineEnv, verify_session?: Se
 		auth,
 		pulse: pulse_lite,
 		oidc: oidc_deps,
+		// Task 3.5: vault's CloudflareVault entrypoint backs
+		// `GET /ops/exceptions`. Optional — unbound → 503 `vault_unbound`.
+		ops: { vault: env.CLOUDFLARE },
 	};
 };
 

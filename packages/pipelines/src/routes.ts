@@ -87,7 +87,9 @@ import {
 } from "@devpad/schema/pipelines";
 import type { AuthError, AuthIdentity } from "./auth";
 import { apply_check_session } from "./check-session-route";
+import type { CloudflareVaultBinding } from "./bindings";
 import type { DoRouter } from "./do-router";
+import { apply_ops_exceptions } from "./ops-exceptions-route";
 import { validate_env } from "./env-schema";
 import { is_record, read_json } from "./record";
 
@@ -306,6 +308,11 @@ export type RoutesDeps = {
 	// session tokens. Absent on minimal test setups; the route returns
 	// 503 `auth_unavailable` in that case.
 	oidc?: OidcDeps;
+	// Optional: task 3.5 — `GET /ops/exceptions` deps. `vault` is vault's
+	// `CloudflareVault` entrypoint (absent → 503 `vault_unbound`); `now`
+	// is an injectable clock for the 24h `since` window (tests pin it;
+	// production defaults to the real one).
+	ops?: { vault?: CloudflareVaultBinding; now?: () => Date };
 };
 
 type AppCtx<Env extends object> = { Bindings: Env; Variables: { deps: RoutesDeps } };
@@ -1118,6 +1125,13 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 	// minting a read-only `check:read` session for local `check` runs.
 	// Handler lives in `check-session-route.ts`.
 	app.post("/auth/check-session", async (c) => apply_check_session(c.req.raw, c.get("deps")));
+
+	// Ops surface (verification-hardening 3.5): Workers exceptions since
+	// deploy, queried through vault's `CloudflareVault` entrypoint.
+	// Admin bearer or a `check:read` session; the vault identity is
+	// derived from the verified caller. Handler lives in
+	// `ops-exceptions-route.ts`.
+	app.get("/ops/exceptions", (c) => apply_ops_exceptions(c.req.raw, c.get("deps")));
 
 	// ─── OIDC trust-policy routes (admin-only) ──────────────────────
 	//
