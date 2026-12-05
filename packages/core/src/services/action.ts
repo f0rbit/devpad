@@ -33,6 +33,7 @@ export async function getActions(
 		? await db
 				.select()
 				.from(action)
+				// inarray-small: filter is the fixed ActionType enum (≤ a dozen literals)
 				.where(and(eq(action.owner_id, user_id), inArray(action.type, filter)))
 		: await db.select().from(action).where(eq(action.owner_id, user_id));
 

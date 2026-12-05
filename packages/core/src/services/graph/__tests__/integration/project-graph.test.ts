@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { Database as BunSqlite } from "bun:sqlite";
 import type { Database } from "@devpad/schema/database/types";
+import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
 import { add_link } from "../../graph.js";
 import { PROJECT_GRAPH_TASK_CAP, project_graph } from "../../project-graph.js";
 import { refresh_rollup_chain } from "../../rollup.js";
@@ -96,5 +98,57 @@ describe("project_graph", () => {
 		expect(result.ok).toBe(false);
 		if (result.ok) return;
 		expect(result.error.kind).toBe("project_graph_capped");
+	});
+});
+
+const count_placeholders = (sql: string): number => sql.split("?").length - 1;
+
+describe("project_graph D1 param budget", () => {
+	// bun:sqlite's own variable limit is far above D1's 100, so the ONLY way to
+	// prove the chunking is to count the `?` placeholders of every prepared
+	// statement. bun:sqlite keeps `prepare` on the prototype; the defineProperty
+	// shadow adds a counting own-property WITHOUT a cast (a Proxy over the
+	// native object risks breaking native-receiver checks on the other methods).
+	const create_counting_db = (): { counting_db: Database; counts: number[]; max_params: () => number } => {
+		const sqlite = new BunSqlite(":memory:");
+		migrateBunDatabase(sqlite);
+		const counts: number[] = [];
+		const raw_prepare = sqlite.prepare;
+		Object.defineProperty(sqlite, "prepare", {
+			value: (sql: string) => {
+				counts.push(count_placeholders(sql));
+				return raw_prepare.call(sqlite, sql);
+			},
+		});
+		return { counting_db: createBunDatabase(sqlite), counts, max_params: () => Math.max(0, ...counts) };
+	};
+
+	test("150 tasks + links: everything returns and every statement stays ≤100 bound params", async () => {
+		const { counting_db, counts, max_params } = create_counting_db();
+		const owner = await seed_user(counting_db);
+		const project = await seed_project(counting_db, owner.id);
+		const task_ids: string[] = [];
+		for (let i = 0; i < 150; i++) {
+			const seeded = await seed_task(counting_db, owner.id, { project_id: project.id });
+			task_ids.push(seeded.id);
+		}
+		for (let i = 0; i + 1 < task_ids.length; i++) {
+			await add_link(counting_db, { src_id: task_ids[i], dst_id: task_ids[i + 1], kind: "relates_to" });
+		}
+
+		counts.length = 0;
+		const result = await project_graph(counting_db, { project_id: project.id, owner_id: owner.id });
+
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.tasks).toHaveLength(150);
+		// the i -> i+1 chain: every link has both ends inside the task set
+		expect(result.value.links).toHaveLength(149);
+
+		// D1's hard cap is 100 bound params per statement; the link chunks bind
+		// 98 ids + 1 fixed param and the rollup chunks bind 99 — all ≤100, and
+		// at least one statement is big enough to prove chunking happened.
+		expect(max_params()).toBeLessThanOrEqual(100);
+		expect(counts.some((count) => count >= 90)).toBe(true);
 	});
 });

@@ -77,6 +77,11 @@ export const PROJECT_SKIP: readonly { template: string; reason: string }[] = [
 		template: "/project/:project/tasks/create",
 		reason: "SSR reads the project map and tags, outside the check principal's route allowlist",
 	},
+	{
+		template: "/project/:project/tasks/update",
+		reason:
+			"SSR reads scan updates (GET /projects/:id/updates), outside the check principal's route allowlist — the expected denial surfaced as an ERROR-level Workers Logs row on every check run",
+	},
 ];
 
 const renderable_static = (template: string): string | null => {

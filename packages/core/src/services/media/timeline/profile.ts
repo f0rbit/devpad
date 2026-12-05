@@ -14,7 +14,8 @@ import {
 } from "@devpad/schema/media";
 import type { Backend } from "@f0rbit/corpus";
 import { ok, type Result } from "@f0rbit/corpus";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { batchedQuery } from "../../batch.js";
 import { createLogger } from "../../../utils/logger";
 import type { Database } from "../db";
 import { groupByDate, groupCommits } from "./grouping";
@@ -206,14 +207,23 @@ const buildAccountIdMap = (items: TimelineItem[], accountsByPlatform: Map<Platfo
 const loadAccountsForIds = async (db: Database, accountIds: string[]): Promise<AccountInfo[]> => {
 	if (accountIds.length === 0) return [];
 
-	return db
-		.select({
-			id: accounts.id,
-			platform: accounts.platform,
-			platform_user_id: accounts.platform_user_id,
-		})
-		.from(accounts)
-		.where(and(inArray(accounts.id, accountIds), eq(accounts.is_active, true)));
+	// Chunked (1 fixed param on top of the id chunk: eq is_active) — the saved
+	// profile's account list is user-configured and unbounded in principle.
+	const rows = await batchedQuery(
+		accountIds,
+		(condition) =>
+			db
+				.select({
+					id: accounts.id,
+					platform: accounts.platform,
+					platform_user_id: accounts.platform_user_id,
+				})
+				.from(accounts)
+				.where(and(condition, eq(accounts.is_active, true))),
+		accounts.id,
+		1,
+	);
+	return rows;
 };
 
 const groupAccountsByPlatform = (accountList: AccountInfo[]): Map<Platform, AccountInfo[]> => {

@@ -117,12 +117,14 @@ export async function getTasksByTag(db: Database, tag_id: string): Promise<Resul
 	if (task_ids.length === 0) return ok([]);
 
 	if (task_ids.length <= D1_PARAM_LIMIT) {
+		// inarray-small: bounded by the D1_PARAM_LIMIT guard above
 		return fetchTasksWithDetails(db, [inArray(task.id, task_ids)]);
 	}
 
 	const all_tasks: Task[] = [];
 	for (let i = 0; i < task_ids.length; i += D1_PARAM_LIMIT) {
 		const chunk = task_ids.slice(i, i + D1_PARAM_LIMIT);
+		// inarray-small: manually chunked at D1_PARAM_LIMIT above
 		const result = await fetchTasksWithDetails(db, [inArray(task.id, chunk)]);
 		if (!result.ok) return result;
 		all_tasks.push(...result.value);
@@ -197,6 +199,7 @@ async function upsertTaskTags(db: Database, task_id: string, tags: string[]): Pr
 	const delete_tags = current.filter((id) => !tags.includes(id));
 
 	if (delete_tags.length > 0) {
+		// inarray-small: the tag diff of ONE task (tags per task is a UI-bounded handful)
 		await db.delete(task_tag).where(and(eq(task_tag.task_id, task_id), inArray(task_tag.tag_id, delete_tags)));
 	}
 

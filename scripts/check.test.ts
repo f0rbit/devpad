@@ -28,12 +28,17 @@ const base_page_files = [
 	page("project/[project_id]/overview.astro", "Astro.redirect"),
 ];
 
+const healthy_canvas = "<article data-canvas-node></article><article data-canvas-node></article>";
+
 const healthy_pages = {
-	"/project/devpad": "<html>canvas</html>",
+	"/project/devpad": `<html>${healthy_canvas}</html>`,
 	"/project/devpad/pulse": "<html>tabs</html>",
 	"/project/devpad/overview": "<html>ignored</html>",
 	"/docs": "<html>docs</html>",
 };
+
+/** Two tasks the API reports — matching the two SSR-rendered canvas nodes above. */
+const TWO_TASKS = [{ id: "task_1" }, { id: "task_2" }];
 
 type Call = { method: string; url: string; headers: Headers; init?: RequestInit };
 
@@ -44,6 +49,8 @@ const build_fetch = (options: {
 	pages?: Record<string, string>;
 	page_status?: (path: string) => number;
 	projects_status?: number;
+	tasks?: unknown[];
+	tasks_status?: number;
 	exceptions?: { status: number; body: unknown };
 	cancel_status?: number;
 	packages_status?: number;
@@ -60,6 +67,10 @@ const build_fetch = (options: {
 		if (method === "GET" && url.host === "main.example" && url.pathname === "/api/v1/projects") {
 			const status = options.projects_status ?? 200;
 			return Promise.resolve(respond(status, status === 200 ? project_row : { error: "not_found" }));
+		}
+		if (method === "GET" && url.host === "main.example" && url.pathname === "/api/v1/tasks") {
+			const status = options.tasks_status ?? 200;
+			return Promise.resolve(respond(status, status === 200 ? (options.tasks ?? TWO_TASKS) : { error: "not_found" }));
 		}
 		if (
 			method === "GET" &&
@@ -182,6 +193,43 @@ describe("run_checks", () => {
 		const preview = await rows_of({ target: "preview", environment: "preview" }, { pages: degraded_pages });
 		expect(failures(preview).some((row) => row.detail.includes("pipeline-degraded"))).toBe(false);
 		expect(preview.some((row) => row.probe === "pipeline-degraded" && row.ok)).toBe(true);
+	});
+
+	test("fails when the canvas home renders canvas-degraded", async () => {
+		const rows = await rows_of(
+			{},
+			{
+				pages: {
+					...healthy_pages,
+					"/project/devpad": `<html><div data-testid="canvas-degraded"></div></html>`,
+				},
+			},
+		);
+		const failed = failures(rows).find((row) => row.detail.includes("canvas-degraded"));
+		expect(failed?.probe).toBe("page /project/devpad");
+	});
+
+	test("fails when the canvas renders zero nodes for a project the API reports tasks for", async () => {
+		const rows = await rows_of(
+			{},
+			{
+				pages: { ...healthy_pages, "/project/devpad": "<html>silently empty</html>" },
+			},
+		);
+		const failed = failures(rows).find((row) => row.probe === "canvas devpad");
+		expect(failed?.detail).toContain("0 nodes for 2 task(s)");
+	});
+
+	test("canvas probe passes when the project legitimately has no tasks", async () => {
+		const rows = await rows_of({}, { pages: { ...healthy_pages, "/project/devpad": "<html>empty</html>" }, tasks: [] });
+		expect(failures(rows).some((row) => row.probe === "canvas devpad")).toBe(false);
+		expect(rows.find((row) => row.probe === "canvas devpad")?.detail).toContain("0 canvas node(s) for 0 task(s)");
+	});
+
+	test("canvas probe fails (never passes vacuously) when the task-count read fails", async () => {
+		const rows = await rows_of({}, { pages: healthy_pages, tasks_status: 500 });
+		const failed = failures(rows).find((row) => row.probe === "canvas devpad");
+		expect(failed?.detail).toContain("task count read failed");
 	});
 
 	test("accepts an expected redirect and rejects an unexpected one", async () => {

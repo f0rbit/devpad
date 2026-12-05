@@ -350,6 +350,7 @@ export const createPostService = ({ db, corpus }: Deps) => {
 
 		if (params.category) {
 			const categoryNames = await getCategoryWithDescendants(db, userId, params.category);
+			// inarray-small: category descendants — bounded by the user's blog category tree; the WHERE feeds a paginated query, so per-chunk re-queries would break pagination semantics
 			conditions.push(inArray(posts.category, categoryNames));
 		}
 
@@ -364,6 +365,7 @@ export const createPostService = ({ db, corpus }: Deps) => {
 			}
 
 			conditions.push(
+				// inarray-small: posts linked to ONE project — blog-scale, bounded by that project's post links; feeds the same paginated WHERE as above
 				inArray(
 					posts.id,
 					projectPostIds.map((p) => p.post_id),

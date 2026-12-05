@@ -219,11 +219,21 @@ const visible_package_ids = async (c: Context<AppContext>): Promise<Set<string>>
 	const project_rows = await db.select({ id: project.id }).from(project).where(eq(project.owner_id, user.id));
 	const project_ids = project_rows.map((p) => p.id);
 
+	// A user's project count is unbounded (D1 caps 100 bound params), so the
+	// owned set filters via a SUBQUERY instead of an inArray literal list.
 	const owned_where =
 		project_ids.length > 0
-			? or(eq(pipeline_package.owner_id, user.id), inArray(pipeline_package.project_id, project_ids))
+			? or(
+					eq(pipeline_package.owner_id, user.id),
+					inArray(
+						pipeline_package.project_id,
+						db.select({ id: project.id }).from(project).where(eq(project.owner_id, user.id)),
+					),
+				)
 			: eq(pipeline_package.owner_id, user.id);
 	const scope = project_scope_of(c);
+	// inarray-small: `scope` is a scoped key's single project or the check
+	// principal's ≤2-entry allowlist — never larger by construction.
 	const where = scope === null ? owned_where : and(inArray(pipeline_package.project_id, [...scope]), owned_where);
 	const rows = await db.select({ id: pipeline_package.id }).from(pipeline_package).where(where);
 	return new Set(rows.map((row) => row.id));

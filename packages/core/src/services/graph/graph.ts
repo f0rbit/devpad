@@ -3,6 +3,7 @@ import { GRAPH_CHILDREN_CAP, GRAPH_DEPTH_CAP, task, task_link } from "@devpad/sc
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
+import { batchedQuery } from "../batch.js";
 import type { DatabaseError } from "../errors.js";
 import { errors, type ServiceError } from "../errors.js";
 import { type EmitEventInput, write_with_event } from "./outbox.js";
@@ -372,10 +373,30 @@ export async function near(db: Database, id: string, depth: number = 2): Promise
 
 	for (let hop = 0; hop < capped_depth && frontier.size > 0; hop++) {
 		const frontier_ids = [...frontier];
-		const rows = await db
-			.select()
-			.from(task_link)
-			.where(and(not_deleted, or(inArray(task_link.src_id, frontier_ids), inArray(task_link.dst_id, frontier_ids))));
+		// Chunked BFS hop: a frontier on a densely linked graph can exceed the
+		// D1 param budget. Each statement binds 1 (not_deleted) + chunk (src)
+		// + chunk (dst) params, so the chunk size is 49 (reserved 50).
+		const rows = await batchedQuery(
+			frontier_ids,
+			(condition, chunk) =>
+				db
+					.select()
+					.from(task_link)
+					.where(
+						and(
+							not_deleted,
+							or(
+								condition,
+								inArray(
+									task_link.dst_id,
+									chunk.filter((value): value is string => typeof value === "string"),
+								),
+							),
+						),
+					),
+			task_link.src_id,
+			50,
+		);
 
 		const next_frontier = new Set<string>();
 		for (const link of rows) {
@@ -388,10 +409,17 @@ export async function near(db: Database, id: string, depth: number = 2): Promise
 	}
 
 	const links = [...link_by_id.values()];
-	const tasks = await db
-		.select()
-		.from(task)
-		.where(and(eq(task.deleted, false), inArray(task.id, [...seen_ids])));
+	// Chunked: the visited set is unbounded across hops (1 fixed param on top).
+	const tasks = await batchedQuery(
+		[...seen_ids],
+		(condition) =>
+			db
+				.select()
+				.from(task)
+				.where(and(eq(task.deleted, false), condition)),
+		task.id,
+		1,
+	);
 
 	return ok({ links, tasks });
 }
@@ -410,10 +438,17 @@ export async function blocks_edges_among(
 ): Promise<Result<{ src_id: string; dst_id: string }[], ServiceError>> {
 	if (ids.length === 0) return ok([]);
 	const id_set = new Set(ids);
-	const rows = await db
-		.select({ src_id: task_link.src_id, dst_id: task_link.dst_id })
-		.from(task_link)
-		.where(and(inArray(task_link.src_id, ids), eq(task_link.kind, "blocks"), eq(task_link.deleted, false)));
+	// Chunked (2 fixed params on top of the id chunk: kind + deleted).
+	const rows = await batchedQuery(
+		ids,
+		(condition) =>
+			db
+				.select({ src_id: task_link.src_id, dst_id: task_link.dst_id })
+				.from(task_link)
+				.where(and(condition, eq(task_link.kind, "blocks"), eq(task_link.deleted, false))),
+		task_link.src_id,
+		2,
+	);
 	const edges = rows.flatMap((r) => (r.dst_id && id_set.has(r.dst_id) ? [{ src_id: r.src_id, dst_id: r.dst_id }] : []));
 	return ok(edges);
 }

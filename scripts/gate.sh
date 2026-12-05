@@ -33,6 +33,9 @@ DATABASE_FILE=./test.db NODE_ENV=test bun run test:unit
 echo "Checking island boundaries..."
 bun scripts/check-island-boundaries.ts
 
+echo "Checking inArray batching (D1 100-param limit)..."
+bun scripts/check-inarray-batched.ts
+
 echo "Running script tests..."
 bun run test:scripts
 
