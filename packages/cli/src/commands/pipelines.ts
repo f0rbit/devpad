@@ -42,6 +42,7 @@ import {
 	type OrchestratorHttpInput,
 	resolve_runs_start_flags,
 } from "../pipelines-verify";
+import { created_output_mode, print_created } from "../output";
 import { fail_with, make_spinner, print_next_steps as print_next_steps_shared } from "../printer";
 import { type ScaffolderError, scaffold_package } from "../scaffolder/index";
 import type { DefaultGateKind, RolloutMode } from "../scaffolder/types";
@@ -1042,6 +1043,8 @@ export type PackagesCreateOptions = {
 	ownerId?: string;
 	project?: string;
 	repoUrl?: string;
+	json?: boolean;
+	quiet?: boolean;
 };
 
 export const action_packages_create =
@@ -1052,6 +1055,8 @@ export const action_packages_create =
 			console.error(chalk.red("error: positional <name> (or --name) is required"));
 			process.exit(1);
 		}
+		const mode = created_output_mode(options);
+		if (!mode.ok) return fail_with(make_spinner("").start(), mode.error);
 		const spinner = make_spinner(`Registering ${name}...`).start();
 		const client = client_factory();
 
@@ -1074,10 +1079,15 @@ export const action_packages_create =
 		});
 		if (!result.ok) return fail_with(spinner, result.error.message);
 		spinner.succeed(`registered ${result.value.id}`);
-		console.log(chalk.green(`  id:         ${result.value.id}`));
-		console.log(`  name:       ${result.value.name}`);
-		console.log(`  project_id: ${result.value.project_id ?? "(unlinked)"}`);
-		console.log(`  repo_url:   ${result.value.repo_url ?? "(none)"}`);
+		print_created(mode.value, {
+			id: result.value.id,
+			object: result.value,
+			details: [
+				`name: ${result.value.name}`,
+				`project_id: ${result.value.project_id ?? "(unlinked)"}`,
+				`repo_url: ${result.value.repo_url ?? "(none)"}`,
+			],
+		});
 	};
 
 export type PackagesUpdateOptions = {
@@ -1227,11 +1237,15 @@ export type OidcTrustAddOptions = {
 	refs?: string;
 	environments?: string;
 	ttl?: string;
+	json?: boolean;
+	quiet?: boolean;
 };
 
 export const action_oidc_trust_add =
 	(client_factory: ClientFactory) =>
 	async (options: OidcTrustAddOptions): Promise<void> => {
+		const mode = created_output_mode(options);
+		if (!mode.ok) return fail_with(make_spinner("").start(), mode.error);
 		const client = client_factory();
 
 		const owner_id = options.ownerId ?? (await resolve_owner_id(client));
@@ -1282,12 +1296,17 @@ export const action_oidc_trust_add =
 		});
 		if (!result.ok) return fail_with(spinner, result.error.message);
 		spinner.succeed(`created ${result.value.id}`);
-		console.log(chalk.green(`  id:           ${result.value.id}`));
-		console.log(`  github_owner: ${result.value.github_owner}`);
-		console.log(`  repo_pattern: ${result.value.repo_pattern}`);
-		console.log(`  aud:          ${result.value.expected_audience}`);
-		console.log(`  actions:      ${result.value.allowed_actions.join(",")}`);
-		console.log(`  ttl:          ${String(result.value.session_ttl_seconds)}s`);
+		print_created(mode.value, {
+			id: result.value.id,
+			object: result.value,
+			details: [
+				`github_owner: ${result.value.github_owner}`,
+				`repo_pattern: ${result.value.repo_pattern}`,
+				`aud: ${result.value.expected_audience}`,
+				`actions: ${result.value.allowed_actions.join(",")}`,
+				`ttl: ${String(result.value.session_ttl_seconds)}s`,
+			],
+		});
 	};
 
 export type OidcTrustRemoveOptions = {
@@ -1390,11 +1409,15 @@ export type AnalysisTemplatesCreateOptions = {
 	ownerId?: string;
 	thresholdFile?: string;
 	windowMs?: string;
+	json?: boolean;
+	quiet?: boolean;
 };
 
 export const action_analysis_templates_create =
 	(client_factory: ClientFactory) =>
 	async (options: AnalysisTemplatesCreateOptions): Promise<void> => {
+		const mode = created_output_mode(options);
+		if (!mode.ok) return fail_with(make_spinner("").start(), mode.error);
 		const spinner = make_spinner("Creating analysis template...").start();
 		const client = client_factory();
 
@@ -1423,9 +1446,11 @@ export const action_analysis_templates_create =
 		});
 		if (!result.ok) return fail_with(spinner, result.error.message);
 		spinner.succeed(`created ${result.value.id}`);
-		console.log(chalk.green(`  id:         ${result.value.id}`));
-		console.log(`  name:       ${result.value.name}`);
-		console.log(`  window_ms:  ${String(result.value.window_ms)}`);
+		print_created(mode.value, {
+			id: result.value.id,
+			object: result.value,
+			details: [`name: ${result.value.name}`, `window_ms: ${String(result.value.window_ms)}`],
+		});
 	};
 
 export type AnalysisTemplatesUpdateOptions = {
@@ -1800,6 +1825,8 @@ export const register_pipelines_commands = (
 		.option("--owner-id <id>", "Owner user id (defaults to current session)")
 		.option("--project <id-or-slug>", "Link to devpad project (accepts project_id or internal id)")
 		.option("--repo-url <url>", "Optional git repo URL")
+		.option("--json", "Print the created package as JSON (only stdout output)")
+		.option("--quiet", "Print only the created id")
 		.action(action_packages_create(client_factory));
 
 	packages
@@ -1843,6 +1870,8 @@ export const register_pipelines_commands = (
 		.option("--refs <list>", "Comma-separated allowed refs (default: any)")
 		.option("--environments <list>", "Comma-separated allowed environments (default: any)")
 		.option("--ttl <seconds>", "Session token TTL in seconds (default: 900)")
+		.option("--json", "Print the created policy as JSON (only stdout output)")
+		.option("--quiet", "Print only the created id")
 		.action(action_oidc_trust_add(client_factory));
 
 	oidc_trust
@@ -1877,6 +1906,8 @@ export const register_pipelines_commands = (
 		.option("--owner-id <id>", "Owner user id (defaults to current session)")
 		.requiredOption("--threshold-file <path>", "Path to a UTF-8 file containing the threshold DSL")
 		.option("--window-ms <ms>", "Analysis window in milliseconds (default: 600000)")
+		.option("--json", "Print the created template as JSON (only stdout output)")
+		.option("--quiet", "Print only the created id")
 		.action(action_analysis_templates_create(client_factory));
 
 	analysis_templates

@@ -403,6 +403,7 @@ export default define_lint_config({
 			files: [
 				"packages/cli/src/index.ts",
 				"packages/cli/src/printer.ts",
+				"packages/cli/src/output.ts",
 				"packages/cli/src/commands/**",
 				"packages/cli/src/corpus-http-backend.ts",
 			],
