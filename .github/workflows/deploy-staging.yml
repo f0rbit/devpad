@@ -8,6 +8,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Checkout code
@@ -29,6 +32,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Config preflight
+        run: bun run config:preflight --worker main --env preview
+
       - name: Build unified worker
         run: bun run build:worker
         env:
@@ -44,7 +50,21 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
+      - name: Record deploy timestamp
+        run: echo "DEPLOY_TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
       - name: Deploy to staging
         run: bunx wrangler deploy --env preview
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      - name: Config live check
+        run: bun run config:live --script devpad-unified-preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      - name: Smoke
+        run: bun run smoke --target preview
+
+      - name: Check
+        run: bun run check --target preview --since "$DEPLOY_TS"

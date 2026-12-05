@@ -22,8 +22,19 @@ bun run db:migration-lint
 echo "Checking migration rebuild safety..."
 bun run db:migration-check
 
+echo "Running config preflight (static, no network)..."
+bun run config:preflight --worker main --env production
+bun run config:preflight --worker main --env preview
+bun run config:preflight --worker orchestrator --env production
+
 echo "Running unit tests..."
 DATABASE_FILE=./test.db NODE_ENV=test bun run test:unit
+
+echo "Checking island boundaries..."
+bun scripts/check-island-boundaries.ts
+
+echo "Running script tests..."
+bun run test:scripts
 
 echo "Running integration tests..."
 DATABASE_FILE=./test.db NODE_ENV=test bun run test:integration
