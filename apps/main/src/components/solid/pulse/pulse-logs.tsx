@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { Badge, Empty, Input, Select } from "@f0rbit/ui";
 import type { PulseEventRow } from "@devpad/api";
 import { createMemo, createSignal, For, Show } from "solid-js";
@@ -40,6 +41,14 @@ const logMessage = (log: PulseEventRow): string => {
 };
 
 export default function PulseLogs(props: PulseLogsProps) {
+	return (
+		<IslandBoundary component="PulseLogs">
+			<PulseLogsContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function PulseLogsContent(props: PulseLogsProps) {
 	const [search, setSearch] = createSignal("");
 	const [level, setLevel] = createSignal<string>("all");
 

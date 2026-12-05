@@ -1,3 +1,4 @@
+import IslandBoundary from "@/lib/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { AuthUser } from "@devpad/schema/bindings";
 import { Button } from "@f0rbit/ui";
@@ -47,7 +48,7 @@ const handleIntegrationClick = (integration: IntegrationDisplay) => {
 	alert(`${integration.name} integration coming soon!`);
 };
 
-const SettingsPage: Component<SettingsPageProps> = (props) => {
+const SettingsPageContent: Component<SettingsPageProps> = (props) => {
 	const [user] = createSignal<User | null>(props.initialUser ?? null);
 
 	const [tokens, setTokens] = createSignal<Token[]>(props.initialTokens ?? []);
@@ -237,4 +238,10 @@ const SettingsPage: Component<SettingsPageProps> = (props) => {
 	);
 };
 
-export default SettingsPage;
+export default function SettingsPage(props: SettingsPageProps) {
+	return (
+		<IslandBoundary component="SettingsPage">
+			<SettingsPageContent {...props} />
+		</IslandBoundary>
+	);
+}

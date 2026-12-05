@@ -1,3 +1,4 @@
+import IslandBoundary from "@/lib/island-boundary";
 import { Empty } from "@f0rbit/ui";
 import { createResource, createSignal, Show } from "solid-js";
 import {
@@ -24,6 +25,14 @@ type DashboardProps = {
 };
 
 export default function Dashboard(props: DashboardProps) {
+	return (
+		<IslandBoundary component="Dashboard">
+			<DashboardRoot {...props} />
+		</IslandBoundary>
+	);
+}
+
+function DashboardRoot(props: DashboardProps) {
 	// Check if SSR provided data (even if empty - that's valid SSR data)
 	const hasSSRData = props.initialTimeline !== undefined;
 

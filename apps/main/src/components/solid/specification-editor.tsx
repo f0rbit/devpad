@@ -1,5 +1,6 @@
 // SpecificationEditor.jsx
 
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import Pencil from "lucide-solid/icons/pencil";
 import RotateCcw from "lucide-solid/icons/rotate-ccw";
@@ -18,7 +19,15 @@ type Props = {
 	has_github: boolean;
 };
 
-const SpecificationEditor = ({ project_id, initial, has_github }: Props) => {
+export default function SpecificationEditor(props: Parameters<typeof SpecificationEditorContent>[0]) {
+	return (
+		<IslandBoundary component="SpecificationEditor">
+			<SpecificationEditorContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+const SpecificationEditorContent = ({ project_id, initial, has_github }: Props) => {
 	const [current, setCurrent] = createSignal(initial);
 	const [isEditing, setIsEditing] = createSignal(false);
 	const [markdown, setMarkdown] = createSignal(initial);
@@ -155,5 +164,3 @@ const SpecificationEditor = ({ project_id, initial, has_github }: Props) => {
 		</div>
 	);
 };
-
-export default SpecificationEditor;

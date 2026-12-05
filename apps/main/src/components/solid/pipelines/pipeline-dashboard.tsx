@@ -23,6 +23,7 @@
  *   - No `any` casts — props use the exact API client return type.
  */
 
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import type { DashboardResponse } from "@devpad/schema/validation";
 import { Empty, Stat } from "@f0rbit/ui";
 import { For, Show } from "solid-js";
@@ -180,6 +181,14 @@ const WindowSelector = (props: { project_id: string; current_ms: number }) => {
 // ─── Main component ─────────────────────────────────────────────────
 
 export default function PipelineDashboard(props: PipelineDashboardProps) {
+	return (
+		<IslandBoundary component="PipelineDashboard">
+			<PipelineDashboardContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function PipelineDashboardContent(props: PipelineDashboardProps) {
 	const data = () => props.data;
 	const counts = () => data().run_counts;
 	const verdicts = () => data().verdict_counts;

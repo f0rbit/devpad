@@ -1,3 +1,4 @@
+import IslandBoundary from "@/lib/island-boundary";
 import { Button, Chevron, Dropdown, DropdownDivider, DropdownItem, DropdownMenu, DropdownTrigger } from "@f0rbit/ui";
 import { Check, Plus, Users } from "lucide-solid";
 import { createEffect, createResource, For, on, Show } from "solid-js";
@@ -55,6 +56,14 @@ const handleLogin = () => {
 };
 
 export default function ProfileSelector(props: ProfileSelectorProps) {
+	return (
+		<IslandBoundary component="ProfileSelector">
+			<ProfileSelectorContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function ProfileSelectorContent(props: ProfileSelectorProps) {
 	const initialState = (): AuthState | undefined => {
 		if (props.initialProfiles !== undefined) {
 			return props.isAuthenticated !== false

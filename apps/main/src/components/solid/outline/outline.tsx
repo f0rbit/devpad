@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Task } from "@devpad/schema";
 import { Button, Empty, Input, Tree } from "@f0rbit/ui";
@@ -59,6 +60,14 @@ function pushNodeParam(nodeId: string | null) {
 }
 
 export default function Outline(props: OutlineProps) {
+	return (
+		<IslandBoundary component="Outline">
+			<OutlineContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function OutlineContent(props: OutlineProps) {
 	const store = createOutlineStore({ ownerId: props.ownerId, projectId: props.project.id, ...props.initial });
 	const [quickAdd, setQuickAdd] = createSignal("");
 	const [quickAddOpen, setQuickAddOpen] = createSignal(false);

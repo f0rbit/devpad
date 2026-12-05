@@ -1,6 +1,15 @@
+import IslandBoundary from "@/lib/island-boundary";
 import { Step, Stepper } from "@f0rbit/ui";
 
 export default function HowItWorks() {
+	return (
+		<IslandBoundary component="HowItWorks">
+			<HowItWorksContent />
+		</IslandBoundary>
+	);
+}
+
+function HowItWorksContent() {
 	return (
 		<Stepper>
 			<Step title="connect" description="sign in with github" />

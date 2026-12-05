@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineGrant } from "@devpad/schema";
 import { Badge, Button, Empty } from "@f0rbit/ui";
@@ -25,6 +26,14 @@ const is_pending = (grant: PipelineGrant) => grant.granted_at === null;
 const is_auto_approved = (grant: PipelineGrant) => grant.auto_approved;
 
 export default function GrantsList(props: GrantsListProps) {
+	return (
+		<IslandBoundary component="GrantsList">
+			<GrantsListContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function GrantsListContent(props: GrantsListProps) {
 	const [grants, setGrants] = createSignal<PipelineGrant[]>(props.grants);
 	const [loading, setLoading] = createSignal<string | null>(null);
 	const [error, setError] = createSignal<string | null>(null);

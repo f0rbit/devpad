@@ -258,6 +258,11 @@ export default define_lint_config({
 			ignores: ["packages/cli/tests/golden/**"],
 		},
 		{
+			// Text fixtures for scripts/check-island-boundaries.test.ts -- parsed as
+			// text by the checker, never compiled, and in no tsconfig.
+			ignores: ["scripts/check-island-boundaries/fixtures/**"],
+		},
+		{
 			// Alchemy deploy state (.alchemy/, .alchemy-quarantine/) and the timestamped
 			// backups deploy:orchestrator leaves behind (.alchemy.bak-*) -- not source.
 			ignores: [".alchemy*/**"],

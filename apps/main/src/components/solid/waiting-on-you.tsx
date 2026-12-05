@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ReviewItem, ReviewItemKind } from "@devpad/api";
 import { Badge, Button } from "@f0rbit/ui";
@@ -23,6 +24,14 @@ const KIND_LABEL: Record<ReviewItemKind, string> = {
  * page-vs-integrate decision.
  */
 export function WaitingOnYou(props: WaitingOnYouProps) {
+	return (
+		<IslandBoundary component="WaitingOnYou">
+			<WaitingOnYouContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function WaitingOnYouContent(props: WaitingOnYouProps) {
 	const [items, setItems] = createSignal(props.items);
 	const [deciding, setDeciding] = createSignal<string | null>(null);
 	const [error, setError] = createSignal<string | null>(null);

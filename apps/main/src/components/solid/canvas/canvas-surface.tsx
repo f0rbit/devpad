@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import {
 	TASK_LINK_KINDS,
@@ -165,6 +166,14 @@ const EMPTY_LAYOUT_STATE: ProjectViewLayoutInput = { pins: {} };
  * projections (P3.2).
  */
 export default function CanvasSurface(props: CanvasSurfaceProps) {
+	return (
+		<IslandBoundary component="CanvasSurface">
+			<CanvasSurfaceContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	const [data, setData] = createSignal<ProjectGraphResponse>(props.initial);
 	const [selectedId, setSelectedId] = createSignal<string | null>(null);
 	const [viewportSize, setViewportSize] = createSignal<ViewportSize>({ width: 0, height: 0 });

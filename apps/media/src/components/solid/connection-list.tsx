@@ -1,3 +1,4 @@
+import IslandBoundary from "@/lib/island-boundary";
 import { Empty } from "@f0rbit/ui";
 import { createResource, createSignal, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
@@ -29,6 +30,14 @@ function NoProfileSelectedError() {
 }
 
 export default function ConnectionList(props: ConnectionListProps) {
+	return (
+		<IslandBoundary component="ConnectionList">
+			<ConnectionListContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function ConnectionListContent(props: ConnectionListProps) {
 	const profileSlug = () => props.profileSlug ?? null;
 
 	// Use initialProfiles directly - no need to refetch if we have SSR data

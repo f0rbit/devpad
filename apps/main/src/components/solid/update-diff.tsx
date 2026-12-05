@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { TaskWithDetails as Task, UpdateAction, UpdateData } from "@devpad/schema";
 import ChevronDown from "lucide-solid/icons/chevron-down";
@@ -24,7 +25,15 @@ const ACTIONS = {
 	DELETE: ["UNLINK", "COMPLETE", "DELETE"],
 } as const;
 
-export function UpdateDiffList({ items, tasks, project_id, update_id }: Props) {
+export function UpdateDiffList(props: Props) {
+	return (
+		<IslandBoundary component="UpdateDiffList">
+			<UpdateDiffListContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function UpdateDiffListContent({ items, tasks, project_id, update_id }: Props) {
 	const deep_copied_items = structuredClone(items);
 	const mapped_items = deep_copied_items.map((item) => {
 		const task = tasks[item.id];

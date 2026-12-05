@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineAnalysisTemplate } from "@devpad/schema";
 import { try_catch } from "@f0rbit/corpus";
@@ -33,6 +34,14 @@ const threshold_line_count = (raw: unknown): number => {
 };
 
 export default function AnalysisTemplateList(props: AnalysisTemplateListProps) {
+	return (
+		<IslandBoundary component="AnalysisTemplateList">
+			<AnalysisTemplateListContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function AnalysisTemplateListContent(props: AnalysisTemplateListProps) {
 	const [templates, setTemplates] = createSignal<PipelineAnalysisTemplate[]>(props.templates);
 	const [editorOpen, setEditorOpen] = createSignal(false);
 	const [editorMode, setEditorMode] = createSignal<"create" | "edit">("create");

@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import { TAG_COLOURS, type TagWithTypedColor as Tag, type TagColor, type UpsertTag } from "@devpad/schema";
 import ChevronDown from "lucide-solid/icons/chevron-down";
@@ -292,4 +293,10 @@ export function TagBadge({
 }
 
 // Default export for Astro compatibility
-export default TagEditor;
+export default function TagEditorIsland(props: Parameters<typeof TagEditor>[0]) {
+	return (
+		<IslandBoundary component="TagEditor">
+			<TagEditor {...props} />
+		</IslandBoundary>
+	);
+}

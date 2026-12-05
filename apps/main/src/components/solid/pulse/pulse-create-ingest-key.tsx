@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import { Button, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle } from "@f0rbit/ui";
 import Check from "lucide-solid/icons/check";
@@ -12,6 +13,14 @@ type PulseCreateIngestKeyProps = {
 };
 
 export default function PulseCreateIngestKey(props: PulseCreateIngestKeyProps) {
+	return (
+		<IslandBoundary component="PulseCreateIngestKey">
+			<PulseCreateIngestKeyContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function PulseCreateIngestKeyContent(props: PulseCreateIngestKeyProps) {
 	const [loading, setLoading] = createSignal(false);
 	const [createdKey, setCreatedKey] = createSignal<string | null>(null);
 	const [error, setError] = createSignal<string | null>(null);

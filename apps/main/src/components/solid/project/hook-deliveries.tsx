@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PublicHook } from "@devpad/api";
 import type { HookDelivery, HookDeliveryStatus } from "@devpad/schema";
@@ -23,6 +24,14 @@ const STATUS_OPTIONS: (HookDeliveryStatus | "all")[] = [
  * prominently" — rather than a generic "all" default.
  */
 export default function HookDeliveries(props: HookDeliveriesProps) {
+	return (
+		<IslandBoundary component="HookDeliveries">
+			<HookDeliveriesContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function HookDeliveriesContent(props: HookDeliveriesProps) {
 	const client = getBrowserClient();
 	const [hooks, setHooks] = createSignal<PublicHook[]>([]);
 	const [deliveriesByHook, setDeliveriesByHook] = createSignal<Record<string, HookDelivery[]>>({});
