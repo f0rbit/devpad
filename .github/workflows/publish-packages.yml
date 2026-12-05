@@ -22,6 +22,10 @@ permissions:
   id-token: write
   contents: write
 
+concurrency:
+  group: publish-packages-${{ github.sha }}
+  cancel-in-progress: false
+
 env:
   NODE_VERSION: "24"
 
@@ -140,34 +144,85 @@ jobs:
         if: ${{ github.event.inputs.dry_run != 'true' }}
         working-directory: packages/api
         run: |
+          set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
-          if npm view "@devpad/api@${VERSION}" version >/dev/null 2>&1; then
-            echo "@devpad/api@${VERSION} already on the registry, skipping"
+          PKG="@devpad/api"
+          if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+            echo "${PKG}@${VERSION} already on the registry, skipping"
             exit 0
           fi
-          npm publish --access public
+          status=0
+          out=$(npm publish --access public 2>&1) || status=$?
+          echo "$out"
+          [[ "$status" -eq 0 ]] && exit 0
+          if ! grep -Eiq 'E409|previously published|previously staged|cannot publish over' <<< "$out"; then
+            exit "$status"
+          fi
+          for attempt in 1 2 3; do
+            sleep 10
+            if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${PKG}@${VERSION} is on the registry (published by a concurrent run), treating as success"
+              exit 0
+            fi
+            echo "${PKG}@${VERSION} not visible yet (check ${attempt}/3)"
+          done
+          exit "$status"
 
       - name: Publish @devpad/cli
         if: ${{ github.event.inputs.dry_run != 'true' }}
         working-directory: packages/cli
         run: |
+          set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
-          if npm view "@devpad/cli@${VERSION}" version >/dev/null 2>&1; then
-            echo "@devpad/cli@${VERSION} already on the registry, skipping"
+          PKG="@devpad/cli"
+          if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+            echo "${PKG}@${VERSION} already on the registry, skipping"
             exit 0
           fi
-          npm publish --access public
+          status=0
+          out=$(npm publish --access public 2>&1) || status=$?
+          echo "$out"
+          [[ "$status" -eq 0 ]] && exit 0
+          if ! grep -Eiq 'E409|previously published|previously staged|cannot publish over' <<< "$out"; then
+            exit "$status"
+          fi
+          for attempt in 1 2 3; do
+            sleep 10
+            if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${PKG}@${VERSION} is on the registry (published by a concurrent run), treating as success"
+              exit 0
+            fi
+            echo "${PKG}@${VERSION} not visible yet (check ${attempt}/3)"
+          done
+          exit "$status"
 
       - name: Publish @devpad/mcp
         if: ${{ github.event.inputs.dry_run != 'true' }}
         working-directory: packages/mcp
         run: |
+          set -euo pipefail
           VERSION="${{ steps.version.outputs.version }}"
-          if npm view "@devpad/mcp@${VERSION}" version >/dev/null 2>&1; then
-            echo "@devpad/mcp@${VERSION} already on the registry, skipping"
+          PKG="@devpad/mcp"
+          if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+            echo "${PKG}@${VERSION} already on the registry, skipping"
             exit 0
           fi
-          npm publish --access public
+          status=0
+          out=$(npm publish --access public 2>&1) || status=$?
+          echo "$out"
+          [[ "$status" -eq 0 ]] && exit 0
+          if ! grep -Eiq 'E409|previously published|previously staged|cannot publish over' <<< "$out"; then
+            exit "$status"
+          fi
+          for attempt in 1 2 3; do
+            sleep 10
+            if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${PKG}@${VERSION} is on the registry (published by a concurrent run), treating as success"
+              exit 0
+            fi
+            echo "${PKG}@${VERSION} not visible yet (check ${attempt}/3)"
+          done
+          exit "$status"
 
       - name: Dry run - show what would be published
         if: ${{ github.event.inputs.dry_run == 'true' }}
