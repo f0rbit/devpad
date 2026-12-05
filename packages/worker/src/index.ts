@@ -29,6 +29,7 @@ import { cors } from "hono/cors";
 import type { AppConfig, AppContext, OAuthSecrets } from "./bindings.js";
 import { authMiddleware } from "./middleware/auth.js";
 import { configMiddleware } from "./middleware/config.js";
+import { validate_env } from "./env-schema.js";
 import { unifiedContextMiddleware } from "./middleware/context.js";
 import { dbMiddleware } from "./middleware/db.js";
 import { requestContextMiddleware } from "./middleware/request-context.js";
@@ -229,7 +230,21 @@ export const createApi = (options?: ApiOptions) => {
 		app.use("*", unifiedContextMiddleware);
 	}
 
-	app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));
+	app.get("/health", (c) => {
+		// phase 3 (task 3.1a) — the unauthenticated config-health surface:
+		// binding NAMES only, never values, with 503 when a required binding
+		// is absent so deploy-time smoke fails loudly instead of silently.
+		const check = validate_env(c.env);
+		return c.json(
+			{
+				status: check.ok ? "ok" : "degraded",
+				timestamp: new Date().toISOString(),
+				config_ok: check.ok,
+				missing: check.missing,
+			},
+			check.ok ? 200 : 503,
+		);
+	});
 
 	app.route("/api/auth", authRoutes);
 	app.route("/api/auth/platforms", mediaAuthRoutes);

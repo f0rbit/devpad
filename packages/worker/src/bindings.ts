@@ -7,36 +7,16 @@ import type { Pulse } from "@f0rbit/pulse-client";
 import type { PulseLog } from "./lib/log.js";
 import type { AuthUser, Bindings } from "@devpad/schema/bindings";
 import type { Database } from "@devpad/schema/database/types";
+import type { z } from "zod";
+import type { app_config_schema, oauth_secrets_schema } from "./env-schema.js";
 
 export type { AuthUser };
 
-export type AppConfig = {
-	environment: string;
-	api_url: string;
-	frontend_url: string;
-	jwt_secret: string;
-	encryption_key: string;
-	pulse_api_base?: string;
-	pulse_internal_key?: string;
-	pulse_devpad_ingest_key?: string;
-	devpad_project_id?: string;
-	git_sha?: string;
-	// v2.4 (task A3.4) — the pipeline action executor's target. Absent means
-	// hooks configured with a `pipeline` action permanently fail (no
-	// orchestrator to call), not a retry loop.
-	pipelines_api_base?: string;
-	pipelines_token?: string;
-	github_webhook_secret?: string;
-};
+// Derived from the Zod schemas in `./env-schema.js` — the shape has exactly
+// one source (`app_config_schema` / `oauth_secrets_schema` there).
+export type AppConfig = z.infer<typeof app_config_schema>;
 
-export type OAuthSecrets = {
-	github_client_id: string;
-	github_client_secret: string;
-	reddit_client_id: string;
-	reddit_client_secret: string;
-	twitter_client_id: string;
-	twitter_client_secret: string;
-};
+export type OAuthSecrets = z.infer<typeof oauth_secrets_schema>;
 
 export type AuthChannel = "user" | "api";
 

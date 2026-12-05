@@ -2,6 +2,8 @@ import { try_catch } from "@f0rbit/corpus";
 import { HTTP_STATUS, handleHttpResponse, handleNetworkError, handleResponseError } from "./error-handlers";
 import { ApiError, AuthenticationError } from "./errors";
 
+export type FetchFn = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
 export type BufferedQueue<T> = {
 	latest(): T | null;
 	list(): T[];
@@ -77,7 +79,7 @@ export class ApiClient {
 	private readonly request_history: BufferedQueue<RequestHistoryEntry>;
 	private readonly category: string = "api";
 	private readonly default_headers: Record<string, string>;
-	private readonly custom_fetch?: typeof fetch;
+	private readonly custom_fetch?: FetchFn;
 
 	private readonly credentials?: "include" | "omit" | "same-origin";
 	private readonly auth_mode: "session" | "key" | "cookie";
@@ -91,7 +93,7 @@ export class ApiClient {
 		credentials?: "include" | "omit" | "same-origin";
 		auth_mode?: "session" | "key" | "cookie";
 		default_headers?: Record<string, string>;
-		custom_fetch?: typeof fetch;
+		custom_fetch?: FetchFn;
 		debug?: boolean;
 	}) {
 		this.auth_mode = options.auth_mode ?? (options.api_key?.startsWith("jwt:") ? "session" : "key");
