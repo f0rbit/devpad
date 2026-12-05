@@ -87,6 +87,7 @@ import {
 } from "@devpad/schema/pipelines";
 import type { AuthError, AuthIdentity } from "./auth";
 import type { DoRouter } from "./do-router";
+import { validate_env } from "./env-schema";
 import { is_record, read_json } from "./record";
 
 export const create_run_body = z.object({
@@ -1301,7 +1302,21 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 	app.post("/artifacts/blob", async (c) => apply_artifact_blob(c.req.raw, c.get("deps")));
 	app.post("/artifacts/version-set", async (c) => apply_artifact_version_set(c.req.raw, c.get("deps")));
 
-	app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));
+	app.get("/health", (c) => {
+		// Unauthenticated config probe: names only, never binding values.
+		// `config_ok` false ⇒ 503 so smoke checks and the deploy script
+		// treat a half-configured orchestrator as down, not degraded-ok.
+		const verdict = validate_env(c.env);
+		return c.json(
+			{
+				status: verdict.ok ? "ok" : "degraded",
+				timestamp: new Date().toISOString(),
+				config_ok: verdict.ok,
+				missing: verdict.missing,
+			},
+			verdict.ok ? 200 : 503,
+		);
+	});
 
 	return app;
 };

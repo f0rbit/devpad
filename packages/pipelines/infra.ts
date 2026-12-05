@@ -15,6 +15,11 @@
  *   holds the GitHub token; the `github:dispatch:<repo>/<workflow>`
  *   grant is enforced there against `(package_id, "production")`.
  * - `PULSE` — service binding to pulse for event emission.
+ * - `CLOUDFLARE` — service binding to vault Worker's `CloudflareVault`
+ *   named entrypoint (same `__entrypoint__` workaround as `GITHUB`):
+ *   Cloudflare Observability queries for the ops `check` verb. Vault
+ *   holds the Observability credential and enforces the
+ *   `cloudflare:observability:read` grant there.
  * - `PULSE_PROJECT_ID` / `PULSE_INGEST_KEY` / `PULSE_READ_KEY` — #158,
  *   OPTIONAL pulse observability (#158): plain var + two Secrets Store
  *   secrets, bound only when all three env vars are set. NOT part of the
@@ -24,9 +29,9 @@
  *   on the orchestrator's account. Required by the production CloudflareProvider
  *   to upload versions + create deployments for the managed Workers.
  *   ALWAYS bound — the deploy guard at the top of this file refuses to
- *   deploy when this, `PIPELINES_TOKEN`, or `OIDC_SESSION_SIGNING_KEY`
- *   is missing from the env (a half-provisioned deploy silently deleted
- *   the secret and broke orchestration).
+ *   deploy when any name in `REQUIRED_DEPLOY_SECRETS` (derived from
+ *   `src/env-schema.ts`) is missing from the env (a half-provisioned
+ *   deploy silently deleted the secret and broke orchestration).
  * - `PIPELINES_TOKEN` — Secrets Store secret. Admin bearer guarding the
  *   mutating orchestrator routes. ALWAYS bound (same guard).
  * - `OIDC_SESSION_SIGNING_KEY` — Secrets Store secret. HS256 key
@@ -66,6 +71,7 @@ import {
 	Worker,
 	WorkerRef,
 } from "alchemy/cloudflare";
+import { REQUIRED_DEPLOY_SECRETS } from "./src/env-schema";
 
 /**
  * Deploy guard (#155 follow-up): refuse to deploy unless ALL required
@@ -74,23 +80,22 @@ import {
  * from the Secrets Store and broke every orchestrated deploy — binding
  * an optional secret is not optional in practice, it's destructive
  * when half-provisioned. Fail loudly instead. (Throwing at module top
- * runs before Alchemy adopts/creates anything.)
+ * runs before Alchemy adopts/creates anything.) The secret list comes
+ * from `REQUIRED_DEPLOY_SECRETS` in `src/env-schema.ts` — the single
+ * source shared with the `/health` config check.
  */
 const require_deploy_secret = (key: string): string => {
 	const value = process.env[key];
 	if (value === undefined || value === "") {
 		throw new Error(
 			`refusing to deploy devpad-pipelines: ${key} is missing/empty in the env. ` +
-				"CF_API_TOKEN, PIPELINES_TOKEN, and OIDC_SESSION_SIGNING_KEY must all be set " +
-				"(devpad/.env) — deploying without them silently deletes the bound secret " +
-				"and breaks orchestration.",
+				`${REQUIRED_DEPLOY_SECRETS.join(", ")} must all be set (devpad/.env) — ` +
+				"deploying without them silently deletes the bound secret and breaks orchestration.",
 		);
 	}
 	return value;
 };
-require_deploy_secret("CF_API_TOKEN");
-require_deploy_secret("PIPELINES_TOKEN");
-require_deploy_secret("OIDC_SESSION_SIGNING_KEY");
+for (const secret_name of REQUIRED_DEPLOY_SECRETS) require_deploy_secret(secret_name);
 
 const app = await alchemy("devpad-pipelines");
 
@@ -157,13 +162,14 @@ const oidc_session_signing_key = await Secret("OIDC_SESSION_SIGNING_KEY", {
 });
 
 const github_vault_binding = { type: "service", service: "vault", __entrypoint__: "GitHubVault" };
+const cloudflare_vault_binding = { type: "service", service: "vault", __entrypoint__: "CloudflareVault" };
 
 const bindings: Bindings = {
 	ENVIRONMENT: "production",
 	DB: db,
 	CORPUS_BUCKET: corpus,
 	PIPELINE_RUNS: pipeline_runs,
-	// Both service bindings target the vault Worker. `ANTHROPIC` binds
+	// These service bindings target the vault Worker. `ANTHROPIC` binds
 	// the module default export (no entrypoint field — setting one for a
 	// default export triggers `entrypoint name not found`). `GITHUB`
 	// binds the named `GitHubVault` entrypoint class, which requires the
@@ -174,6 +180,13 @@ const bindings: Bindings = {
 	// vault against `(package_id, "production")`.
 	ANTHROPIC: WorkerRef({ service: "vault" }),
 	GITHUB: github_vault_binding as ReturnType<typeof WorkerRef>,
+	// `CLOUDFLARE` binds vault's `CloudflareVault` named entrypoint the
+	// same way `GITHUB` binds `GitHubVault` — same `__entrypoint__`
+	// Alchemy workaround (Alchemy's public `WorkerRef()` factory drops
+	// the `entrypoint` field), same vault-as-security-boundary model:
+	// vault enforces the `cloudflare:observability:read` grant and holds
+	// the Observability credential.
+	CLOUDFLARE: cloudflare_vault_binding as ReturnType<typeof WorkerRef>,
 	PULSE: WorkerRef({ service: "pulse-api" }),
 	CF_ACCOUNT_ID: process.env.CF_ACCOUNT_ID ?? "81874bc21b868deba3276f551acde354",
 	// Must equal the `audience` CI requests (chamber's `devpad-session`
