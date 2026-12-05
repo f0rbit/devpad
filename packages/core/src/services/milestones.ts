@@ -3,7 +3,8 @@ import type { ActionType } from "@devpad/schema/database";
 import { action, project, task } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { batchedQuery } from "./batch.js";
 import type { ServiceError } from "./errors.js";
 import { SqlCompletionEngine } from "./graph/completion.js";
 import { blocks_edges_among, type GraphConflictError, subtree } from "./graph/graph.js";
@@ -414,14 +415,16 @@ export async function getMilestoneLens(
 	);
 
 	const all_ids = [...milestone_ids, ...[...descendants_by_id.values()].flat().map((t) => t.id)];
+	const policy_rows_promise = batchedQuery(
+		milestone_ids,
+		(condition) => db.select({ id: task.id, completion_policy: task.completion_policy }).from(task).where(condition),
+		task.id,
+	);
 	const [rollups_result, edge_summary_result, blocks_result, policy_rows] = await Promise.all([
 		rollups_for(db, all_ids),
 		edge_summary_for(db, all_ids),
 		blocks_edges_among(db, milestone_ids),
-		db
-			.select({ id: task.id, completion_policy: task.completion_policy })
-			.from(task)
-			.where(inArray(task.id, milestone_ids)),
+		policy_rows_promise,
 	]);
 	if (!rollups_result.ok) return rollups_result;
 	if (!edge_summary_result.ok) return edge_summary_result;

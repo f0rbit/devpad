@@ -78,6 +78,9 @@ jobs:
       - name: Check island boundaries
         run: bun scripts/check-island-boundaries.ts
 
+      - name: Check inArray batching (D1 param limit)
+        run: bun scripts/check-inarray-batched.ts
+
       - name: Script tests
         run: bun run test:scripts
 

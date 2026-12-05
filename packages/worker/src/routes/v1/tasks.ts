@@ -1,4 +1,5 @@
 import { action, docs, graph, hooks, tags, tasks } from "@devpad/core/services";
+import { batchedQuery } from "@devpad/core/services/batch";
 import {
 	advance_stage_request,
 	type ApplyOp,
@@ -457,10 +458,14 @@ app.post("/apply", requireAuth, zValidator("json", apply_request), async (c) => 
 	const ids = referenced_task_ids(data.ops);
 	const scope = project_scope_of(c);
 	if (ids.length > 0) {
-		const rows = await db
-			.select({ id: task.id, owner_id: task.owner_id, project_id: task.project_id })
-			.from(task)
-			.where(inArray(task.id, ids));
+		// Chunked: an apply batch is untrusted-request-sized and can reference
+		// hundreds of task ids (scanner-driven apply).
+		const rows = await batchedQuery(
+			ids,
+			(condition) =>
+				db.select({ id: task.id, owner_id: task.owner_id, project_id: task.project_id }).from(task).where(condition),
+			task.id,
+		);
 		const foreign = rows.find((r) => r.owner_id !== auth_user.id);
 		if (foreign) return c.json({ error: "Unauthorized: task belongs to another owner" }, 401);
 		const out_of_scope = rows.find((r) => is_project_scope_denied(scope, r.project_id));

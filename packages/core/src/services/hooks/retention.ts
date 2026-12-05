@@ -12,7 +12,8 @@
 import { github_webhook_event, hook_delivery, task_event } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { ok, type Result } from "@f0rbit/corpus";
-import { and, eq, inArray, lt } from "drizzle-orm";
+import { and, eq, lt } from "drizzle-orm";
+import { batched_write } from "../batch.js";
 import type { ServiceError } from "../errors.js";
 import { sqlite_utc_cutoff } from "../graph/sweeper.js";
 
@@ -38,11 +39,10 @@ async function prune_dispatched_task_events(db: Database, limit: number): Promis
 		.where(and(eq(task_event.dispatch_status, "dispatched"), lt(task_event.occurred_at, cutoff)))
 		.limit(limit);
 	if (stale.length === 0) return 0;
-	await db.delete(task_event).where(
-		inArray(
-			task_event.id,
-			stale.map((r) => r.id),
-		),
+	await batched_write(
+		stale.map((r) => r.id),
+		(condition) => db.delete(task_event).where(condition),
+		task_event.id,
 	);
 	return stale.length;
 }
@@ -55,11 +55,10 @@ async function prune_delivered_hook_deliveries(db: Database, limit: number): Pro
 		.where(and(eq(hook_delivery.status, "delivered"), lt(hook_delivery.updated_at, cutoff)))
 		.limit(limit);
 	if (stale.length === 0) return 0;
-	await db.delete(hook_delivery).where(
-		inArray(
-			hook_delivery.id,
-			stale.map((r) => r.id),
-		),
+	await batched_write(
+		stale.map((r) => r.id),
+		(condition) => db.delete(hook_delivery).where(condition),
+		hook_delivery.id,
 	);
 	return stale.length;
 }
@@ -72,11 +71,10 @@ async function prune_github_webhook_events(db: Database, limit: number): Promise
 		.where(lt(github_webhook_event.processed_at, cutoff))
 		.limit(limit);
 	if (stale.length === 0) return 0;
-	await db.delete(github_webhook_event).where(
-		inArray(
-			github_webhook_event.id,
-			stale.map((r) => r.id),
-		),
+	await batched_write(
+		stale.map((r) => r.id),
+		(condition) => db.delete(github_webhook_event).where(condition),
+		github_webhook_event.id,
 	);
 	return stale.length;
 }

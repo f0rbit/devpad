@@ -2,7 +2,8 @@ import type { Task, TaskLink } from "@devpad/schema";
 import { task, task_link } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { batchedQuery } from "../batch.js";
 import { errors, type ServiceError } from "../errors.js";
 import { getProjectById } from "../projects.js";
 import { type RollupCounts, rollups_for } from "./rollup.js";
@@ -73,13 +74,20 @@ export async function project_graph(
 	const task_ids = task_rows.map((t) => t.id);
 	const task_id_set = new Set(task_ids);
 
-	const candidate_links =
-		task_ids.length === 0
-			? []
-			: await db
-					.select()
-					.from(task_link)
-					.where(and(eq(task_link.deleted, false), inArray(task_link.src_id, task_ids)));
+	// Chunked: task_ids is unbounded up to PROJECT_GRAPH_TASK_CAP (2000) and
+	// D1 refuses >100 bound params per statement — the unchunked inArray here
+	// silently 500'd every canvas home past 99 tasks (the `and()` adds 1 more
+	// bound param on top of the id chunk, hence reserved 1).
+	const candidate_links = await batchedQuery(
+		task_ids,
+		(condition) =>
+			db
+				.select()
+				.from(task_link)
+				.where(and(eq(task_link.deleted, false), condition)),
+		task_link.src_id,
+		1,
+	);
 	const links = candidate_links.filter((link) => link.dst_id == null || task_id_set.has(link.dst_id));
 
 	const rollups_result = await rollups_for(db, task_ids);

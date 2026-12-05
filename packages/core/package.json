@@ -17,6 +17,7 @@
 	"type": "module",
 	"exports": {
 		"./services": "./src/services/index.ts",
+		"./services/batch": "./src/services/batch.ts",
 		"./auth": "./src/auth/index.ts",
 		"./utils/context": "./src/utils/context-parser.ts",
 		"./utils/crypto": "./src/utils/crypto.ts",
