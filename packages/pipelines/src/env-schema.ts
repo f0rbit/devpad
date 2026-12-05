@@ -70,6 +70,56 @@ const deploy_required_secret_names = [
 
 export const REQUIRED_DEPLOY_SECRETS = deploy_required_secret_names;
 
+/**
+ * Binding-kind metadata (phase 3, task 3.2) for `scripts/config-contract.ts`
+ * — the static preflight (infra.ts `bindings` keys) and the live CF-API
+ * diff. The orchestrator is a Phase-12/13.C production singleton: exactly
+ * one environment, no per-env requirement split.
+ */
+export type BindingKind = "var" | "secret" | "d1" | "r2" | "do" | "service" | "queue" | "secrets_store";
+export type Requirement = "required" | "optional" | "forbidden";
+export type BindingSpec = { name: string; kind: BindingKind; requirement: Requirement };
+
+const pipeline_binding_kinds = {
+	DB: "d1",
+	CORPUS_BUCKET: "r2",
+	PIPELINE_RUNS: "do",
+	ANTHROPIC: "service",
+	PULSE: "service",
+	CLOUDFLARE: "service",
+	GITHUB: "service",
+	ENVIRONMENT: "var",
+	CF_ACCOUNT_ID: "var",
+	OIDC_EXPECTED_AUDIENCE: "var",
+	GITHUB_OIDC_ISSUER: "var",
+	PULSE_PROJECT_ID: "var",
+	CF_API_TOKEN: "secrets_store",
+	PIPELINES_TOKEN: "secrets_store",
+	OIDC_SESSION_SIGNING_KEY: "secrets_store",
+	PULSE_INGEST_KEY: "secrets_store",
+	PULSE_READ_KEY: "secrets_store",
+} as const satisfies Record<keyof typeof pipeline_env_schema.shape, BindingKind>;
+
+/**
+ * Requirement derives from the field's acceptance of `undefined`: the
+ * resource bindings are `z.unknown().refine(present)` (undefined FAILS →
+ * required — a bare `z.unknown()` would wrongly derive as optional),
+ * `.optional()` wrappers are optional.
+ */
+const requirement_of = (field: z.ZodTypeAny): Requirement => {
+	if (field.safeParse(undefined).success) return "optional";
+	return "required";
+};
+
+export const pipeline_binding_specs = (): BindingSpec[] => {
+	const kinds: Partial<Record<string, BindingKind>> = pipeline_binding_kinds;
+	return Object.entries(pipeline_env_schema.shape).flatMap(([name, field]) => {
+		const kind = kinds[name];
+		if (kind === undefined) return [];
+		return [{ name, kind, requirement: requirement_of(field) }];
+	});
+};
+
 const required_env_names = Object.entries(pipeline_env_schema.shape)
 	.filter(([, field]) => !field.isOptional())
 	.map(([name]) => name)

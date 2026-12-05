@@ -1,4 +1,8 @@
 import { z } from "zod";
+// Explicit module import (not ambient `types`) so this file also typechecks
+// under the root tsconfig (types: ["bun"]) — scripts/config-contract.ts
+// imports the binding metadata below.
+import type { D1Database, Queue, R2Bucket } from "@cloudflare/workers-types";
 import type { GitHubVaultBinding, HooksQueueMessage, PipelinesSessionsBinding } from "@devpad/schema/bindings";
 
 /**
@@ -140,6 +144,73 @@ export const validate_env = (env: unknown): EnvCheck => {
 	if (probe.data.ENVIRONMENT === "production") return check_against(production_env_schema, env);
 	if (probe.data.ENVIRONMENT === "preview") return check_against(preview_env_schema, env);
 	return env_check_ok;
+};
+
+/**
+ * Binding-kind metadata (phase 3, task 3.2): what `scripts/config-contract.ts`
+ * checks the IaC sources (`wrangler.toml`) and the deployed Worker's live
+ * bindings against. Keys are compile-checked against the production schema's
+ * fields (`satisfies`), so adding a schema field without a kind entry fails
+ * here instead of drifting silently. Kinds are identical for both
+ * environments; the requirement per environment is DERIVED from the Zod
+ * schema itself (`.optional()` → optional, `z.undefined()` → forbidden),
+ * keeping a single source.
+ */
+export type BindingKind = "var" | "secret" | "d1" | "r2" | "do" | "service" | "queue";
+export type Requirement = "required" | "optional" | "forbidden";
+export type BindingSpec = { name: string; kind: BindingKind; requirement: Requirement };
+
+const worker_binding_kinds = {
+	ENVIRONMENT: "var",
+	API_URL: "var",
+	FRONTEND_URL: "var",
+	PULSE_API_BASE: "var",
+	DEVPAD_PROJECT_ID: "var",
+	PIPELINES_API_BASE: "var",
+	GIT_SHA: "var",
+	GITHUB_WEBHOOK_SECRET: "secret",
+	GITHUB_CLIENT_ID: "secret",
+	GITHUB_CLIENT_SECRET: "secret",
+	JWT_SECRET: "secret",
+	ENCRYPTION_KEY: "secret",
+	REDDIT_CLIENT_ID: "secret",
+	REDDIT_CLIENT_SECRET: "secret",
+	TWITTER_CLIENT_ID: "secret",
+	TWITTER_CLIENT_SECRET: "secret",
+	PULSE_INTERNAL_KEY: "secret",
+	PULSE_DEVPAD_INGEST_KEY: "secret",
+	PIPELINES_TOKEN: "secret",
+	DB: "d1",
+	BLOG_CORPUS_BUCKET: "r2",
+	MEDIA_CORPUS_BUCKET: "r2",
+	DOCS_CORPUS_BUCKET: "r2",
+	HOOKS_QUEUE: "queue",
+	PIPELINES_SESSIONS: "service",
+	VAULT_GITHUB: "service",
+} as const satisfies Record<keyof typeof production_env_schema.shape, BindingKind>;
+
+/**
+ * Requirement is derived from the field's own acceptance of `undefined`:
+ * `z.undefined()` → forbidden (present = misconfiguration, e.g. preview
+ * PIPELINES_TOKEN), `.optional()` wrappers → optional, everything else
+ * → required. The binding fields use `present`-refining `z.custom`s, so
+ * they derive as required, never accidentally optional via a bare
+ * `z.unknown()` (which accepts undefined).
+ */
+const requirement_of = (field: z.ZodTypeAny): Requirement => {
+	if (field.safeParse(undefined).success) return field instanceof z.ZodUndefined ? "forbidden" : "optional";
+	return "required";
+};
+
+export const worker_binding_specs = (env: "production" | "preview"): BindingSpec[] => {
+	const shape: Record<string, z.ZodTypeAny> =
+		env === "production" ? production_env_schema.shape : preview_env_schema.shape;
+	const kinds: Partial<Record<string, BindingKind>> = worker_binding_kinds;
+	return Object.entries(shape).flatMap(([name, field]) => {
+		const kind = kinds[name];
+		if (kind === undefined) return [];
+		return [{ name, kind, requirement: requirement_of(field) }];
+	});
 };
 
 /**
