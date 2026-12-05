@@ -30,7 +30,34 @@ env:
   NODE_VERSION: "24"
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.released.outputs.skip }}
+    steps:
+      - name: Checkout versions branch
+        uses: actions/checkout@v4
+        with:
+          ref: versions
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Skip push runs for a commit a release run already published
+        id: released
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          skip=false
+          if [[ "$EVENT_NAME" == "push" ]] && [[ -f LAST_RELEASE_SHA ]] && [[ "$(tr -d '[:space:]' < LAST_RELEASE_SHA)" == "$SHA" ]]; then
+            echo "Commit ${SHA} was already published by a release run (LAST_RELEASE_SHA), skipping this push run"
+            skip=true
+          fi
+          echo "skip=${skip}" >> "$GITHUB_OUTPUT"
+
   publish:
+    needs: check
+    if: ${{ needs.check.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -231,6 +258,29 @@ jobs:
           for package in api cli mcp; do
             echo "  @devpad/$package@${{ steps.version.outputs.version }}"
           done
+
+      - name: Record released commit
+        if: ${{ github.event_name == 'release' && github.event.inputs.dry_run != 'true' }}
+        working-directory: versions-branch
+        env:
+          SHA: ${{ github.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          echo "$SHA" > LAST_RELEASE_SHA
+          git add LAST_RELEASE_SHA
+          git commit -m "chore: record release ${VERSION} at ${SHA}"
+          for attempt in 1 2 3; do
+            git pull --rebase origin versions
+            if git push origin versions; then
+              exit 0
+            fi
+            echo "push to versions failed (attempt ${attempt}/3)"
+          done
+          echo "could not record LAST_RELEASE_SHA; a queued push run for this commit may publish a duplicate patch" >&2
+          exit 1
 
       - name: Create git tag
         if: ${{ github.event_name == 'push' && github.event.inputs.dry_run != 'true' }}
