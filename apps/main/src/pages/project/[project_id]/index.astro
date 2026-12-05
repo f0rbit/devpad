@@ -51,6 +51,15 @@ if (want_outline) {
 	graph_result = await client.projects.graph(project.id);
 }
 const initial_graph = graph_result?.ok ? graph_result.value : { tasks: [], links: [], rollups: {} };
+// A non-ok graph read must be VISIBLE (canvas-degraded banner), never a
+// silently-empty canvas. console.error is the SSR server-log channel (CF
+// Workers Logs captures it) — the browser pulse lib is inert during SSR.
+const canvas_error = graph_result && !graph_result.ok ? (graph_result.error.code ?? "graph_error") : null;
+if (canvas_error) {
+	console.error(`[canvas] project graph read failed for ${project.project_id}: ${canvas_error}`, {
+		project_id: project.id,
+	});
+}
 
 // Best-effort pulse summary — page must render even if pulse is unreachable.
 const pulse_result = await client.pulse.summary({ project_id: project.id, range: "7d" });
@@ -107,6 +116,19 @@ if (pulse_result.ok) {
 						</p>
 					</div>
 					<div class="canvas-home-surface">
+						{canvas_error && (
+							<div
+								data-testid="canvas-degraded"
+								role="alert"
+								class="row row-sm"
+								style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning, var(--item-yellow)); background: var(--warning-bg, var(--bg-alt)); border-radius: var(--radius, 4px);"
+							>
+								<span>
+									Canvas data unavailable (error: <code>{canvas_error}</code>) — the graph may be incomplete.
+								</span>
+								<a href={`/project/${project_id}?view=list`}>open the list view instead</a>
+							</div>
+						)}
 						<CanvasSurface client:load projectId={project.id} projectName={project.project_id} initial={initial_graph} />
 					</div>
 					<PulseWidget projectSlug={project_id} summary={pulse_summary} error={pulse_error} client:visible />

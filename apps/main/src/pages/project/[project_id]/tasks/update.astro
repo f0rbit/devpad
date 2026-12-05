@@ -26,7 +26,11 @@ const codebase_task_map = project_tasks.reduce(
 
 const updates_result = await client.projects.scan.updates(project.id);
 if (!updates_result.ok) {
-	console.error("Error fetching updates:", updates_result.error);
+	// Updates are an optional surface (the page degrades to "No updates"); a
+	// failed read is a degraded state, not an outage. warn, not error — an
+	// expected check-principal denial here was landing as an ERROR-level
+	// Workers Logs row on every check run.
+	console.warn("Fetching updates failed, rendering without them:", updates_result.error);
 }
 const pending_updates = updates_result.ok ? updates_result.value : null;
 

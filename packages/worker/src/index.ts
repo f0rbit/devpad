@@ -160,13 +160,14 @@ export const createApi = (options?: ApiOptions) => {
 	});
 
 	// Capture uncaught errors from route handlers via pulse + structured response.
+	// ONE capture path: `log.error` captures to pulse itself (`emit_error`); the
+	// previous direct `pulse.captureError` here captured the SAME error a second
+	// time, and both copies carried Drizzle's full SQL + params (~11 KB pulse
+	// batches, 413'd at the ingest cap — see /tmp/pulse-flush/NOTES.md).
 	app.onError((err, c) => {
+		c.get("log")?.error("unhandled error", err, { method: c.req.method, path: c.req.path });
 		const pulse = c.get("pulse");
 		if (pulse) {
-			pulse.captureError(err, {
-				method: c.req.method,
-				path: c.req.path,
-			});
 			try {
 				c.executionCtx.waitUntil(pulse.flush());
 			} catch (error) {
@@ -175,7 +176,6 @@ export const createApi = (options?: ApiOptions) => {
 				});
 			}
 		}
-		c.get("log")?.error("unhandled error", err);
 		return c.json({ error: "Internal server error" }, 500);
 	});
 

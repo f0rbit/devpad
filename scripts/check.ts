@@ -12,10 +12,12 @@
  *   ApiClient reads (Zod-typed project by name) succeed for every
  *   allowlisted project; every discoverable page route renders with
  *   `Authorization: Session` → 200 (or the expected redirect), contains
- *   `</html>`, and has no `island-error`/`render-error`; production
- *   additionally has no `pipeline-degraded` (preview is degraded by
- *   design — skipped with a printed reason); public blog + media landings
- *   render unauthenticated.
+ *   `</html>`, and has no `island-error`/`render-error`/`canvas-degraded`;
+ *   production additionally has no `pipeline-degraded` (preview is degraded by
+ *   design — skipped with a printed reason); the canvas home renders at least
+ *   one `data-canvas-node` whenever the API reports tasks for the project
+ *   (task count read via the check session's allowlisted GET /tasks); public
+ *   blog + media landings render unauthenticated.
  * - all targets: the orchestrator 401s an unauthenticated cancel, 403s a
  *   mutating `POST /packages` under the check session (denied BEFORE any
  *   write — the session scope is exactly `check:read`), and
@@ -43,6 +45,8 @@ const PAGES_DIR = join(ROOT, "apps", "main", "src", "pages");
 const ISLAND_ERROR = 'data-testid="island-error"';
 const RENDER_ERROR = 'data-testid="render-error"';
 const PIPELINE_DEGRADED = 'data-testid="pipeline-degraded"';
+const CANVAS_DEGRADED = 'data-testid="canvas-degraded"';
+const CANVAS_NODE_MARKER = "data-canvas-node";
 const CLOSING_HTML = "</html>";
 
 export type CheckRow = { probe: string; ok: boolean; detail: string };
@@ -109,6 +113,8 @@ const page_probe = async (input: {
 	if (!body.value.includes(CLOSING_HTML)) return fail(label, "not a complete HTML page (no </html>)");
 	if (body.value.includes(ISLAND_ERROR)) return fail(label, "rendered with island-error");
 	if (body.value.includes(RENDER_ERROR)) return fail(label, "rendered with render-error");
+	if (body.value.includes(CANVAS_DEGRADED))
+		return fail(label, "rendered with canvas-degraded (project graph unavailable)");
 	if (input.check_degraded && body.value.includes(PIPELINE_DEGRADED))
 		return fail(label, "rendered with pipeline-degraded (proxy unreachable on production)");
 	return pass(label, "renders clean");
@@ -223,12 +229,52 @@ const project_probe = async (input: {
 	base: string;
 	session_token: string;
 	project_name: string;
-}): Promise<CheckRow> => {
+}): Promise<CheckRow[]> => {
 	const probe = `project ${input.project_name}`;
 	const client = client_for(input.base, input.session_token, input.do_fetch);
 	const result = await client.projects.getByName(input.project_name);
-	if (!result.ok) return fail(probe, `allowlisted project not visible via the API: ${result.error.message}`);
-	return pass(probe, `visible (id ${result.value.id})`);
+	if (!result.ok) return [fail(probe, `allowlisted project not visible via the API: ${result.error.message}`)];
+	const rows: CheckRow[] = [pass(probe, `visible (id ${result.value.id})`)];
+
+	// Canvas-home contract: a project the API reports tasks for must render
+	// them as canvas nodes — the empty-canvas failure mode (HTTP 200 + zero
+	// nodes) is what the graph read silently produced when it broke.
+	const canvas_label = `canvas ${input.project_name}`;
+	const tasks_result = await client.tasks.getByProject(result.value.id);
+	if (!tasks_result.ok)
+		return [
+			...rows,
+			fail(
+				canvas_label,
+				`task count read failed (GET /tasks, ${tasks_result.error.code ?? "unknown error"}) — cannot verify the canvas is not silently empty`,
+			),
+		];
+	const task_count = tasks_result.value.length;
+	const canvas_fetched = await try_catch_async(
+		() =>
+			input.do_fetch(`${input.base}/project/${input.project_name}`, {
+				redirect: "follow",
+				headers: { Authorization: `Session ${input.session_token}` },
+			}),
+		(): Response | null => null,
+	);
+	if (!canvas_fetched.ok || canvas_fetched.value.status !== 200)
+		return [...rows, fail(canvas_label, "canvas home did not render 200 (the page probe covers the status)")];
+	const canvas_body = await try_catch_async(
+		() => canvas_fetched.value.text(),
+		(): string | null => null,
+	);
+	if (!canvas_body.ok) return [...rows, fail(canvas_label, "could not read the canvas home body")];
+	const node_count = canvas_body.value.split(CANVAS_NODE_MARKER).length - 1;
+	if (node_count === 0 && task_count > 0)
+		return [
+			...rows,
+			fail(
+				canvas_label,
+				`canvas rendered 0 nodes for ${String(task_count)} task(s) the API reports — silently-empty canvas`,
+			),
+		];
+	return [...rows, pass(canvas_label, `${String(node_count)} canvas node(s) for ${String(task_count)} task(s)`)];
 };
 
 const public_page_probe = async (do_fetch: FetchFn, base: string, label: string): Promise<CheckRow> => {
@@ -285,7 +331,12 @@ export const run_checks = async (input: {
 			);
 			for (const name of input.allowlist) {
 				rows.push(
-					await project_probe({ do_fetch, base: input.base, session_token: input.session_token, project_name: name }),
+					...(await project_probe({
+						do_fetch,
+						base: input.base,
+						session_token: input.session_token,
+						project_name: name,
+					})),
 				);
 				for (const route of discovered.value.routes.filter((entry) => entry.kind === "project"))
 					rows.push(

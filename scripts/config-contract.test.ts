@@ -218,13 +218,17 @@ describe("script_env", () => {
 
 describe("live_diff", () => {
 	test("a live production Worker carrying every required binding is clean", async () => {
+		const live_bindings = bindings_for("production");
 		const result = await live_diff({
 			script: "devpad-unified",
 			env_schema_env: "production",
-			cf: fake_cf(bindings_for("production")),
+			cf: fake_cf(live_bindings),
 		});
 		expect(result.ok).toBe(true);
 		expect(live_violations_of(result)).toEqual([]);
+		if (!result.ok) return;
+		// the CLI summary counts the LIVE bindings checked — never "0 declared names checked"
+		expect(result.value.live_bindings).toEqual(live_bindings.map((binding) => binding.name).toSorted());
 	});
 
 	test("a missing binding is a violation with its name", async () => {

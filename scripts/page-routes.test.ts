@@ -99,12 +99,14 @@ describe("discover_page_routes", () => {
 			"project/[project_id]/history.astro",
 			"project/[project_id]/settings.astro",
 			"project/[project_id]/tasks/create.astro",
+			"project/[project_id]/tasks/update.astro",
 		]);
 		expect(result.routes.map((route) => route.template)).toStrictEqual(["/project/:project/pulse"]);
 		expect(result.skipped.map((skip) => skip.template)).toStrictEqual([
 			"/project/:project/history",
 			"/project/:project/settings",
 			"/project/:project/tasks/create",
+			"/project/:project/tasks/update",
 		]);
 	});
 

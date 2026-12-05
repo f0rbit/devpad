@@ -269,6 +269,8 @@ export type LiveDiffReport = {
 	script: LiveScript;
 	env: "production" | "preview";
 	violations: Violation[];
+	/** Live binding names diffed against the schema (informational, names only). */
+	live_bindings: string[];
 	/** Live binding names not covered by the schema (informational, names only). */
 	extra_names: string[];
 };
@@ -374,14 +376,13 @@ export const live_diff = async (input: {
 			});
 	}
 	const spec_names = new Set(specs.map((spec) => spec.name));
+	const live_names = bindings.map((binding) => binding.name);
 	return ok({
 		script: input.script,
 		env,
 		violations,
-		extra_names: bindings
-			.map((binding) => binding.name)
-			.filter((name) => !spec_names.has(name))
-			.toSorted(),
+		live_bindings: live_names.toSorted(),
+		extra_names: live_names.filter((name) => !spec_names.has(name)).toSorted(),
 	});
 };
 
@@ -464,6 +465,7 @@ const write_line = (line: string): void => {
 type PrintableReport = {
 	violations: Violation[];
 	declared?: string[];
+	live_bindings?: string[];
 	secrets_required?: string[];
 	secrets_forbidden?: string[];
 	extra_names?: string[];
@@ -481,10 +483,12 @@ const print_report = (prefix: string, report: PrintableReport): number => {
 	for (const name of report.extra_names ?? [])
 		write_line(`EXTRA ${name} (bound live but not in the schema — informational)`);
 	const failures = report.violations.length;
+	const checked = report.declared?.length ?? report.live_bindings?.length ?? 0;
+	const noun = report.declared !== undefined ? "declared names" : "live bindings";
 	write_line(
 		failures > 0
-			? `${prefix}: ${String(failures)} violation(s)`
-			: `${prefix}: clean (${String(report.declared?.length ?? 0)} declared names checked against the schema)`,
+			? `${prefix}: ${String(failures)} violation(s) (${String(checked)} ${noun} in scope)`
+			: `${prefix}: clean (${String(checked)} ${noun} checked against the schema)`,
 	);
 	return failures;
 };
