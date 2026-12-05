@@ -54,7 +54,7 @@
         "@devpad/api": "workspace:*",
         "@devpad/core": "workspace:*",
         "@devpad/schema": "workspace:*",
-        "@f0rbit/pulse-client": "^0.0.1",
+        "@f0rbit/pulse-client": "^0.0.2",
         "@f0rbit/ui": "^0.1.9",
         "@types/bun": "^1.0.12",
         "@types/d3-shape": "^3.2.0",
@@ -253,7 +253,7 @@
         "@devpad/core": "workspace:*",
         "@devpad/schema": "workspace:*",
         "@f0rbit/corpus": "^0.6.0",
-        "@f0rbit/pulse-client": "^0.0.1",
+        "@f0rbit/pulse-client": "^0.0.2",
         "@hono/zod-validator": "^0.4.1",
         "drizzle-orm": "^0.44.7",
         "hono": "^4.6.0",
@@ -536,7 +536,7 @@
 
     "@f0rbit/oxlint-config": ["@f0rbit/oxlint-config@0.4.0", "", {}, "sha512-0Qy9U/Fh4kI3Tp6M9pEySqPli4w7Nl8OlQw4wb+Sg8/IzRyZZVe2qZ3kYD2el8OjvFYmOpenhfVYDmZLp2SGzQ=="],
 
-    "@f0rbit/pulse-client": ["@f0rbit/pulse-client@0.0.1", "", { "peerDependencies": { "hono": "^4.0.0" }, "optionalPeers": ["hono"] }, "sha512-3cjOgezFwYXSkw1ub0jUqM9hvDf1sKMj9Lk7cChqKn2W6kIqaBsPVtIaJ+K2L1E5LSvJZDs20U5GUnN9yAB13g=="],
+    "@f0rbit/pulse-client": ["@f0rbit/pulse-client@0.0.2", "", { "peerDependencies": { "hono": "^4.0.0" }, "optionalPeers": ["hono"] }, "sha512-vnbHOsZ9mmizrcNYf9Z5wA8onjj8KZpyHvR/eSzzAoxry9BKxOWU0E9F0WbGdeDVYpb6ISc3b0is2DqJKlCEhA=="],
 
     "@f0rbit/shellcheck-config": ["@f0rbit/shellcheck-config@0.4.0", "", {}, "sha512-fUb4n0umrzUgWb8T5y6LEY8Lav3oWTJQshl0eVGukHySMHAlYhWk9sPYgMeX2ya9D/Ruj+FO4MQ2xODw3r1YBg=="],
 
