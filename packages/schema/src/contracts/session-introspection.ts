@@ -45,3 +45,13 @@ export const session_introspection_result = z.discriminatedUnion("active", [
 ]);
 
 export type SessionIntrospectionResult = z.infer<typeof session_introspection_result>;
+
+/**
+ * phase 3 (task 3.4a) — the reserved scope the main worker requires on an
+ * introspected session, and the sentinel session id the unified-worker edge
+ * stamps for SSR. Defined beside the contract so the main worker
+ * (`packages/worker`) and the SSR helpers (`@devpad/core/ui`) share one
+ * literal.
+ */
+export const CHECK_SESSION_SCOPE = "check:read";
+export const CHECK_SESSION_SENTINEL = "check";

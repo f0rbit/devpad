@@ -86,6 +86,7 @@ import {
 	type PipelineIngestResponseWire,
 } from "@devpad/schema/pipelines";
 import type { AuthError, AuthIdentity } from "./auth";
+import { apply_check_session } from "./check-session-route";
 import type { DoRouter } from "./do-router";
 import { validate_env } from "./env-schema";
 import { is_record, read_json } from "./record";
@@ -1113,6 +1114,11 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 
 	app.post("/auth/github-oidc", async (c) => apply_oidc_exchange(c.req.raw, c.get("deps")));
 
+	// Local operator path (verification-hardening 3.3): admin-only route
+	// minting a read-only `check:read` session for local `check` runs.
+	// Handler lives in `check-session-route.ts`.
+	app.post("/auth/check-session", async (c) => apply_check_session(c.req.raw, c.get("deps")));
+
 	// ─── OIDC trust-policy routes (admin-only) ──────────────────────
 	//
 	// Managing trust policies via a session token would be circular —
@@ -1363,8 +1369,9 @@ const session_scope_check = (identity: AuthIdentity, scope: string, package_id: 
  * and forwards with the admin bearer plus two headers:
  *
  *   `X-Devpad-Actor: <devpad user id>`        — who approved
- *   `X-Devpad-Actor-Channel: user | api`      — how the user was
+ *   `X-Devpad-Actor-Channel: user | api | check` — how the user was
  *                                               authenticated upstream
+ *                                               (only `user` is human)
  *
  * The headers are honoured ONLY for the `admin` identity (the devpad
  * Worker's bearer); session identities (GitHub Actions OIDC) are CI

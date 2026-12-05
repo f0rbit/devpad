@@ -51,6 +51,8 @@ export { make_cf_router } from "./do-router";
 export type { CallerIdentity, GrantCheckResponse, GrantRpcError, PipelinesGrantsRPC } from "./grants-rpc";
 export { PipelinesGrantsService } from "./grants-rpc";
 export { PipelinesGrantsEndpoint } from "./grants-rpc-entrypoint";
+export { PipelinesSessionEndpoint } from "./session-rpc-entrypoint";
+export { introspect_session, type PipelinesSessionsRPC } from "./session-introspect";
 export type { AuthError } from "./auth";
 export { is_bearer_valid, parse_bearer_header, require_bearer_token } from "./auth";
 export type {

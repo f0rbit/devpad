@@ -10,14 +10,17 @@
  *
  * `scope` is the GRANTED scope, the intersection of `requested_scope`
  * and the trust policy's `allowed_actions`; the literal list mirrors
- * `OIDC_SESSION_SCOPES` in `oidc-types.ts`. Adding a scope there is a
- * contract change: update these fixtures in the same PR.
+ * `OIDC_SESSION_SCOPES` in `oidc-types.ts` (`check:read` included —
+ * the read-only `check` principal scope, verification-hardening 3.3).
+ * Adding a scope there is a contract change: update these fixtures in
+ * the same PR.
  */
 import { z } from "zod";
 import { wire_error } from "./wire.js";
 
 export const oidc_session_scopes = [
 	"artifacts:upload",
+	"check:read",
 	"packages:write",
 	"runs:cancel",
 	"runs:events",
