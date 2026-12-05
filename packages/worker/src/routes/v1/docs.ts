@@ -11,9 +11,19 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { isProjectScopeDenied, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
+import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
+
+/**
+ * phase 3 (task 3.4b) — a scope denial. The check principal gets a bare 404
+ * (no existence leak); scoped API keys keep the 403 their existing guards
+ * are pinned to (tests/integration/scoped-keys.test.ts).
+ */
+function scope_denied_response(c: Context<AppContext>) {
+	if (c.get("auth_channel") === "check") return c.json(null, 404);
+	return c.json({ error: "Forbidden: API key is scoped to a different project" }, 403);
+}
 
 async function assertProjectOwnership(c: Context<AppContext>, project_id: string) {
 	const db = c.get("db");
@@ -23,7 +33,9 @@ async function assertProjectOwnership(c: Context<AppContext>, project_id: string
 	if (!project_result.ok || project_result.value.owner_id !== auth_user.id) {
 		return { ok: false as const, response: c.json({ error: "Project not found" }, 404) };
 	}
-	if (isProjectScopeDenied(c, project_id)) return { ok: false as const, response: projectScopeDeniedResponse(c) };
+	if (is_project_scope_denied(project_scope_of(c), project_id)) {
+		return { ok: false as const, response: scope_denied_response(c) };
+	}
 	return { ok: true as const };
 }
 
