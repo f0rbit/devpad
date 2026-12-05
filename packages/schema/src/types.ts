@@ -55,6 +55,7 @@ import type {
 	upsert_pipeline_package,
 	upsert_pipeline_run,
 	upsert_project,
+	upsert_project_input,
 	upsert_tag,
 	upsert_task_link,
 	upsert_todo,
@@ -143,6 +144,7 @@ export type UpsertPipelineDispatch = z.infer<typeof upsert_pipeline_dispatch>;
 
 // Validation schema types (inferred from Zod schemas)
 export type UpsertProject = z.infer<typeof upsert_project>;
+export type UpsertProjectInput = z.infer<typeof upsert_project_input>;
 export type UpsertTodo = z.infer<typeof upsert_todo>;
 export type UpsertTag = z.infer<typeof upsert_tag>;
 export type UpsertMilestone = z.infer<typeof upsert_milestone>;

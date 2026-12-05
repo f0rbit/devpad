@@ -19,6 +19,8 @@ import {
 	THREAD_STATUSES,
 } from "./database/schema.js";
 
+export { slugify } from "./slug.js";
+
 export const upsert_project = z.object({
 	id: z.string().optional().nullable(),
 	project_id: z.string(),
@@ -55,6 +57,30 @@ export const upsert_project = z.object({
 		.optional(),
 	current_version: z.string().nullable(),
 	force: z.boolean().optional().describe("Override protection on user-modified entities"),
+});
+
+// Create-friendly input schema for the `devpad_projects_upsert` tool (CLI
+// `projects create` + MCP), derived from `upsert_project` so the two never
+// drift. Every nullable field is optional; the tool layer fills them (null on
+// create, current values on update — see `normalise_project_upsert`) because
+// schema-level `.default(null)` would also apply on updates, where the service
+// writes every supplied field verbatim.
+export const upsert_project_input = upsert_project.extend({
+	project_id: upsert_project.shape.project_id
+		.nullish()
+		.describe("Project slug. Defaults to the slugified name when omitted"),
+	description: upsert_project.shape.description.nullish(),
+	specification: upsert_project.shape.specification.nullish(),
+	repo_url: upsert_project.shape.repo_url.nullish(),
+	repo_id: upsert_project.shape.repo_id.nullish(),
+	icon_url: upsert_project.shape.icon_url.nullish(),
+	link_url: upsert_project.shape.link_url.nullish(),
+	link_text: upsert_project.shape.link_text.nullish(),
+	current_version: upsert_project.shape.current_version.nullish(),
+	// The route's `upsert_project` defaults an omitted `deleted` back to false,
+	// so the tool must carry the previous row's value on updates — drop the
+	// schema-level default here and let `normalise_project_upsert` fill it.
+	deleted: upsert_project.shape.deleted.removeDefault(),
 });
 
 export const upsert_todo = z.object({

@@ -1,5 +1,6 @@
 import { CategoryCreateSchema, PostCreateSchema, PostListParamsSchema, PostUpdateSchema } from "@devpad/schema/blog";
 import { RUN_STATUSES, STAGE_EVENT_KINDS } from "@devpad/schema/database/schema";
+import type { Project, UpsertProject, UpsertProjectInput } from "@devpad/schema/types";
 import {
 	advance_stage_request,
 	apply_request,
@@ -10,10 +11,11 @@ import {
 	request_checkpoint_request,
 	save_config_request,
 	save_tags_request,
+	slugify,
 	upsert_goal,
 	upsert_hook,
 	upsert_milestone,
-	upsert_project,
+	upsert_project_input,
 	upsert_task_link,
 	upsert_todo,
 } from "@devpad/schema/validation";
@@ -104,7 +106,46 @@ const define_tool = <S extends z.ZodTypeAny>(def: {
 	execute: (client: ApiClient, input: z.infer<S>) => Promise<unknown>;
 }): ToolDefinition => def;
 
-// Tool definitions
+// Null-fills omitted nullable fields: `null` when creating (previous is
+// null), the current project's values when updating — so a partial update
+// through the tool can never wipe fields the caller didn't send. The HTTP
+// route itself only accepts full bodies (`upsert_project` requires every
+// nullable key), which is why the merge happens here, tool-side.
+const fill_project_fields = (input: UpsertProjectInput, previous: Project | null): UpsertProject => ({
+	...input,
+	project_id: input.project_id ?? previous?.project_id ?? slugify(input.name),
+	description: input.description ?? previous?.description ?? null,
+	specification: input.specification ?? previous?.specification ?? null,
+	repo_url: input.repo_url ?? previous?.repo_url ?? null,
+	repo_id: input.repo_id ?? previous?.repo_id ?? null,
+	icon_url: input.icon_url ?? previous?.icon_url ?? null,
+	link_url: input.link_url ?? previous?.link_url ?? null,
+	link_text: input.link_text ?? previous?.link_text ?? null,
+	current_version: input.current_version ?? previous?.current_version ?? null,
+	status: input.status ?? previous?.status,
+	visibility: input.visibility ?? previous?.visibility,
+	deleted: input.deleted ?? previous?.deleted ?? false,
+});
+
+// `devpad_projects_upsert` normaliser: `id` absent → create (project_id
+// defaults to the slugified name); `id` present → update, merging omitted
+// fields from the current project. An unknown id (404) is a create with a
+// caller-chosen id, as the route allows; any other fetch failure fails loudly
+// rather than null-filling a possibly-valid id.
+export const normalise_project_upsert = async (
+	client: ApiClient,
+	input: UpsertProjectInput,
+): Promise<UpsertProject> => {
+	if (input.id === undefined || input.id === null) return fill_project_fields(input, null);
+
+	const previous_result = await client.projects.getById(input.id);
+	if (!previous_result.ok && previous_result.error.status_code === 404) return fill_project_fields(input, null);
+	if (!previous_result.ok) {
+		throw new Error(`cannot update project ${input.id}: ${previous_result.error.message}`);
+	}
+	return fill_project_fields(input, previous_result.value);
+};
+
 export const tools: Record<string, ToolDefinition> = {
 	// Projects
 	devpad_projects_list: define_tool({
@@ -128,9 +169,10 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_projects_upsert: define_tool({
 		name: "devpad_projects_upsert",
 		description:
-			"Create or update a project (set deleted=true to delete). Returns 409 if entity is protected by user - pass force=true to override.",
-		inputSchema: upsert_project,
-		execute: async (client, input) => unwrap(await client.projects.upsert(input)),
+			"Create or update a project. Omit id to create: only name is required (project_id defaults to the slugified name, other fields default to null/DB defaults). Supply the id of an existing project to update it: omitted fields keep their current values (an unknown id creates a project with that id). Set deleted=true to delete. Returns 409 if entity is protected by user - pass force=true to override.",
+		inputSchema: upsert_project_input,
+		execute: async (client, input) =>
+			unwrap(await client.projects.upsert(await normalise_project_upsert(client, input))),
 	}),
 
 	devpad_projects_config_save: define_tool({

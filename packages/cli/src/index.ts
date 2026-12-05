@@ -6,6 +6,7 @@ import { Command } from "commander";
 import { Table } from "console-table-printer";
 import { register_admin_commands } from "./admin-commands";
 import { register_pipelines_commands } from "./commands/pipelines";
+import { action_projects_create } from "./commands/projects";
 import { register_graph_commands } from "./graph-commands";
 import { register_interface_commands } from "./interface-commands";
 import { register_plans_commands } from "./plans-commands";
@@ -118,25 +119,9 @@ projects
 	.requiredOption("-n, --name <name>", "Project name")
 	.option("-d, --description <description>", "Project description")
 	.option("--private", "Make project private", false)
+	.option("--id <id>", "Project slug (defaults to the slugified name)")
 	.action(async (options) => {
-		const spinner = createSpinner("Creating project...").start();
-		try {
-			const tool = getTool("devpad_projects_upsert");
-			if (!tool) throw new Error("Tool not found");
-
-			const client = getApiClient();
-			const result = await tool.execute(client, {
-				name: options.name,
-				description: options.description,
-				private: options.private,
-			});
-			if (!is_named_entity(result)) throw new Error("Unexpected response from tool");
-			spinner.succeed(`Project "${result.name}" created`);
-			console.log(chalk.green(`ID: ${result.id}`));
-		} catch (error) {
-			spinner.fail("Failed to create project");
-			handleError(error);
-		}
+		await action_projects_create(getApiClient)(options);
 	});
 
 projects
