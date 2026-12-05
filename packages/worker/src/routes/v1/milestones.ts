@@ -4,7 +4,12 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { filter_to_scope, is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
+import {
+	filter_to_scope,
+	is_project_scope_denied,
+	project_scope_of,
+	projectScopeDeniedResponse,
+} from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -41,6 +46,8 @@ app.post("/", requireAuth, zValidator("json", upsert_milestone), async (c) => {
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
 	const data = c.req.valid("json");
 
+	if (is_project_scope_denied(project_scope_of(c), data.project_id)) return projectScopeDeniedResponse(c);
+
 	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await milestones.upsertMilestone(db, data, auth_user.id, auth_channel);
 	if (!result.ok) {
@@ -70,6 +77,14 @@ app.patch("/:id", requireAuth, zValidator("json", upsert_milestone), async (c) =
 
 	if (!milestone_id) return c.json({ error: "Missing milestone ID" }, 400);
 
+	const scope = project_scope_of(c);
+	if (scope) {
+		const stored = await milestones.getMilestone(db, milestone_id);
+		if (stored.ok && stored.value && is_project_scope_denied(scope, stored.value.project_id))
+			return projectScopeDeniedResponse(c);
+		if (is_project_scope_denied(scope, data.project_id)) return projectScopeDeniedResponse(c);
+	}
+
 	const update_data = { ...data, id: milestone_id };
 	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await milestones.upsertMilestone(db, update_data, auth_user.id, auth_channel);
@@ -98,6 +113,10 @@ app.delete("/:id", requireAuth, async (c) => {
 	const milestone_id = c.req.param("id");
 
 	if (!milestone_id) return c.json({ error: "Missing milestone ID" }, 400);
+
+	const stored = await milestones.getMilestone(db, milestone_id);
+	if (is_project_scope_denied(project_scope_of(c), stored.ok && stored.value ? stored.value.project_id : null))
+		return projectScopeDeniedResponse(c);
 
 	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await milestones.deleteMilestone(db, milestone_id, auth_user.id, auth_channel);

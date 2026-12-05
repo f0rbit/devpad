@@ -1,12 +1,19 @@
 import { goals, milestones } from "@devpad/core/services";
 import { upsert_goal } from "@devpad/schema";
+import type { Database } from "@devpad/schema/database/types";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
+import { is_project_scope_denied, project_scope_of, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
+
+/** A goal's effective project is its milestone's project — resolve once per write guard. */
+async function goal_project_id(db: Database, goal_milestone_id: string) {
+	const milestone_result = await milestones.getMilestone(db, goal_milestone_id);
+	return milestone_result.ok && milestone_result.value ? milestone_result.value.project_id : null;
+}
 
 app.get("/", requireAuth, async (c) => {
 	const db = c.get("db");
@@ -55,6 +62,9 @@ app.post("/", requireAuth, zValidator("json", upsert_goal), async (c) => {
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
 	const data = c.req.valid("json");
 
+	if (is_project_scope_denied(project_scope_of(c), await goal_project_id(db, data.milestone_id)))
+		return projectScopeDeniedResponse(c);
+
 	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await goals.upsertGoal(db, data, auth_user.id, auth_channel);
 	if (!result.ok) {
@@ -84,6 +94,20 @@ app.patch("/:id", requireAuth, zValidator("json", upsert_goal), async (c) => {
 
 	if (!goal_id) return c.json({ error: "Missing goal ID" }, 400);
 
+	const scope = project_scope_of(c);
+	if (scope) {
+		const stored = await goals.getGoal(db, goal_id);
+		if (
+			is_project_scope_denied(
+				scope,
+				stored.ok && stored.value ? await goal_project_id(db, stored.value.milestone_id) : null,
+			)
+		)
+			return projectScopeDeniedResponse(c);
+		if (is_project_scope_denied(scope, await goal_project_id(db, data.milestone_id)))
+			return projectScopeDeniedResponse(c);
+	}
+
 	const update_data = { ...data, id: goal_id };
 	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await goals.upsertGoal(db, update_data, auth_user.id, auth_channel);
@@ -112,6 +136,15 @@ app.delete("/:id", requireAuth, async (c) => {
 	const goal_id = c.req.param("id");
 
 	if (!goal_id) return c.json({ error: "Missing goal ID" }, 400);
+
+	const stored = await goals.getGoal(db, goal_id);
+	if (
+		is_project_scope_denied(
+			project_scope_of(c),
+			stored.ok && stored.value ? await goal_project_id(db, stored.value.milestone_id) : null,
+		)
+	)
+		return projectScopeDeniedResponse(c);
 
 	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await goals.deleteGoal(db, goal_id, auth_user.id, auth_channel);

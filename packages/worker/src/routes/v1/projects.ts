@@ -6,7 +6,12 @@ import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { filter_to_scope, is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
+import {
+	filter_to_scope,
+	is_project_scope_denied,
+	project_scope_of,
+	projectScopeDeniedResponse,
+} from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -63,6 +68,16 @@ app.patch("/", requireAuth, zValidator("json", upsert_project), async (c) => {
 
 	if (data.owner_id && data.owner_id !== auth_user.id) {
 		return c.json({ error: "Unauthorized: owner_id mismatch" }, 401);
+	}
+
+	// A project-scoped key can only touch the project it is scoped to — and
+	// creating a NEW project is by definition outside that scope. The update
+	// target is resolved from the stored row, not the body.
+	const scope = project_scope_of(c);
+	if (scope) {
+		if (!data.id) return projectScopeDeniedResponse(c);
+		const stored = await projects.getProjectById(db, data.id);
+		if (is_project_scope_denied(scope, stored.ok ? stored.value.id : null)) return projectScopeDeniedResponse(c);
 	}
 
 	const session = c.get("session");
@@ -124,6 +139,8 @@ app.get("/:project_id/history", requireAuth, async (c) => {
 	if (!project_result.ok)
 		return c.json({ error: project_result.error.kind }, project_result.error.kind === "not_found" ? 404 : 500);
 	if (project_result.value.owner_id !== auth_user.id) return c.json({ error: "Unauthorized" }, 401);
+	if (is_project_scope_denied(project_scope_of(c), project_result.value.id))
+		return c.json({ error: "Project not found" }, 404);
 
 	const result = await action.getProjectHistory(db, project_result.value.id);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
@@ -142,6 +159,8 @@ app.get("/config", requireAuth, async (c) => {
 	if (!project_result.ok)
 		return c.json({ error: project_result.error.kind }, project_result.error.kind === "not_found" ? 404 : 500);
 	if (project_result.value.owner_id !== auth_user.id) return c.json({ error: "Unauthorized" }, 401);
+	if (is_project_scope_denied(project_scope_of(c), project_result.value.id))
+		return c.json({ error: "Project not found" }, 404);
 
 	const tag_configs = await db
 		.select({
@@ -193,6 +212,8 @@ app.get("/fetch_spec", requireAuth, async (c) => {
 	if (!project_result.ok)
 		return c.json({ error: project_result.error.kind }, project_result.error.kind === "not_found" ? 404 : 500);
 	if (project_result.value.owner_id !== auth_user.id) return c.json({ error: "Unauthorized" }, 401);
+	if (is_project_scope_denied(project_scope_of(c), project_result.value.id))
+		return c.json({ error: "Project not found" }, 404);
 
 	const repo_url = project_result.value.repo_url;
 	if (!repo_url) return c.json({ error: "Project has no repo_url" }, 400);
@@ -223,6 +244,7 @@ app.patch("/save_config", requireAuth, zValidator("json", save_config_request), 
 		return c.json({ error: found_result.error.kind }, 500);
 	}
 	if (found_result.value.owner_id !== auth_user.id) return c.json({ error: "Unauthorized" }, 401);
+	if (is_project_scope_denied(project_scope_of(c), found_result.value.id)) return projectScopeDeniedResponse(c);
 
 	try {
 		const current_tags = await db
@@ -326,6 +348,8 @@ app.get("/:id/milestones", requireAuth, async (c) => {
 		return c.json({ error: project_result.error.kind }, 500);
 	}
 	if (project_result.value.owner_id !== auth_user.id) return c.json({ error: "Unauthorized" }, 401);
+	if (is_project_scope_denied(project_scope_of(c), project_result.value.id))
+		return c.json({ error: "Project not found" }, 404);
 
 	const result = await milestones.getProjectMilestones(db, project_result.value.id);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
@@ -352,6 +376,8 @@ app.get("/:id/milestones/lens", requireAuth, async (c) => {
 		return c.json({ error: project_result.error.kind }, 500);
 	}
 	if (project_result.value.owner_id !== auth_user.id) return c.json({ error: "Unauthorized" }, 401);
+	if (is_project_scope_denied(project_scope_of(c), project_result.value.id))
+		return c.json({ error: "Project not found" }, 404);
 
 	const parsed_depth = Number(c.req.query("depth"));
 	const depth = Number.isFinite(parsed_depth) && parsed_depth > 0 ? parsed_depth : 2;
