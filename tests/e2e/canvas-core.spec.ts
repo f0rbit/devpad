@@ -34,6 +34,9 @@ const openCanvas = async (page: Page, project_id: string): Promise<Locator> => {
 	await page.goto(`/project/${project_id}/canvas`);
 	const viewport = page.getByTestId("canvas-viewport");
 	await expect(viewport).toBeVisible();
+	await expect(page.locator('[data-testid="canvas-viewport"][data-canvas-ready="true"]')).toBeVisible({
+		timeout: 15_000,
+	});
 	// `:visible` (not `.first()` in raw DOM order) — dagre layout order has no
 	// relationship to on-screen position, so the FIRST node in the DOM can
 	// legitimately be one culling hides once the real viewport is measured.
@@ -71,8 +74,10 @@ const readWorldScale = async (page: Page): Promise<number> => {
 	return Number(match[1]);
 };
 
-/** Matches `.canvas-world`'s CSS `transition: transform 210ms` / `zoom_to`'s real 200ms tween — see AGENTS.md's "E2E camera-settle gotcha". */
-const CAMERA_SETTLE_MS = 300;
+/** Resolves once the camera's tween/wheel/drag has finished — `data-camera-settled` mirrors `!camera.is_moving()`. */
+const waitSettled = async (page: Page): Promise<void> => {
+	await expect(page.getByTestId("canvas-viewport")).toHaveAttribute("data-camera-settled", "true", { timeout: 5000 });
+};
 
 /**
  * Same cold-hydration retry pattern as `outline-zoom.spec.ts`'s
@@ -89,6 +94,7 @@ const clickLevel = async (page: Page, level: CameraLevel, timeout = 5000): Promi
 		await button.click();
 		await expect(anyNodeAtLevel(page, level)).toBeVisible({ timeout });
 	}
+	await waitSettled(page);
 };
 
 const screenshot_dir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", ".plans", "screenshots");
@@ -100,7 +106,7 @@ async function captureLevel(page: Page, theme: "light" | "dark", level: CameraLe
 	// `data-lod`/visibility flip at the START of the 210ms `.canvas-world`
 	// transition (see AGENTS.md's "E2E camera-settle gotcha"), not the end —
 	// screenshotting before the tween settles catches mid-pan/zoom blur.
-	await expect(page.locator(".canvas-viewport-moving")).toHaveCount(0, { timeout: 5000 });
+	await waitSettled(page);
 	await page.evaluate(() => document.querySelector("astro-dev-toolbar")?.remove());
 	const output = resolve(screenshot_dir, `canvas-p2-${level}-${theme}.png`);
 	await page.screenshot({ path: output, fullPage: false });
@@ -150,7 +156,6 @@ test.describe("canvas home — P2.5 verification", () => {
 			// call below can otherwise race an in-flight tween and read an
 			// intermediate scale, throwing off every wheel step's math.
 			await clickLevel(page, "map");
-			await page.waitForTimeout(CAMERA_SETTLE_MS);
 
 			const box = await viewport.boundingBox();
 			if (!box) throw new Error("canvas viewport has no bounding box");
@@ -355,12 +360,6 @@ test.describe("canvas home — P2.5 verification", () => {
 		}) => {
 			await inject_test_user(context);
 			const viewport = await openCanvas(page, E2E_OUTLINE_PROJECT_ID);
-			// `layoutViewport`'s debounced re-layout (`LAYOUT_VIEWPORT_DEBOUNCE_MS`,
-			// canvas-surface.tsx) can still fire a LATE orientation flip after the
-			// immediate first measurement, under CPU contention — wait past that
-			// window before measuring anything below, so the layout (and content
-			// bounds this test's clamp math depends on) is fully settled first.
-			await page.waitForTimeout(400);
 			await clickLevel(page, "detail");
 
 			const box = await viewport.boundingBox();
@@ -447,7 +446,7 @@ test.describe("canvas home — P2.5 verification", () => {
 				for (const level of ["map", "neighborhood", "node"] as const) {
 					await page.getByRole("button", { name: LEVEL_LABEL[level], exact: true }).click();
 					await expect(anyNodeAtLevelAnywhere(page, level)).toHaveCount(1, { timeout: 5000 });
-					await expect(page.locator(".canvas-viewport-moving")).toHaveCount(0, { timeout: 5000 });
+					await waitSettled(page);
 					await page.evaluate(() => document.querySelector("astro-dev-toolbar")?.remove());
 					const output = resolve(screenshot_dir, `canvas-fluid-${level}-${theme}.png`);
 					await page.screenshot({ path: output, fullPage: false });
@@ -476,7 +475,7 @@ test.describe("canvas home — P2.5 verification", () => {
 			await page.mouse.move(box.x + box.width / 2 + 220, box.y + box.height / 2 - 150, { steps: 10 });
 			await page.mouse.up();
 			await expect(node).toHaveAttribute("data-pinned", "true");
-			await page.waitForTimeout(CAMERA_SETTLE_MS);
+			await waitSettled(page);
 			await page.evaluate(() => document.querySelector("astro-dev-toolbar")?.remove());
 			const dragged_output = resolve(screenshot_dir, "canvas-fluid-dragged-dark.png");
 			await page.screenshot({ path: dragged_output, fullPage: false });
@@ -498,31 +497,13 @@ test.describe("canvas home — P2.5 verification", () => {
 			await inject_test_user(context);
 			await page.setViewportSize({ width: 1440, height: 900 });
 			await openCanvas(page, E2E_CANVAS_STAGING_PROJECT_ID);
-			// `camera.set_content_bounds`'s effect fires once with a placeholder
-			// (still-loading) bounds, then again once the async graph fetch
-			// resolves with the REAL bounds — `map_scale` recomputes correctly
-			// each time, but nothing re-applies the new value to the camera's own
-			// `transform` until an explicit `zoom_to`/`fit`. Clicking a level
-			// button before that second recompute settles can animate to the
-			// STALE placeholder scale (pre-existing race, unrelated to this
-			// phase's fixes) — this wait is a test-only mitigation so the proof
-			// screenshots reliably show the real fit-to-forest map view.
-			await page.waitForTimeout(1500);
 
 			await page.emulateMedia({ colorScheme: "dark" });
 			for (const level of ["map", "neighborhood", "node"] as const) {
 				await page.getByRole("button", { name: LEVEL_LABEL[level], exact: true }).click();
 				await expect(anyNodeAtLevelAnywhere(page, level)).toHaveCount(1, { timeout: 5000 });
-				await expect(page.locator(".canvas-viewport-moving")).toHaveCount(0, { timeout: 5000 });
+				await waitSettled(page);
 				await page.evaluate(() => document.querySelector("astro-dev-toolbar")?.remove());
-				// Same settle wait `clickLevel` already bakes in (AGENTS.md's "E2E
-				// camera-settle gotcha") — `.canvas-viewport-moving` clearing only
-				// proves the animation reached raw=1, not that Solid's `stableLevel`
-				// effect (and therefore `.canvas-level-btn-active`/`data-lod`) has
-				// re-rendered and the browser has COMPOSITED that new frame yet. A
-				// bare double-`requestAnimationFrame` wasn't reliably enough extra
-				// margin in practice; this fixed wait is.
-				await page.waitForTimeout(CAMERA_SETTLE_MS);
 				const output = resolve(screenshot_dir, `canvas-box-${level}-dark.png`);
 				await page.screenshot({ path: output, fullPage: false });
 				expect(existsSync(output)).toBeTruthy();
@@ -544,9 +525,8 @@ test.describe("canvas home — P2.5 verification", () => {
 			await node.click({ force: true });
 			await clickLevel(page, "detail");
 			await expect(page.getByTestId("canvas-node-detail-panel")).toBeVisible({ timeout: 5000 });
-			await expect(page.locator(".canvas-viewport-moving")).toHaveCount(0, { timeout: 5000 });
+			await waitSettled(page);
 			await page.evaluate(() => document.querySelector("astro-dev-toolbar")?.remove());
-			await page.waitForTimeout(CAMERA_SETTLE_MS);
 			const detail_output = resolve(screenshot_dir, "canvas-box-detail-dark.png");
 			await page.screenshot({ path: detail_output, fullPage: false });
 			expect(existsSync(detail_output)).toBeTruthy();

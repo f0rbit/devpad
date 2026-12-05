@@ -324,6 +324,69 @@ describe("map level fits the whole forest", () => {
 	});
 });
 
+describe("re-fit until the user navigates", () => {
+	test("a bounds change re-fits while the user hasn't moved the camera", () => {
+		const camera = create_camera({ animation_ms: 0 });
+		camera.set_viewport({ width: 1000, height: 800 });
+		camera.set_content_bounds({ x: 0, y: 0, w: 500, h: 400 });
+		camera.fit();
+
+		camera.set_content_bounds({ x: 0, y: 0, w: 20_000, h: 16_000 });
+
+		expect(camera.level()).toBe("map");
+		const t = camera.transform();
+		expect(t.x + 10_000 * t.scale).toBeCloseTo(500, 6);
+		expect(t.y + 8_000 * t.scale).toBeCloseTo(400, 6);
+
+		camera.dispose();
+	});
+
+	test("a viewport change re-fits while the user hasn't moved the camera", () => {
+		const camera = create_camera({ animation_ms: 0 });
+		camera.set_content_bounds({ x: 0, y: 0, w: 20_000, h: 16_000 });
+		camera.set_viewport({ width: 1200, height: 800 });
+
+		const t = camera.transform();
+		expect(t.scale).toBeLessThan(LEVEL_SCALE.map);
+		expect(t.x + 10_000 * t.scale).toBeCloseTo(600, 6);
+
+		camera.dispose();
+	});
+
+	test("after a user pan, a bounds change only clamps — never re-fits", () => {
+		const camera = create_camera({ animation_ms: 0 });
+		camera.set_viewport({ width: 1000, height: 800 });
+		camera.set_content_bounds({ x: 0, y: 0, w: 500, h: 400 });
+		camera.fit();
+		camera.on_pointer_down({ clientX: 0, clientY: 0 });
+		camera.on_pointer_move({ clientX: 30, clientY: 20 });
+		camera.on_pointer_up();
+		const moved = camera.transform();
+
+		camera.set_content_bounds({ x: 0, y: 0, w: 500, h: 400 });
+
+		expect(camera.transform()).toEqual(moved);
+
+		camera.dispose();
+	});
+
+	test("zoom_to counts as user navigation; fit() hands control back", () => {
+		const camera = create_camera({ animation_ms: 0 });
+		camera.set_viewport({ width: 1000, height: 800 });
+		camera.set_content_bounds({ x: 0, y: 0, w: 500, h: 400 });
+		camera.zoom_to("detail");
+
+		camera.set_content_bounds({ x: 0, y: 0, w: 20_000, h: 16_000 });
+		expect(camera.level()).toBe("detail");
+
+		camera.fit();
+		camera.set_content_bounds({ x: 0, y: 0, w: 40_000, h: 32_000 });
+		expect(camera.level()).toBe("map");
+
+		camera.dispose();
+	});
+});
+
 describe("is_moving", () => {
 	test("true while dragging, false once released", () => {
 		const camera = create_camera({ animation_ms: 0 });
