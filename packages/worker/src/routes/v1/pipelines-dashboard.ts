@@ -11,25 +11,35 @@
  * Flow:
  *
  *  1. `requireAuth` middleware ensures a session/user is present (401).
- *  2. Ownership check via `doesUserOwnProject` happens BEFORE any pipeline
+ *  2. Project scope (task 3.4b): a project-scoped API key or the `check`
+ *     principal reading a project outside its scope gets 404 before any
+ *     pipeline read.
+ *  3. Ownership check via `doesUserOwnProject` happens BEFORE any pipeline
  *     read so we never leak counts to non-owners (403).
- *  3. Resolve the project to its pipeline_package(s) — a project may have
+ *  4. Resolve the project to its pipeline_package(s) — a project may have
  *     multiple packages; we aggregate across them.
- *  4. Call `get_dashboard` for each package and merge the snapshots.
- *  5. Optionally enrich with pulse `GET /summary` — if pulse is unreachable
+ *  5. Call `get_dashboard` for each package and merge the snapshots.
+ *  6. Optionally enrich with pulse `GET /summary` — if pulse is unreachable
  *     or unconfigured, we still render the response with `pulse: null`
  *     (NOT a 503). The dashboard is run-data first; pulse is best-effort.
  *  6. Stamp `Cache-Control: public, max-age=30` (shorter than pulse's 60s
  *     since pipeline state changes more frequently).
+ *  7. Contract check (verification-hardening 2.3c): the assembled body is
+ *     parsed with `pipelines_dashboard_wire` before it is relayed; drift
+ *     from the aggregator ⇒ 502 `pipelines_contract_violation`. The pulse
+ *     enrichment is best-effort by design (`.catch(null)` on the wire
+ *     field) — a malformed pulse body degrades to `pulse: null`.
  */
 
 import { pipelines, projects } from "@devpad/core/services";
 import type { DashboardResponse } from "@devpad/schema/validation";
+import { pipelines_dashboard_wire } from "@devpad/schema/pipelines";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
 import { is_record } from "../../lib/is-record.js";
 import { requireAuth } from "../../middleware/auth.js";
+import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -176,6 +186,27 @@ const aggregate_snapshots = (
 const DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_WINDOW_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
+/**
+ * Contract-check the assembled dashboard body (verification-hardening 2.3c)
+ * before it reaches the page. The snapshot itself comes from the typed
+ * aggregator, so this only fails when the aggregator's output drifts from
+ * `pipelines_dashboard_wire` — a 502 `pipelines_contract_violation`
+ * (route + Zod issue paths logged), never a silently-wrong payload. The
+ * pulse enrichment is best-effort by design: the wire schema's
+ * `.catch(null)` keeps a malformed pulse body lenient, and
+ * `try_pulse_summary` already degrades to `null`.
+ */
+const relay_dashboard = (c: Context<AppContext>, body: unknown): Response => {
+	const parsed = pipelines_dashboard_wire.safeParse(body);
+	if (!parsed.success) {
+		const issue_paths = parsed.error.issues.map((issue) => `${issue.path.map(String).join(".")}: ${issue.message}`);
+		c.get("log")?.warning("pipelines_contract_violation", { route: "/pipelines/dashboard", issues: issue_paths });
+		return c.json({ error: "pipelines_contract_violation" }, 502);
+	}
+	c.header("Cache-Control", "public, max-age=30");
+	return c.json(parsed.data);
+};
+
 app.get("/dashboard", requireAuth, async (c) => {
 	const db = c.get("db");
 	const user = c.get("user");
@@ -183,6 +214,13 @@ app.get("/dashboard", requireAuth, async (c) => {
 
 	const project_id = c.req.query("project_id");
 	if (!project_id) return c.json({ error: "project_id required" }, 400);
+
+	// Scope (task 3.4b) BEFORE any DB read of pipeline_* tables — a project
+	// outside the caller's allowlist/key scope is 404, never 403.
+	if (is_project_scope_denied(project_scope_of(c), project_id)) {
+		c.get("log")?.warning("dashboard_scope_denied", { project_id });
+		return c.json({ error: "Not found" }, 404);
+	}
 
 	// Ownership BEFORE any DB read of pipeline_* tables.
 	const ownership = await projects.doesUserOwnProject(db, user.id, project_id);
@@ -212,11 +250,7 @@ app.get("/dashboard", requireAuth, async (c) => {
 	if (packages.length === 0) {
 		// No package linked → return an empty snapshot rather than 404 so the
 		// UI can render its empty state without an error toast.
-		c.header("Cache-Control", "public, max-age=30");
-		return c.json({
-			...aggregate_snapshots([]),
-			pulse: null,
-		});
+		return relay_dashboard(c, { ...aggregate_snapshots([]), pulse: null });
 	}
 
 	// Call get_dashboard for each package.
@@ -244,12 +278,7 @@ app.get("/dashboard", requireAuth, async (c) => {
 
 	const combined = aggregate_snapshots(per_package);
 	const pulse = await try_pulse_summary(c, project_id);
-
-	c.header("Cache-Control", "public, max-age=30");
-	return c.json({
-		...combined,
-		pulse,
-	});
+	return relay_dashboard(c, { ...combined, pulse });
 });
 
 export default app;

@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ApiKey } from "@devpad/schema";
 import {
@@ -45,6 +46,14 @@ const SCOPE_OPTIONS: { value: ApiKeyScope; label: string }[] = [
 ];
 
 export default function ApiKeyManager(props: ApiKeyManagerProps) {
+	return (
+		<IslandBoundary component="ApiKeyManager">
+			<ApiKeyManagerContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 	const [keys, setKeys] = createSignal<ApiKey[]>(props.keys);
 	const [showCreate, setShowCreate] = createSignal(false);
 	const [newKeyName, setNewKeyName] = createSignal("");

@@ -1,3 +1,4 @@
+import IslandBoundary from "@/lib/island-boundary";
 import ArrowBigUp from "lucide-solid/icons/arrow-big-up";
 import GitCommit from "lucide-solid/icons/git-commit-horizontal";
 import MessageSquareText from "lucide-solid/icons/message-square-text";
@@ -151,6 +152,14 @@ function BlueskyPostRow(props: { item: MockTimelineItem }) {
 }
 
 export default function TimelinePreview() {
+	return (
+		<IslandBoundary component="TimelinePreview">
+			<TimelinePreviewContent />
+		</IslandBoundary>
+	);
+}
+
+function TimelinePreviewContent() {
 	return (
 		<div class="timeline-flat">
 			<For each={mockData}>

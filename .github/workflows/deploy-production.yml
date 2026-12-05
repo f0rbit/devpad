@@ -8,6 +8,9 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Checkout code
@@ -29,6 +32,9 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Config preflight
+        run: bun run config:preflight --worker main --env production
+
       - name: Build unified worker
         run: bun run build:worker
         env:
@@ -45,7 +51,31 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
+      - name: Record deploy timestamp
+        run: echo "DEPLOY_TS=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+
       - name: Deploy to production
         run: bunx wrangler deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      - name: Config live check
+        run: bun run config:live --script devpad-unified
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      - name: Smoke
+        id: smoke
+        run: bun run smoke --target main
+
+      # D6: a production smoke failure auto-rolls back to the previous
+      # deployment, then the job fails (the smoke step's failure already
+      # marks it). A check failure fails the job with NO rollback.
+      - name: Rollback to previous deployment
+        if: failure() && steps.smoke.outcome == 'failure'
+        run: bunx wrangler rollback --yes
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      - name: Check
+        run: bun run check --target main --since "$DEPLOY_TS"

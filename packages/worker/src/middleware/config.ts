@@ -1,8 +1,16 @@
 import { createMiddleware } from "hono/factory";
 import type { AppConfig, AppContext, OAuthSecrets } from "../bindings.js";
+import { validate_env } from "../env-schema.js";
 
 export const configMiddleware = createMiddleware<AppContext>(async (c, next) => {
 	const env = c.env;
+
+	// phase 3 (task 3.1a) — degrade visibly, never silently: a missing or
+	// malformed required binding is logged by NAME (never value) on every
+	// request it affects, and surfaces aggregate in the unauthenticated
+	// `/health` response (`config_ok` / `missing`).
+	const check = validate_env(env);
+	if (!check.ok) c.get("log")?.warning("worker env validation failed", { missing: check.missing });
 
 	const config: AppConfig = {
 		environment: env.ENVIRONMENT,

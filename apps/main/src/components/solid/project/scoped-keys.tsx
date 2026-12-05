@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ApiKey } from "@devpad/schema";
 import { Button, Input } from "@f0rbit/ui";
@@ -17,6 +18,14 @@ export type ScopedKeysProps = { projectId: string };
  * only ever carries the hash).
  */
 export default function ScopedKeys(props: ScopedKeysProps) {
+	return (
+		<IslandBoundary component="ScopedKeys">
+			<ScopedKeysContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function ScopedKeysContent(props: ScopedKeysProps) {
 	const client = getBrowserClient();
 	const [keys, setKeys] = createSignal<ApiKey[]>([]);
 	const [name, setName] = createSignal("");

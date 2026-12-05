@@ -1,9 +1,18 @@
+import IslandBoundary from "@/lib/island-boundary";
 import { Step, Stepper } from "@f0rbit/ui";
 import LayoutList from "lucide-solid/icons/layout-list";
 import Link from "lucide-solid/icons/link";
 import RefreshCw from "lucide-solid/icons/refresh-cw";
 
 export default function HowItWorks() {
+	return (
+		<IslandBoundary component="HowItWorks">
+			<HowItWorksContent />
+		</IslandBoundary>
+	);
+}
+
+function HowItWorksContent() {
 	return (
 		<section class="how-it-works-section">
 			<h2>How it works</h2>

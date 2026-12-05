@@ -5,6 +5,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
+import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 import { contentful_status } from "../../utils/response.js";
 
 const app = new Hono<AppContext>();
@@ -111,10 +112,25 @@ const read_project_body = async (c: Context<AppContext>): Promise<{ text: string
 
 const project_param = (c: Context<AppContext>): string | null => c.req.param("project_id") ?? null;
 
+/**
+ * Generalised project-scope guard (task 3.4b): a project-scoped API key or
+ * the `check` principal may only touch pulse data of its in-scope
+ * projects. Outside scope — or a route with no project to match against
+ * (fail closed) — is 404, never 403.
+ */
+const guard_project_scope = (c: Context<AppContext>, project_id: string | null | undefined): Response | null => {
+	if (!is_project_scope_denied(project_scope_of(c), project_id)) return null;
+	c.get("log")?.warning("pulse_proxy_scope_denied", { project_id });
+	return c.json({ error: "Not found" }, 404);
+};
+
 const guard_project_owner = async (c: Context<AppContext>, project_id: string): Promise<Response | null> => {
 	const db = c.get("db");
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
+
+	const scope_denial = guard_project_scope(c, project_id);
+	if (scope_denial) return scope_denial;
 
 	const ownership = await projects.doesUserOwnProject(db, user.id, project_id);
 	if (!ownership.ok || !ownership.value) {
@@ -195,6 +211,10 @@ app.get("/admin/subs/:id", requireAuth, async (c) => {
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
 
+	// No project to match against — fail closed for scoped callers.
+	const scope_denial = guard_project_scope(c, null);
+	if (scope_denial) return scope_denial;
+
 	const id = c.req.param("id");
 	return forward_to_pulse(c, { pulse_path: `/admin/subs/${id}` });
 });
@@ -235,6 +255,8 @@ app.post("/admin/subs", requireAuth, async (c) => {
 app.patch("/admin/subs/:id", requireAuth, async (c) => {
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
+	const scope_denial = guard_project_scope(c, null);
+	if (scope_denial) return scope_denial;
 	const id = c.req.param("id");
 	return forward_to_pulse(c, { pulse_path: `/admin/subs/${id}`, method: "PATCH" });
 });
@@ -242,6 +264,8 @@ app.patch("/admin/subs/:id", requireAuth, async (c) => {
 app.delete("/admin/subs/:id", requireAuth, async (c) => {
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
+	const scope_denial = guard_project_scope(c, null);
+	if (scope_denial) return scope_denial;
 	const id = c.req.param("id");
 	return forward_to_pulse(c, { pulse_path: `/admin/subs/${id}`, method: "DELETE" });
 });

@@ -1,3 +1,4 @@
+import IslandBoundary from "@/lib/island-boundary";
 import {
 	Badge,
 	Button,
@@ -86,6 +87,14 @@ const handleViewTimeline = (slug: string) => {
 };
 
 export default function ProfileList(props: ProfileListProps) {
+	return (
+		<IslandBoundary component="ProfileList">
+			<ProfileListContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function ProfileListContent(props: ProfileListProps) {
 	const [fetchTrigger] = createSignal(0);
 
 	const [profiles, { refetch }] = createResource(

@@ -123,17 +123,72 @@ const pipelines_stub_package = (): Record<string, unknown> => ({
 	protected: false,
 });
 
+const pipelines_stub_analysis_template = (): Record<string, unknown> => ({
+	id: "pipeline-analysis-template_stub",
+	owner_id: "user_stub",
+	name: "stub",
+	query_dsl: {},
+	threshold_dsl: "errors > 0",
+	window_ms: 600_000,
+	created_at: STUB_TIMESTAMP,
+	updated_at: STUB_TIMESTAMP,
+	deleted: false,
+	created_by: "user",
+	modified_by: "user",
+	protected: false,
+});
+
+const pipelines_stub_oidc_trust = (): Record<string, unknown> => ({
+	id: "pipeline-oidc-trust_stub",
+	owner_id: "user_stub",
+	provider: "github",
+	github_owner: "stub-owner",
+	repo_pattern: "*",
+	allowed_refs: [],
+	allowed_environments: ["production"],
+	expected_audience: "https://pipelines.example",
+	allowed_actions: ["runs:start"],
+	session_ttl_seconds: 900,
+	last_used_at: null,
+	repository_id: null,
+	repository_owner_id: null,
+	created_at: STUB_TIMESTAMP,
+	updated_at: STUB_TIMESTAMP,
+	deleted: false,
+	created_by: "user",
+	modified_by: "user",
+	protected: false,
+});
+
 const stub_value_for = (method: string, pathname: string): unknown => {
 	if (pathname.endsWith("/dispatches"))
 		return { run_id: "pipeline-run_stub", run_status: "deploying", commit_sha: null, dispatches: [] };
 	if (/\/runs\/[^/]+$/.test(pathname)) return pipelines_stub_run();
-	if (pathname === "/runs") return [];
+	// POST /runs value = the run-start shape (`run_id` + `status` + the
+	// orchestrator's internal plan/advance echo, which
+	// `pipeline_run_start_wire` deliberately strips).
+	if (pathname === "/runs")
+		return method === "POST" ? { run_id: "pipeline-run_stub", status: "queued", plan: {}, advance: {} } : [];
 	if (/\/runs\/[^/]+\/events$/.test(pathname))
 		return method === "POST" ? { event_id: "pipeline-stage-event_stub", duplicated: false, tick: "applied" } : [];
 	if (pathname === "/grants") return [];
 	if (/\/grants\/[^/]+\/approve$/.test(pathname)) return pipelines_stub_grant();
-	if (pathname === "/packages") return method === "GET" ? [] : pipelines_stub_package();
-	if (/^\/packages(\/|$)/.test(pathname)) return pipelines_stub_package();
+	if (/\/grants\/[^/]+\/deny$/.test(pathname)) return { success: true };
+	if (pathname === "/packages")
+		return method === "GET" ? [] : method === "DELETE" ? { deleted: true } : pipelines_stub_package();
+	if (/^\/packages(\/|$)/.test(pathname)) return method === "DELETE" ? { deleted: true } : pipelines_stub_package();
+	if (/^\/analysis-templates(\/|$)/.test(pathname))
+		return method === "DELETE"
+			? { deleted: true }
+			: method === "GET" && !pathname.includes("/analysis-templates/")
+				? [pipelines_stub_analysis_template()]
+				: pipelines_stub_analysis_template();
+	if (/^\/oidc-trust(\/|$)/.test(pathname))
+		return method === "DELETE"
+			? { deleted: true }
+			: method === "GET" && !pathname.includes("/oidc-trust/")
+				? [pipelines_stub_oidc_trust()]
+				: pipelines_stub_oidc_trust();
 	return { recorded: method };
 };
 

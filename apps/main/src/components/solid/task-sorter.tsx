@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type {
 	Project,
@@ -64,7 +65,15 @@ const by_due_date = (a: TaskType, b: TaskType) => {
 
 // SolidJS component to render <Task />
 // takes list of Tasks, a default selected option, and project_map array as props
-export function TaskSorter({
+export function TaskSorter(props: Props) {
+	return (
+		<IslandBoundary component="TaskSorter">
+			<TaskSorterContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function TaskSorterContent({
 	tasks: defaultTasks,
 	defaultOption,
 	project_map,

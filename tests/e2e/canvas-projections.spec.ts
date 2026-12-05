@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { CANVAS_NODE_W } from "../../apps/main/src/components/solid/canvas/layout";
+import { E2E_CANVAS_PROJECT_ID } from "./fixtures/canvas-ids";
 import { E2E_CANVAS_P3_AGENT_CHILD, E2E_CANVAS_P3_CHILD, E2E_CANVAS_P3_PROJECT_ID } from "./fixtures/canvas-p3-ids";
 import { E2E_SESSION_ID } from "./fixtures/outline-ids";
 
@@ -26,13 +27,16 @@ const inject_test_user = async (context: BrowserContext) => {
 	await context.addCookies([{ name: "auth_session", value: E2E_SESSION_ID, domain: "localhost", path: "/" }]);
 };
 
-const openCanvas = async (page: Page): Promise<void> => {
+const openCanvas = async (page: Page, project_id: string = E2E_CANVAS_P3_PROJECT_ID): Promise<void> => {
 	// `/canvas` now 301s to `/project/:id` (P4.1 IA absorption) before the
 	// cold `client:load` island hydrates — the extra redirect hop pushes the
 	// FIRST navigation in this file past the default 5s visibility timeout
 	// often enough to matter; match the node-visibility timeout below.
-	await page.goto(`/project/${E2E_CANVAS_P3_PROJECT_ID}/canvas`);
+	await page.goto(`/project/${project_id}/canvas`);
 	await expect(page.getByTestId("canvas-viewport")).toBeVisible({ timeout: 10_000 });
+	await expect(page.locator('[data-testid="canvas-viewport"][data-canvas-ready="true"]')).toBeVisible({
+		timeout: 15_000,
+	});
 	await expect(page.locator("[data-canvas-node]:visible").first()).toBeVisible({ timeout: 10_000 });
 	// The dev-only Astro toolbar floats over the full viewport and can
 	// intercept a click landing anywhere near the bottom of the page —
@@ -58,9 +62,6 @@ const clickNode = async (page: Page, task_id: string): Promise<void> => {
 	await nodeFor(page, task_id).click({ force: true });
 };
 
-/** Matches `.canvas-world`'s CSS `transition: transform 210ms` — a level's `data-lod` attribute flips at animation START, not end, so any code reading on-screen POSITIONS (a `boundingBox()` for a drag, not just presence) has to wait out the tween too. */
-const CAMERA_SETTLE_MS = 300;
-
 /**
  * Same cold-hydration retry pattern as `canvas-core.spec.ts`'s `clickLevel`
  * — the canvas surface is a `client:load` Astro island, so the FIRST
@@ -80,7 +81,7 @@ const clickLevel = async (page: Page, label: "Map" | "Neighborhood" | "Node" | "
 			timeout: 5000,
 		});
 	}
-	await page.waitForTimeout(CAMERA_SETTLE_MS);
+	await expect(page.getByTestId("canvas-viewport")).toHaveAttribute("data-camera-settled", "true", { timeout: 5000 });
 };
 
 const screenshot_dir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", ".plans", "screenshots");
@@ -141,7 +142,7 @@ test.describe("canvas home — P3 verification", () => {
 		// below centers it on screen deterministically rather than landing
 		// wherever the unfocused content-bounds center happened to be.
 		await clickNode(page, E2E_CANVAS_P3_CHILD);
-		await page.waitForTimeout(350);
+		await expect(page.getByTestId("canvas-viewport")).toHaveAttribute("data-camera-settled", "true", { timeout: 5000 });
 
 		// "Node" LOD — the full 250x124 card, not the tiny 20px map dot, so the
 		// simulated drag has a reliable hit-target.
@@ -155,6 +156,9 @@ test.describe("canvas home — P3 verification", () => {
 		await page.mouse.down();
 		// Well past the 4px drag threshold.
 		await page.mouse.move(box.x + box.width / 2 + 120, box.y + box.height / 2 + 80, { steps: 8 });
+		const pin_saved = page.waitForResponse(
+			(response) => response.request().method() === "PUT" && response.url().includes("view-state"),
+		);
 		await page.mouse.up();
 
 		await expect(node).toHaveAttribute("data-pinned", "true");
@@ -169,7 +173,7 @@ test.describe("canvas home — P3 verification", () => {
 		// The PUT is debounced (VIEW_STATE_SAVE_DEBOUNCE_MS = 500ms) — wait past
 		// it before reloading, or the reload can race an in-flight/not-yet-fired
 		// save and reload against the OLD server-side layout.
-		await page.waitForTimeout(700);
+		expect((await pin_saved).ok()).toBe(true);
 
 		// A fresh navigation re-fetches view-state from the server — proves the
 		// pin was actually persisted, not just held in the page's own memory.
@@ -180,6 +184,9 @@ test.describe("canvas home — P3 verification", () => {
 		// Reload just landed — same cold-hydration first-interaction race as the
 		// initial HUD clicks, so this click gets the same retry.
 		const resetButton = page.getByTestId("canvas-reset-layout");
+		const reset_saved = page.waitForResponse(
+			(response) => response.request().method() === "PUT" && response.url().includes("view-state"),
+		);
 		await resetButton.click();
 		try {
 			await expect(nodeFor(page, E2E_CANVAS_P3_CHILD)).toHaveAttribute("data-pinned", "false", { timeout: 2000 });
@@ -188,9 +195,8 @@ test.describe("canvas home — P3 verification", () => {
 			await expect(nodeFor(page, E2E_CANVAS_P3_CHILD)).toHaveAttribute("data-pinned", "false", { timeout: 5000 });
 		}
 		await expect(page.getByTestId("canvas-reset-layout")).toBeHidden();
-		// reset fires its PUT immediately (no debounce) but it's still an
-		// in-flight network request — give it a moment before reloading.
-		await page.waitForTimeout(500);
+		// reset fires its PUT immediately (no debounce) — wait for it to land before reloading.
+		expect((await reset_saved).ok()).toBe(true);
 
 		await page.reload();
 		await expect(page.getByTestId("canvas-viewport")).toBeVisible();
@@ -235,13 +241,14 @@ test.describe("canvas home — P3 verification", () => {
 			await route.continue();
 		});
 
-		await openCanvas(page);
+		// A tiny fixture's initial fit legitimately lands on node LOD (and loads
+		// projections at once); the 500-node fixture fits at map, so "never at
+		// map/neighborhood" is observable from a cold load.
+		await openCanvas(page, E2E_CANVAS_PROJECT_ID);
 		await clickLevel(page, "Map");
-		await page.waitForTimeout(300);
 		expect(docs_requests).toBe(0);
 
 		await clickLevel(page, "Neighborhood");
-		await page.waitForTimeout(300);
 		expect(docs_requests).toBe(0);
 
 		await clickLevel(page, "Node");
@@ -251,7 +258,6 @@ test.describe("canvas home — P3 verification", () => {
 		// Staying at node/detail LOD never re-fetches — one batched load per
 		// project-graph revalidate, not per visible-set change.
 		await clickLevel(page, "Detail");
-		await page.waitForTimeout(300);
 		expect(docs_requests).toBe(after_first_load);
 	});
 
@@ -283,7 +289,7 @@ test.describe("canvas home — P3 verification", () => {
 			await node.click();
 			await node.click();
 			await node.press("Enter");
-			await expect(page.getByTestId("canvas-node-detail-panel")).toBeVisible({ timeout: CAMERA_SETTLE_MS + 2000 });
+			await expect(page.getByTestId("canvas-node-detail-panel")).toBeVisible({ timeout: 5000 });
 
 			for (const theme of ["light", "dark"] as const) {
 				await page.emulateMedia({ colorScheme: theme });

@@ -2,8 +2,14 @@ import { milestones } from "@devpad/core/services";
 import { upsert_milestone } from "@devpad/schema";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
-import type { AppContext } from "../../bindings.js";
+import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
+import {
+	filter_to_scope,
+	is_project_scope_denied,
+	project_scope_of,
+	projectScopeDeniedResponse,
+} from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -14,7 +20,7 @@ app.get("/", requireAuth, async (c) => {
 
 	const result = await milestones.getUserMilestones(db, auth_user.id);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
-	return c.json(result.value);
+	return c.json(filter_to_scope(project_scope_of(c), result.value, (m) => m.project_id));
 });
 
 app.get("/:id", requireAuth, async (c) => {
@@ -29,6 +35,8 @@ app.get("/:id", requireAuth, async (c) => {
 		return c.json({ error: result.error.kind }, 500);
 	}
 	if (!result.value) return c.json({ error: "Milestone not found" }, 404);
+	if (is_project_scope_denied(project_scope_of(c), result.value.project_id))
+		return c.json({ error: "Milestone not found" }, 404);
 	return c.json(result.value);
 });
 
@@ -38,7 +46,9 @@ app.post("/", requireAuth, zValidator("json", upsert_milestone), async (c) => {
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
 	const data = c.req.valid("json");
 
-	const auth_channel = c.get("auth_channel");
+	if (is_project_scope_denied(project_scope_of(c), data.project_id)) return projectScopeDeniedResponse(c);
+
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await milestones.upsertMilestone(db, data, auth_user.id, auth_channel);
 	if (!result.ok) {
 		if (result.error.kind === "forbidden") return c.json({ error: result.error.message }, 401);
@@ -67,8 +77,16 @@ app.patch("/:id", requireAuth, zValidator("json", upsert_milestone), async (c) =
 
 	if (!milestone_id) return c.json({ error: "Missing milestone ID" }, 400);
 
+	const scope = project_scope_of(c);
+	if (scope) {
+		const stored = await milestones.getMilestone(db, milestone_id);
+		if (stored.ok && stored.value && is_project_scope_denied(scope, stored.value.project_id))
+			return projectScopeDeniedResponse(c);
+		if (is_project_scope_denied(scope, data.project_id)) return projectScopeDeniedResponse(c);
+	}
+
 	const update_data = { ...data, id: milestone_id };
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await milestones.upsertMilestone(db, update_data, auth_user.id, auth_channel);
 	if (!result.ok) {
 		if (result.error.kind === "forbidden") return c.json({ error: result.error.message }, 401);
@@ -96,7 +114,11 @@ app.delete("/:id", requireAuth, async (c) => {
 
 	if (!milestone_id) return c.json({ error: "Missing milestone ID" }, 400);
 
-	const auth_channel = c.get("auth_channel");
+	const stored = await milestones.getMilestone(db, milestone_id);
+	if (is_project_scope_denied(project_scope_of(c), stored.ok && stored.value ? stored.value.project_id : null))
+		return projectScopeDeniedResponse(c);
+
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await milestones.deleteMilestone(db, milestone_id, auth_user.id, auth_channel);
 	if (!result.ok) {
 		if (result.error.kind === "forbidden") return c.json({ error: result.error.message }, 401);
@@ -118,6 +140,8 @@ app.get("/:id/goals", requireAuth, async (c) => {
 		return c.json({ error: milestone_result.error.kind }, 500);
 	}
 	if (!milestone_result.value) return c.json({ error: "Milestone not found" }, 404);
+	if (is_project_scope_denied(project_scope_of(c), milestone_result.value.project_id))
+		return c.json({ error: "Milestone not found" }, 404);
 
 	const { goals } = await import("@devpad/core/services");
 	const result = await goals.getMilestoneGoals(db, milestone_id);

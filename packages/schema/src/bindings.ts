@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { SessionIntrospectionInput, SessionIntrospectionResult } from "./contracts/session-introspection.js";
 
 export const AuthUserSchema = z
 	.object({
@@ -30,6 +31,17 @@ export type GitHubVaultBinding = {
 	): Promise<VaultRpcResult<{ id: number; tag_name: string; html_url: string }>>;
 };
 
+// phase 3 (task 3.1a) — the orchestrator's `PipelinesSessionEndpoint` RPC
+// contract. Structural on purpose, like `GitHubVaultBinding` above: the main
+// worker's `PIPELINES_SESSIONS` service binding and the orchestrator's
+// WorkerEntrypoint both implement against this shape, sourced from the
+// cross-repo contract in `contracts/session-introspection.ts`. The
+// discriminated result union carries the inactive/expired case as
+// `active: false` — errors are results, never throws.
+export type PipelinesSessionsBinding = {
+	introspect(input: SessionIntrospectionInput): Promise<SessionIntrospectionResult>;
+};
+
 export type Bindings = {
 	DB?: D1Database;
 	BLOG_CORPUS_BUCKET?: R2Bucket;
@@ -49,6 +61,14 @@ export type Bindings = {
 	// missing binding as "vault actions not configured" (permanent failure,
 	// not a retry loop).
 	VAULT_GITHUB?: GitHubVaultBinding;
+	// phase 3 (task 3.1a) — service binding to the orchestrator's
+	// `PipelinesSessionEndpoint` (wrangler.toml `[[services]]` +
+	// `[[env.preview.services]]`, entrypoint `PipelinesSessionEndpoint`).
+	// Bound in BOTH environments: preview binds the production orchestrator
+	// singleton for session introspection only — its pipelines proxy stays
+	// unconfigured by design. `validate_env`
+	// (packages/worker/src/env-schema.ts) flags the binding when absent.
+	PIPELINES_SESSIONS?: PipelinesSessionsBinding;
 	PIPELINES_API_BASE?: string;
 	PIPELINES_TOKEN?: string;
 	// v2.4 (task A3.6) — GitHub App webhook signing secret. Absent means the

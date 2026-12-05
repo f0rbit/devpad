@@ -17,7 +17,14 @@ type CookieAdapter = {
 
 type AuthResult = {
 	user: AuthUser;
-	session: { id: string } | null;
+	/**
+	 * `authorization` carries the original `Authorization: Session <token>`
+	 * header for the `check` sentinel session (phase 3, task 3.4a) — the
+	 * edge already validated it before setting `X-Auth-User`, so
+	 * `getServerApiClient` can forward it to the worker. Cookie paths leave
+	 * it unset.
+	 */
+	session: { id: string; authorization?: string } | null;
 	redirect?: string;
 };
 
@@ -27,13 +34,15 @@ export async function resolveAuth(
 	apiServerBase: string,
 ): Promise<AuthResult> {
 	let user: AuthUser = null;
-	let session: { id: string } | null = null;
+	let session: { id: string; authorization?: string } | null = null;
 
 	const authUserHeader = request.headers.get("X-Auth-User");
 	if (authUserHeader) {
 		try {
 			user = AuthUserSchema.parse(JSON.parse(authUserHeader));
-			session = { id: request.headers.get("X-Auth-Session-Id") ?? "injected" };
+			const session_id = request.headers.get("X-Auth-Session-Id") ?? "injected";
+			const authorization = request.headers.get("Authorization");
+			session = authorization?.startsWith("Session ") ? { id: session_id, authorization } : { id: session_id };
 		} catch (error) {
 			auth_log.warn("X-Auth-User header failed validation, degrading to anonymous", {
 				error: error instanceof Error ? error.message : String(error),

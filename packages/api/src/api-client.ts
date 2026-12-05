@@ -194,7 +194,7 @@ export type BubbleStep = { task: Task; via: CompletedVia };
 export type DoneResponse = { completed: Task; bubbled: BubbleStep[]; hooks_fired: string[] };
 import { ApiError } from "./errors";
 import { HTTP_STATUS } from "./error-handlers";
-import { ApiClient as HttpClient } from "./request";
+import { ApiClient as HttpClient, type FetchFn } from "./request";
 import { type ApiResult, wrap } from "./result";
 
 type TagWithCount = { tag: string; count: number };
@@ -262,7 +262,7 @@ export class ApiClient {
 		max_history_size?: number;
 		credentials?: "include" | "omit" | "same-origin";
 		default_headers?: Record<string, string>;
-		custom_fetch?: typeof fetch;
+		custom_fetch?: FetchFn;
 	}) {
 		const base_url = options.base_url || "http://localhost:4321/api/v1";
 

@@ -10,12 +10,16 @@
  * scratchpad.
  *
  * Vault is bound as a service binding. `ANTHROPIC` is only forwarded to
- * workload Workers via scaffolder templates; `GITHUB` (external deploy
- * mode #155) is the one binding the orchestrator calls directly —
- * vault's `GitHubVault.dispatch_workflow` RPC proxies the GitHub token.
- * The canonical RPC contract lives in `~/dev/vault/src/index.ts` +
- * `~/dev/vault/src/types.ts`; the `GitHubVaultBinding` type below is a
- * local structural match (vault's types are never imported).
+ * workload Workers via scaffolder templates; the orchestrator calls two
+ * vault RPCs directly — `GITHUB` (external deploy mode #155,
+ * `GitHubVault.dispatch_workflow` proxies the GitHub token) and
+ * `CLOUDFLARE` (Cloudflare Observability queries for the ops `check`
+ * verb, `CloudflareVault.observability_query`). The canonical RPC
+ * contracts live in `~/dev/vault/src/index.ts` + `~/dev/vault/src/types.ts`;
+ * the `GitHubVaultBinding` type below is a local structural match (vault's
+ * types are never imported). `CloudflareVaultBinding` is instead typed from
+ * devpad's own wire contract (`@devpad/schema/contracts`) — vault enforces
+ * the `cloudflare:observability:read` grant there.
  */
 
 import type { Result } from "@f0rbit/corpus";
@@ -26,6 +30,14 @@ import type {
 	R2Bucket,
 	SecretsStoreSecret,
 } from "@cloudflare/workers-types";
+import type {
+	CloudflareObservabilityIdentity,
+	CloudflareObservabilityOutput,
+	CloudflareObservabilityQueryInput,
+	CloudflareVaultWireError,
+} from "@devpad/schema/contracts";
+import type { z } from "zod";
+import type { pipeline_env_schema } from "./env-schema";
 
 // ─── Vault GitHub dispatch contract (#155) ──────────────────────────
 
@@ -66,9 +78,41 @@ export type GitHubVaultBinding = {
 	): Promise<Result<{ dispatched: true; run_id?: number; run_url?: string }, GitHubVaultError>>;
 };
 
+// ─── Vault Cloudflare observability contract ─────────────────────────
+
+/**
+ * Structural match of vault's `CloudflareVault` named-entrypoint RPC
+ * surface, typed from devpad's own wire contract
+ * (`packages/schema/src/contracts/cloudflare-observability.ts`). Vault
+ * holds the only Cloudflare Observability credential and checks the
+ * `cloudflare:observability:read` grant for `(identity.package_id,
+ * identity.environment)` before touching its token.
+ */
+export type CloudflareVaultBinding = {
+	observability_query(
+		input: CloudflareObservabilityQueryInput,
+		identity: CloudflareObservabilityIdentity,
+	): Promise<Result<CloudflareObservabilityOutput, CloudflareVaultWireError>>;
+};
+
 // ─── Environment type ───────────────────────────────────────────────
 
-export type PipelineEnv = {
+/**
+ * Scalar vars derive from `pipeline_env_schema` (single source — adding a
+ * var to the schema surfaces here at typecheck). Resource bindings and
+ * Secrets Store secrets stay hand-typed: the schema only presence-checks
+ * opaque runtime objects, so the real behaviour contracts live in the
+ * named structural types below.
+ */
+type EnvScalars = Pick<z.infer<typeof pipeline_env_schema>, "ENVIRONMENT"> &
+	Partial<
+		Pick<
+			z.infer<typeof pipeline_env_schema>,
+			"CF_ACCOUNT_ID" | "OIDC_EXPECTED_AUDIENCE" | "GITHUB_OIDC_ISSUER" | "PULSE_PROJECT_ID"
+		>
+	>;
+
+export type PipelineEnv = EnvScalars & {
 	DB: D1Database;
 	CORPUS_BUCKET: R2Bucket;
 	PIPELINE_RUNS: DurableObjectNamespace;
@@ -84,12 +128,19 @@ export type PipelineEnv = {
 	// level — without the binding external runs keep failing fast with
 	// the existing typed `dispatcher` error.
 	GITHUB?: GitHubVaultBinding;
+	// CLOUDFLARE bound to vault Worker's `CloudflareVault` named
+	// entrypoint: Cloudflare Observability queries for the ops `check`
+	// verb. Vault holds the Observability credential and enforces the
+	// `cloudflare:observability:read` grant against
+	// `{ package_id, environment }`. Optional at the type level like
+	// GITHUB — production `infra.ts` wires it unconditionally, and
+	// `validate_env` treats it as required for the deployed orchestrator.
+	CLOUDFLARE?: CloudflareVaultBinding;
 	PULSE: Fetcher;
-	ENVIRONMENT: "development" | "staging" | "production";
 	// Cloudflare account id the orchestrator deploys runs into. Optional
 	// — only required when a pipeline run actually hits the CF API. Read-
-	// only routes (GET /runs, /grants, /health) don't need it.
-	CF_ACCOUNT_ID?: string;
+	// only routes (GET /runs, /grants, /health) don't need it. (Type from
+	// `EnvScalars` above.)
 	// Cloudflare API token (Secrets Store secret) — `Workers Scripts:Edit`
 	// scope on `CF_ACCOUNT_ID`. Used by the prod CloudflareProvider to
 	// upload versions + create deployments for managed Workers.
@@ -112,10 +163,10 @@ export type PipelineEnv = {
 	// Expected `aud` claim value on GitHub Actions OIDC tokens. The
 	// orchestrator's public URL by convention; per-policy override lives
 	// in `pipeline_oidc_trust.expected_audience` for multi-aud setups.
-	OIDC_EXPECTED_AUDIENCE?: string;
+	// (Type from `EnvScalars` above.)
 	// Override for the OIDC issuer (defaults to the GitHub Actions
-	// issuer URL). Plain var; never sensitive.
-	GITHUB_OIDC_ISSUER?: string;
+	// issuer URL). Plain var; never sensitive. (Type from `EnvScalars`
+	// above.)
 	// Pulse observability (#158) — OPTIONAL, never in `require_deploy_secret`.
 	// Observability must not block deploys. `PULSE_PROJECT_ID` scopes both
 	// directions (ingest body field + query path param) and MUST match the
@@ -128,8 +179,8 @@ export type PipelineEnv = {
 	//                       query routes (`GET /events/:project_id`).
 	// Unbound config degrades gracefully: the emitter no-ops (warns once),
 	// the summary client returns typed `not_configured` so analysis gates
-	// keep their fail-open-with-reason behaviour.
-	PULSE_PROJECT_ID?: string;
+	// keep their fail-open-with-reason behaviour. (PULSE_PROJECT_ID's
+	// type comes from `EnvScalars` above.)
 	PULSE_INGEST_KEY?: SecretsStoreSecret;
 	PULSE_READ_KEY?: SecretsStoreSecret;
 };

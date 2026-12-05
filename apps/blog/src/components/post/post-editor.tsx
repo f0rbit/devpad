@@ -1,3 +1,4 @@
+import IslandBoundary from "@/lib/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import { Button, ChipInput } from "@f0rbit/ui";
 import type { Component } from "solid-js";
@@ -93,7 +94,7 @@ const saveNewPost = async (data: PostFormData) => {
 	window.location.href = `/posts/${post.slug}`;
 };
 
-const PostEditor: Component<PostEditorProps> = (props) => {
+const PostEditorContent: Component<PostEditorProps> = (props) => {
 	const [title, setTitle] = createSignal(props.post?.title ?? "");
 	const [slug, setSlug] = createSignal(props.post?.slug ?? "");
 	const [content, setContent] = createSignal(props.post?.content ?? "");
@@ -340,4 +341,10 @@ const PostEditor: Component<PostEditorProps> = (props) => {
 	);
 };
 
-export default PostEditor;
+export default function PostEditor(props: PostEditorProps) {
+	return (
+		<IslandBoundary component="PostEditor">
+			<PostEditorContent {...props} />
+		</IslandBoundary>
+	);
+}

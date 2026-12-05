@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { Empty, Stat } from "@f0rbit/ui";
 import type { PulseLatencyResult } from "@devpad/api";
 import { Show } from "solid-js";
@@ -13,6 +14,14 @@ type PulseRequestsProps = {
 const fmtMs = (n: number | null | undefined): string => (typeof n === "number" ? `${String(Math.round(n))} ms` : "—");
 
 export default function PulseRequests(props: PulseRequestsProps) {
+	return (
+		<IslandBoundary component="PulseRequests">
+			<PulseRequestsContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function PulseRequestsContent(props: PulseRequestsProps) {
 	const percentiles = () => props.latency?.percentiles ?? {};
 	const by_minute = () => props.latency?.by_minute ?? [];
 

@@ -68,6 +68,14 @@ const list_includes_ci = (list: string[], value: string): boolean =>
 	list.some((item) => item.toLowerCase() === value.toLowerCase());
 
 /**
+ * Glob match for `allowed_refs` entries (`refs/heads/main` exact,
+ * `refs/tags/v*` prefix-segment, `*` alone = any ref). Case-insensitive
+ * via the compiled regex, matching the previous exact-list matcher.
+ */
+const refs_match = (allowed: string[], ref: string): boolean =>
+	allowed.some((pattern) => compile_glob(pattern).test(ref));
+
+/**
  * First-match-wins. The caller should pre-sort `policies` by
  * `created_at DESC` then `id ASC` for determinism — the DB query in
  * `load_trust_policies` does this.
@@ -103,7 +111,7 @@ export const match_trust_policy = (
 		const allowed_refs = policy.allowed_refs;
 		if (!has_wildcard(allowed_refs)) {
 			if (claims.ref === undefined) continue;
-			if (!list_includes_ci(allowed_refs, claims.ref)) continue;
+			if (!refs_match(allowed_refs, claims.ref)) continue;
 		}
 
 		const allowed_envs = policy.allowed_environments;

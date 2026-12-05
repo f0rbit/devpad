@@ -1,3 +1,4 @@
+import IslandBoundary from "@/lib/island-boundary";
 import { Badge, Empty } from "@f0rbit/ui";
 import ArrowBigUp from "lucide-solid/icons/arrow-big-up";
 import ChevronDown from "lucide-solid/icons/chevron-down";
@@ -33,6 +34,14 @@ type TimelineListProps = {
 };
 
 export default function TimelineList(props: TimelineListProps) {
+	return (
+		<IslandBoundary component="TimelineList">
+			<TimelineListContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function TimelineListContent(props: TimelineListProps) {
 	const [fetchTrigger] = createSignal(0);
 
 	// Check if SSR provided data (even if empty array - that's valid SSR data)

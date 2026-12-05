@@ -9,11 +9,21 @@ import {
 import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import type { AppContext } from "../../bindings.js";
+import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { isProjectScopeDenied, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
+import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
+
+/**
+ * phase 3 (task 3.4b) — a scope denial. The check principal gets a bare 404
+ * (no existence leak); scoped API keys keep the 403 their existing guards
+ * are pinned to (tests/integration/scoped-keys.test.ts).
+ */
+function scope_denied_response(c: Context<AppContext>) {
+	if (c.get("auth_channel") === "check") return c.json(null, 404);
+	return c.json({ error: "Forbidden: API key is scoped to a different project" }, 403);
+}
 
 async function assertProjectOwnership(c: Context<AppContext>, project_id: string) {
 	const db = c.get("db");
@@ -23,7 +33,9 @@ async function assertProjectOwnership(c: Context<AppContext>, project_id: string
 	if (!project_result.ok || project_result.value.owner_id !== auth_user.id) {
 		return { ok: false as const, response: c.json({ error: "Project not found" }, 404) };
 	}
-	if (isProjectScopeDenied(c, project_id)) return { ok: false as const, response: projectScopeDeniedResponse(c) };
+	if (is_project_scope_denied(project_scope_of(c), project_id)) {
+		return { ok: false as const, response: scope_denied_response(c) };
+	}
 	return { ok: true as const };
 }
 
@@ -57,7 +69,7 @@ app.post("/", requireAuth, zValidator("json", push_doc_request), async (c) => {
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	// v2.4 (task A4.2) — `push_document_annotated` reconciles any markers the
 	// pushed HTML already carries (re-anchor or orphan) before sanitizing +
 	// pushing; a no-op superset of the plain sanitize for a marker-free doc.
@@ -113,7 +125,7 @@ app.post("/interface", requireAuth, zValidator("json", push_interface_report_req
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.push_interface_report(db, backend_guard.backend, data, { auth_channel });
 	if (!result.ok) {
 		if (result.error.kind === "not_found")
@@ -240,7 +252,7 @@ app.post("/:id/threads", requireAuth, zValidator("json", create_thread_request),
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.create_thread(db, backend_guard.backend, id, data, {
 		author: auth_user.id,
 		channel: auth_channel,
@@ -268,7 +280,7 @@ app.post("/:id/threads/:thread_id/reply", requireAuth, zValidator("json", reply_
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.reply_thread(db, backend_guard.backend, id, thread_id, data.body, {
 		author: auth_user.id,
 		channel: auth_channel,
@@ -295,7 +307,7 @@ app.post("/:id/threads/:thread_id/resolve", requireAuth, async (c) => {
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.resolve_thread(db, backend_guard.backend, id, thread_id, {
 		author: auth_user.id,
 		channel: auth_channel,
@@ -323,7 +335,7 @@ app.post("/:id/threads/:thread_id/blocking", requireAuth, zValidator("json", tog
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.toggle_blocking(db, backend_guard.backend, id, thread_id, data.blocking, {
 		author: auth_user.id,
 		channel: auth_channel,

@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { Empty, Stat } from "@f0rbit/ui";
 import type { PulseSummary } from "@devpad/api";
 import { pulseSummaryHasData } from "@devpad/api";
@@ -21,6 +22,14 @@ const num = (n: number | undefined | null): string => (typeof n === "number" ? n
 const ms = (n: number | undefined | null): string => (typeof n === "number" ? `${String(Math.round(n))} ms` : "—");
 
 export default function PulseOverview(props: PulseOverviewProps) {
+	return (
+		<IslandBoundary component="PulseOverview">
+			<PulseOverviewContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function PulseOverviewContent(props: PulseOverviewProps) {
 	const by_day = () => props.summary?.by_day ?? [];
 
 	const seriesValues = (key: "pageviews" | "sessions" | "errors"): number[] => by_day().map((d) => d[key]);

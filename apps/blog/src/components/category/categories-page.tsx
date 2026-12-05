@@ -1,3 +1,4 @@
+import IslandBoundary from "@/lib/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Category as SchemaCategory } from "@devpad/schema/blog";
 import { Button, buildTree, Spinner, Tree } from "@f0rbit/ui";
@@ -65,7 +66,7 @@ const IconMinus = () => (
 	</svg>
 );
 
-const CategoriesPage: Component<Props> = (props) => {
+const CategoriesPageContent: Component<Props> = (props) => {
 	const [fetchTrigger, setFetchTrigger] = createSignal(0);
 	const [categories] = createResource(
 		() => {
@@ -212,4 +213,10 @@ const CategoriesPage: Component<Props> = (props) => {
 	);
 };
 
-export default CategoriesPage;
+export default function CategoriesPage(props: Props) {
+	return (
+		<IslandBoundary component="CategoriesPage">
+			<CategoriesPageContent {...props} />
+		</IslandBoundary>
+	);
+}

@@ -17,8 +17,12 @@
  *     require `pipeline_package.owner_id === user.id`, or — when the
  *     package is linked to a project — `doesUserOwnProject`. Not owned
  *     or not found ⇒ 404 (never 403 — don't leak existence).
- *  3. Project-scoped API keys (`api_key_project_id`) fail closed: a route
- *     with no project to match against is invisible to them.
+ *  3. Project scope (task 3.4b, via the shared `scope-guard`): project-scoped
+ *     API keys and the `check` principal see only packages linked to their
+ *     in-scope projects; a route with no project to match against is
+ *     invisible to them (404, never 403). Unscoped list routes are filtered
+ *     to visible packages — packages with no `project_id` are outside any
+ *     non-null scope.
  *  4. Human-only at the proxy: approve, grant decisions, and re-dispatch
  *     reject api-channel callers with 403
  *     `{ error: "human_approval_required" }` — defence in depth alongside
@@ -28,11 +32,12 @@
  *     proxy unchanged (same `{ error: code }` shape, preserved status).
  *  5. Forward `${pipelines_api_base}${path}` with the orchestrator bearer
  *     token, `X-Devpad-Actor: <user.id>` and
- *     `X-Devpad-Actor-Channel: <user|api>`. Client-supplied
+ *     `X-Devpad-Actor-Channel: <user|api|check>` (`check` only on allowlisted
+ *     reads; the orchestrator treats anything but `user` as non-human). Client-supplied
  *     `X-Devpad-Actor*` headers never pass (fresh header map) and
  *     `user_id` keys are stripped from every forwarded body; `owner_id`
  *     is overridden with the authenticated caller everywhere. Unscoped
- *     list routes are filtered to owned packages before responding.
+ *     list routes are filtered to visible packages before responding.
  *     Upstream `{ ok: true, value }` envelopes are unwrapped for
  *     ApiClient callers, `{ ok: false, error }` → devpad's
  *     `{ error: code, message }` shape.
@@ -47,18 +52,25 @@
 
 import { pipelines, projects } from "@devpad/core/services";
 import {
+	pipeline_analysis_template_list_wire,
+	pipeline_analysis_template_wire,
 	pipeline_dispatch_ledger_wire,
 	pipeline_grant_list_wire,
 	pipeline_grant_wire,
 	pipeline_ingest_response_wire,
+	pipeline_oidc_trust_list_wire,
+	pipeline_oidc_trust_wire,
 	pipeline_package_list_wire,
 	pipeline_package_wire,
 	pipeline_run_list_wire,
+	pipeline_run_start_wire,
 	pipeline_run_wire,
 	pipeline_stage_event_list_wire,
+	pipelines_deleted_wire,
+	pipelines_deny_wire,
 } from "@devpad/schema/pipelines";
 import { try_catch } from "@f0rbit/corpus";
-import { eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ZodTypeAny } from "zod";
@@ -66,6 +78,7 @@ import { pipeline_grant, pipeline_package, project } from "@devpad/schema";
 import type { AppContext } from "../../bindings.js";
 import { is_record } from "../../lib/is-record.js";
 import { requireAuth } from "../../middleware/auth.js";
+import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 import { contentful_status } from "../../utils/response.js";
 
 const app = new Hono<AppContext>();
@@ -108,16 +121,16 @@ const parse_body = async (c: Context<AppContext>): Promise<Record<string, unknow
 /* ─── Guards ─────────────────────────────────────────────────────── */
 
 /**
- * A project-scoped API key may only act on packages whose linked project
- * matches the key's project. Mismatch, or a route with no project at all
- * (e.g. an unlinked package, owner-keyed templates) ⇒ 404, failing
- * closed. Non-scoped keys (`api_key_project_id === null`) are unaffected.
+ * Generalised project-scope guard (task 3.4b): a project-scoped API key may
+ * only act on packages whose linked project matches the key's project, and
+ * the `check` principal only on its allowlisted projects. Mismatch, or a
+ * route with no project at all (e.g. an unlinked package, owner-keyed
+ * templates) ⇒ 404, failing closed. Unscoped callers (`project_scope_of`
+ * → null) are unaffected.
  */
-const guard_scoped_key = (c: Context<AppContext>, project_id: string | null): Response | null => {
-	const scoped = c.get("api_key_project_id");
-	if (scoped === null) return null;
-	if (project_id === null || scoped !== project_id) {
-		c.get("log")?.warning("pipelines_proxy_scoped_key_denied", { scoped_project_id: scoped, project_id });
+const guard_project_scope = (c: Context<AppContext>, project_id: string | null): Response | null => {
+	if (is_project_scope_denied(project_scope_of(c), project_id)) {
+		c.get("log")?.warning("pipelines_proxy_scope_denied", { project_id });
 		return c.json({ error: "Not found" }, 404);
 	}
 	return null;
@@ -141,8 +154,8 @@ const guard_owned_package = async (c: Context<AppContext>, package_id: string): 
 	}
 	const pkg = pkg_result.value;
 
-	const scoped_denial = guard_scoped_key(c, pkg.project_id);
-	if (scoped_denial) return scoped_denial;
+	const scope_denial = guard_project_scope(c, pkg.project_id);
+	if (scope_denial) return scope_denial;
 
 	let owned = pkg.owner_id === user.id;
 	if (!owned && pkg.project_id) {
@@ -191,11 +204,14 @@ const guard_human_only = (c: Context<AppContext>): Response | null => {
 /* ─── Owned-package id set (unscoped list filtering) ───────────── */
 
 /**
- * Ids of every package the caller may see: directly owned, or linked to a
- * project they own. The orchestrator is a single-tenant bearer-token
- * surface, so unscoped list routes must be filtered here.
+ * Ids of every package the caller may see in unscoped lists: for an
+ * unscoped caller, directly owned or linked to a project they own; for a
+ * scoped caller (project-scoped API key / `check` principal), packages
+ * linked to an in-scope project — packages with NO `project_id` are
+ * outside any non-null scope. The orchestrator is a single-tenant
+ * bearer-token surface, so unscoped list routes must be filtered here.
  */
-const owned_package_ids = async (c: Context<AppContext>): Promise<Set<string>> => {
+const visible_package_ids = async (c: Context<AppContext>): Promise<Set<string>> => {
 	const db = c.get("db");
 	const user = c.get("user");
 	if (!user) return new Set();
@@ -203,23 +219,25 @@ const owned_package_ids = async (c: Context<AppContext>): Promise<Set<string>> =
 	const project_rows = await db.select({ id: project.id }).from(project).where(eq(project.owner_id, user.id));
 	const project_ids = project_rows.map((p) => p.id);
 
-	const where =
+	const owned_where =
 		project_ids.length > 0
 			? or(eq(pipeline_package.owner_id, user.id), inArray(pipeline_package.project_id, project_ids))
 			: eq(pipeline_package.owner_id, user.id);
+	const scope = project_scope_of(c);
+	const where = scope === null ? owned_where : and(inArray(pipeline_package.project_id, [...scope]), owned_where);
 	const rows = await db.select({ id: pipeline_package.id }).from(pipeline_package).where(where);
 	return new Set(rows.map((row) => row.id));
 };
 
-/** Filter an upstream list (as `unknown`) down to owned-package rows. */
-const list_ownership_filter =
-	(owned: Set<string>, key: string) =>
+/** Filter an upstream list (as `unknown`) down to visible-package rows. */
+const list_visible_filter =
+	(visible: Set<string>, key: string) =>
 	(value: unknown): unknown => {
 		if (!Array.isArray(value)) return value;
 		return value.filter((row: unknown) => {
 			if (!is_record(row)) return false;
 			const pid = row[key];
-			return typeof pid === "string" && owned.has(pid);
+			return typeof pid === "string" && visible.has(pid);
 		});
 	};
 
@@ -355,7 +373,12 @@ app.post("/runs", requireAuth, async (c) => {
 	const denied = await guard_owned_package(c, package_id);
 	if (denied) return denied;
 
-	return forward_to_pipelines(c, { upstream_path: "/runs", method: "POST", body: without_user_id(body) });
+	return forward_to_pipelines(c, {
+		upstream_path: "/runs",
+		method: "POST",
+		body: without_user_id(body),
+		value_schema: pipeline_run_start_wire,
+	});
 });
 
 /**
@@ -375,9 +398,7 @@ app.get("/runs", requireAuth, async (c) => {
 			query: { ...query, package_id },
 		});
 	}
-	const scoped_denial = guard_scoped_key(c, null);
-	if (scoped_denial) return scoped_denial;
-	const filter = list_ownership_filter(await owned_package_ids(c), "package_id");
+	const filter = list_visible_filter(await visible_package_ids(c), "package_id");
 	return forward_to_pipelines(c, {
 		upstream_path: "/runs",
 		method: "GET",
@@ -506,9 +527,7 @@ app.get("/grants", requireAuth, async (c) => {
 			value_schema: pipeline_grant_list_wire,
 		});
 	}
-	const scoped_denial = guard_scoped_key(c, null);
-	if (scoped_denial) return scoped_denial;
-	const filter = list_ownership_filter(await owned_package_ids(c), "package_id");
+	const filter = list_visible_filter(await visible_package_ids(c), "package_id");
 	return forward_to_pipelines(c, {
 		upstream_path: "/grants",
 		method: "GET",
@@ -545,7 +564,12 @@ app.post("/grants/:id/deny", requireAuth, async (c) => {
 
 	const body = await parse_body(c);
 	const forward_body = typeof body.reason === "string" ? { reason: body.reason } : {};
-	return forward_to_pipelines(c, { upstream_path: `/grants/${grant_id}/deny`, method: "POST", body: forward_body });
+	return forward_to_pipelines(c, {
+		upstream_path: `/grants/${grant_id}/deny`,
+		method: "POST",
+		body: forward_body,
+		value_schema: pipelines_deny_wire,
+	});
 });
 
 /* ─── Packages ───────────────────────────────────────────────────── */
@@ -554,8 +578,8 @@ app.get("/packages", requireAuth, async (c) => {
 	const project_id = c.req.query("project_id");
 	const user = c.get("user");
 	if (project_id && user) {
-		const scoped_denial = guard_scoped_key(c, project_id);
-		if (scoped_denial) return scoped_denial;
+		const scope_denial = guard_project_scope(c, project_id);
+		if (scope_denial) return scope_denial;
 		const ownership = await projects.doesUserOwnProject(c.get("db"), user.id, project_id);
 		if (!ownership.ok || !ownership.value) {
 			c.get("log")?.warning("pipelines_proxy_not_owned", { project_id, user_id: user.id });
@@ -568,9 +592,7 @@ app.get("/packages", requireAuth, async (c) => {
 			value_schema: pipeline_package_list_wire,
 		});
 	}
-	const scoped_denial = guard_scoped_key(c, null);
-	if (scoped_denial) return scoped_denial;
-	const filter = list_ownership_filter(await owned_package_ids(c), "id");
+	const filter = list_visible_filter(await visible_package_ids(c), "id");
 	return forward_to_pipelines(c, {
 		upstream_path: "/packages",
 		method: "GET",
@@ -597,8 +619,8 @@ app.post("/packages", requireAuth, async (c) => {
 	const body = await parse_body(c);
 	const project_id = typeof body.project_id === "string" ? body.project_id : null;
 
-	const scoped_denial = guard_scoped_key(c, project_id);
-	if (scoped_denial) return scoped_denial;
+	const scope_denial = guard_project_scope(c, project_id);
+	if (scope_denial) return scope_denial;
 
 	if (project_id) {
 		const ownership = await projects.doesUserOwnProject(c.get("db"), user.id, project_id);
@@ -623,8 +645,8 @@ app.patch("/packages/:id", requireAuth, async (c) => {
 
 	const body = await parse_body(c);
 	if (typeof body.project_id === "string") {
-		const scoped_denial = guard_scoped_key(c, body.project_id);
-		if (scoped_denial) return scoped_denial;
+		const scope_denial = guard_project_scope(c, body.project_id);
+		if (scope_denial) return scope_denial;
 		const ownership = await projects.doesUserOwnProject(c.get("db"), c.get("user")?.id ?? "", body.project_id);
 		if (!ownership.ok || !ownership.value) {
 			c.get("log")?.warning("pipelines_proxy_not_owned", { project_id: body.project_id, user_id: c.get("user")?.id });
@@ -644,7 +666,11 @@ app.delete("/packages/:id", requireAuth, async (c) => {
 	const package_id = c.req.param("id");
 	const denied = await guard_owned_package(c, package_id);
 	if (denied) return denied;
-	return forward_to_pipelines(c, { upstream_path: `/packages/${package_id}`, method: "DELETE" });
+	return forward_to_pipelines(c, {
+		upstream_path: `/packages/${package_id}`,
+		method: "DELETE",
+		value_schema: pipelines_deleted_wire,
+	});
 });
 
 /* ─── Analysis templates + OIDC trust ───────────────────────────── */
@@ -653,15 +679,15 @@ app.delete("/packages/:id", requireAuth, async (c) => {
  * Template + trust-policy operations are keyed by `owner_id` in every
  * upstream body/query. The proxy always overrides it with the
  * authenticated caller — clients can never read or write someone else's
- * rows. Project-scoped API keys fail closed (no project linkage here),
- * which is what `guard_scoped_key(c, null)` expresses.
+ * rows. Project-scoped callers fail closed (no project linkage here),
+ * which is what `guard_project_scope(c, null)` expresses.
  */
 
 const owner_override_query = (c: Context<AppContext>): Record<string, string> => ({
 	owner_id: c.get("user")?.id ?? "",
 });
 
-const guard_owner_scoped = async (c: Context<AppContext>): Promise<Response | null> => guard_scoped_key(c, null);
+const guard_owner_scoped = async (c: Context<AppContext>): Promise<Response | null> => guard_project_scope(c, null);
 
 app.get("/analysis-templates", requireAuth, async (c) => {
 	const denied = await guard_owner_scoped(c);
@@ -670,6 +696,7 @@ app.get("/analysis-templates", requireAuth, async (c) => {
 		upstream_path: "/analysis-templates",
 		method: "GET",
 		query: owner_override_query(c),
+		value_schema: pipeline_analysis_template_list_wire,
 	});
 });
 
@@ -680,6 +707,7 @@ app.get("/analysis-templates/:id", requireAuth, async (c) => {
 		upstream_path: `/analysis-templates/${c.req.param("id")}`,
 		method: "GET",
 		query: owner_override_query(c),
+		value_schema: pipeline_analysis_template_wire,
 	});
 });
 
@@ -693,6 +721,7 @@ app.post("/analysis-templates", requireAuth, async (c) => {
 		upstream_path: "/analysis-templates",
 		method: "POST",
 		body: { ...without_owner_id(body), owner_id: user.id },
+		value_schema: pipeline_analysis_template_wire,
 	});
 });
 
@@ -706,6 +735,7 @@ app.patch("/analysis-templates/:id", requireAuth, async (c) => {
 		upstream_path: `/analysis-templates/${c.req.param("id")}`,
 		method: "PATCH",
 		body: { ...without_owner_id(body), owner_id: user.id },
+		value_schema: pipeline_analysis_template_wire,
 	});
 });
 
@@ -716,13 +746,19 @@ app.delete("/analysis-templates/:id", requireAuth, async (c) => {
 		upstream_path: `/analysis-templates/${c.req.param("id")}`,
 		method: "DELETE",
 		query: owner_override_query(c),
+		value_schema: pipelines_deleted_wire,
 	});
 });
 
 app.get("/oidc-trust", requireAuth, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
-	return forward_to_pipelines(c, { upstream_path: "/oidc-trust", method: "GET", query: owner_override_query(c) });
+	return forward_to_pipelines(c, {
+		upstream_path: "/oidc-trust",
+		method: "GET",
+		query: owner_override_query(c),
+		value_schema: pipeline_oidc_trust_list_wire,
+	});
 });
 
 app.get("/oidc-trust/:id", requireAuth, async (c) => {
@@ -732,6 +768,7 @@ app.get("/oidc-trust/:id", requireAuth, async (c) => {
 		upstream_path: `/oidc-trust/${c.req.param("id")}`,
 		method: "GET",
 		query: owner_override_query(c),
+		value_schema: pipeline_oidc_trust_wire,
 	});
 });
 
@@ -745,6 +782,7 @@ app.post("/oidc-trust", requireAuth, async (c) => {
 		upstream_path: "/oidc-trust",
 		method: "POST",
 		body: { ...without_owner_id(body), owner_id: user.id },
+		value_schema: pipeline_oidc_trust_wire,
 	});
 });
 
@@ -758,6 +796,7 @@ app.patch("/oidc-trust/:id", requireAuth, async (c) => {
 		upstream_path: `/oidc-trust/${c.req.param("id")}`,
 		method: "PATCH",
 		body: { ...without_owner_id(body), owner_id: user.id },
+		value_schema: pipeline_oidc_trust_wire,
 	});
 });
 
@@ -768,6 +807,7 @@ app.delete("/oidc-trust/:id", requireAuth, async (c) => {
 		upstream_path: `/oidc-trust/${c.req.param("id")}`,
 		method: "DELETE",
 		query: owner_override_query(c),
+		value_schema: pipelines_deleted_wire,
 	});
 });
 

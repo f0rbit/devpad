@@ -1,0 +1,170 @@
+import { describe, expect, it } from "bun:test";
+import { z } from "zod";
+import type { Bindings } from "@devpad/schema/bindings";
+import { check_project_allowlist, validate_env } from "../env-schema.js";
+import { createUnifiedWorker } from "../index.js";
+
+const stub_handler = {
+	fetch: async () => new Response(null, { status: 501 }),
+};
+
+const worker = createUnifiedWorker({ devpad: stub_handler, blog: stub_handler, media: stub_handler });
+
+const noop_ctx: ExecutionContext = {
+	waitUntil: () => {},
+	passThroughOnException: () => {},
+	props: {},
+};
+
+const health_request = () => new Request("http://localhost/health");
+
+const production_env = {
+	ENVIRONMENT: "production",
+	API_URL: "https://devpad.tools",
+	FRONTEND_URL: "https://devpad.tools",
+	PULSE_API_BASE: "https://pulse.devpad.tools",
+	DEVPAD_PROJECT_ID: "project_devpad",
+	PIPELINES_API_BASE: "https://devpad-pipelines.dev-818.workers.dev",
+	GITHUB_CLIENT_ID: "gh-id",
+	GITHUB_CLIENT_SECRET: "gh-secret-value",
+	JWT_SECRET: "jwt-secret-value",
+	ENCRYPTION_KEY: "encryption-key-value",
+	REDDIT_CLIENT_ID: "reddit-id",
+	REDDIT_CLIENT_SECRET: "reddit-secret-value",
+	TWITTER_CLIENT_ID: "twitter-id",
+	TWITTER_CLIENT_SECRET: "twitter-secret-value",
+	PULSE_INTERNAL_KEY: "pulse-internal-key-value",
+	PULSE_DEVPAD_INGEST_KEY: "pulse-ingest-key-value",
+	PIPELINES_TOKEN: "pipelines-token-value",
+	DB: {},
+	BLOG_CORPUS_BUCKET: {},
+	MEDIA_CORPUS_BUCKET: {},
+	DOCS_CORPUS_BUCKET: {},
+	HOOKS_QUEUE: {},
+	PIPELINES_SESSIONS: {},
+};
+
+const preview_env = {
+	ENVIRONMENT: "preview",
+	API_URL: "https://staging.devpad.tools",
+	FRONTEND_URL: "https://staging.devpad.tools",
+	PULSE_API_BASE: "https://pulse.devpad.tools",
+	DEVPAD_PROJECT_ID: "project_devpad",
+	GITHUB_CLIENT_ID: "gh-id",
+	GITHUB_CLIENT_SECRET: "gh-secret-value",
+	JWT_SECRET: "jwt-secret-value",
+	ENCRYPTION_KEY: "encryption-key-value",
+	REDDIT_CLIENT_ID: "reddit-id",
+	REDDIT_CLIENT_SECRET: "reddit-secret-value",
+	TWITTER_CLIENT_ID: "twitter-id",
+	TWITTER_CLIENT_SECRET: "twitter-secret-value",
+	PULSE_INTERNAL_KEY: "pulse-internal-key-value",
+	DB: {},
+	BLOG_CORPUS_BUCKET: {},
+	MEDIA_CORPUS_BUCKET: {},
+	DOCS_CORPUS_BUCKET: {},
+	HOOKS_QUEUE: {},
+	PIPELINES_SESSIONS: {},
+};
+
+const { PIPELINES_TOKEN: _omitted_token, ...production_without_token } = production_env;
+const { PIPELINES_SESSIONS: _omitted_sessions, ...production_without_sessions } = production_env;
+const { PIPELINES_SESSIONS: _omitted_preview_sessions, ...preview_without_sessions } = preview_env;
+const preview_with_token = {
+	...preview_env,
+	PIPELINES_TOKEN: "pipelines-token-value",
+};
+
+// The `{}` binding fakes above aren't structurally assignable to the real
+// D1Database/R2Bucket/Queue interfaces -- the sanctioned test fixture cast.
+const fetch_health = (env: Record<string, unknown>) => worker.fetch(health_request(), env as Bindings, noop_ctx);
+
+describe("validate_env", () => {
+	it("production missing PIPELINES_TOKEN is not ok, by name only", () => {
+		const check = validate_env(production_without_token);
+		expect(check.ok).toBe(false);
+		expect(check.missing).toContain("PIPELINES_TOKEN");
+	});
+
+	it("full production env is ok", () => {
+		const check = validate_env(production_env);
+		expect(check.ok).toBe(true);
+		expect(check.missing).toEqual([]);
+	});
+
+	it("preview without PIPELINES_TOKEN is ok (by design)", () => {
+		const check = validate_env(preview_env);
+		expect(check.ok).toBe(true);
+		expect(check.missing).toEqual([]);
+	});
+
+	it("preview carrying the production-only PIPELINES_TOKEN is not ok", () => {
+		const check = validate_env(preview_with_token);
+		expect(check.ok).toBe(false);
+		expect(check.missing).toContain("PIPELINES_TOKEN");
+	});
+
+	it("either environment missing PIPELINES_SESSIONS is not ok", () => {
+		const production_check = validate_env(production_without_sessions);
+		expect(production_check.ok).toBe(false);
+		expect(production_check.missing).toContain("PIPELINES_SESSIONS");
+
+		const preview_check = validate_env(preview_without_sessions);
+		expect(preview_check.ok).toBe(false);
+		expect(preview_check.missing).toContain("PIPELINES_SESSIONS");
+	});
+
+	it("dev/test environments are permissive", () => {
+		expect(validate_env({ ENVIRONMENT: "test" })).toEqual({ ok: true, missing: [] });
+		expect(validate_env({})).toEqual({ ok: true, missing: [] });
+	});
+});
+
+describe("check_project_allowlist", () => {
+	it("is keyed by environment, by project name", () => {
+		expect(check_project_allowlist.production).toEqual(["devpad", "chamber"]);
+		expect(check_project_allowlist.preview).toEqual(["devpad"]);
+	});
+});
+
+describe("/health", () => {
+	const health_body_schema = z.object({
+		status: z.string(),
+		timestamp: z.string(),
+		config_ok: z.boolean(),
+		missing: z.array(z.string()),
+	});
+
+	it("reports 200 with config_ok on a fully configured production env", async () => {
+		const response = await fetch_health(production_env);
+		const body = health_body_schema.parse(await response.json());
+		expect(response.status).toBe(200);
+		expect(body.status).toBe("ok");
+		expect(body.config_ok).toBe(true);
+		expect(body.missing).toEqual([]);
+		expect(typeof body.timestamp).toBe("string");
+	});
+
+	it("reports 503 with config_ok false and the missing binding name", async () => {
+		const response = await fetch_health(production_without_token);
+		const body = health_body_schema.parse(await response.json());
+		expect(response.status).toBe(503);
+		expect(body.config_ok).toBe(false);
+		expect(body.missing).toContain("PIPELINES_TOKEN");
+	});
+
+	it("never includes binding or secret values, only names", async () => {
+		const ok_response = await fetch_health(production_env);
+		const ok_text = await ok_response.text();
+		expect(ok_text).not.toContain("pipelines-token-value");
+		expect(ok_text).not.toContain("gh-secret-value");
+		expect(ok_text).not.toContain("jwt-secret-value");
+		expect(ok_text).not.toContain("pulse-internal-key-value");
+
+		const degraded_response = await fetch_health(production_without_token);
+		const degraded_text = await degraded_response.text();
+		expect(degraded_text).toContain("PIPELINES_TOKEN");
+		expect(degraded_text).not.toContain("pipelines-token-value");
+		expect(degraded_text).not.toContain("gh-secret-value");
+	});
+});

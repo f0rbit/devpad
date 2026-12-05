@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import {
 	TASK_LINK_KINDS,
@@ -165,6 +166,14 @@ const EMPTY_LAYOUT_STATE: ProjectViewLayoutInput = { pins: {} };
  * projections (P3.2).
  */
 export default function CanvasSurface(props: CanvasSurfaceProps) {
+	return (
+		<IslandBoundary component="CanvasSurface">
+			<CanvasSurfaceContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	const [data, setData] = createSignal<ProjectGraphResponse>(props.initial);
 	const [selectedId, setSelectedId] = createSignal<string | null>(null);
 	const [viewportSize, setViewportSize] = createSignal<ViewportSize>({ width: 0, height: 0 });
@@ -190,29 +199,32 @@ export default function CanvasSurface(props: CanvasSurfaceProps) {
 	});
 	const transform = camera.transform;
 
+	const [layoutPending, setLayoutPending] = createSignal(false);
+	const [initialFitDone, setInitialFitDone] = createSignal(false);
+	const [initialLoaded, setInitialLoaded] = createSignal(false);
+	const ready = () => initialFitDone() && initialLoaded() && !layoutPending();
+
 	let layoutViewportTimer: ReturnType<typeof setTimeout> | undefined;
-	// The very FIRST real measurement applies immediately (no debounce) — it's
-	// not a resize-drag pixel to coalesce, it's the only viewport `camera.fit()`
-	// (called synchronously right after this in `onMount`) will ever see for
-	// its initial frame. Debouncing it let the ResizeObserver's real size
-	// arrive AFTER `fit()` had already framed content against the WRONG
-	// (still-default `{0,0}`, always-`LR`) layout; a wider spacing (this
-	// phase's fix) makes `TB` win the orientation pick far more often than the
-	// old tighter spacing did, so the later debounced flip — silently
-	// reshuffling every node's position without a matching re-fit — went from
-	// a rare edge case to a reliably reproducing one (500-node fixture: fit()
-	// framed all 500, then ~300ms later only 484 stayed on-screen).
+	// The very FIRST REAL (non-zero) measurement applies immediately (no
+	// debounce) — it's not a resize-drag pixel to coalesce. The `{0,0}`
+	// placeholder the signal starts with must NOT consume this: it used to,
+	// so the real first measurement was debounced and the orientation flipped
+	// (LR -> TB) ~300ms after load.
 	let has_measured_viewport = false;
 	createEffect(() => {
 		const vp = viewportSize();
 		clearTimeout(layoutViewportTimer);
+		if (vp.width <= 0 || vp.height <= 0) return;
 		if (!has_measured_viewport) {
 			has_measured_viewport = true;
 			setLayoutViewport(vp);
+			setLayoutPending(false);
 			return;
 		}
+		setLayoutPending(true);
 		layoutViewportTimer = setTimeout(() => {
 			setLayoutViewport((prev) => (aspect_bucket(prev) === aspect_bucket(vp) ? prev : vp));
+			setLayoutPending(false);
 		}, LAYOUT_VIEWPORT_DEBOUNCE_MS);
 	});
 	onCleanup(() => {
@@ -357,11 +369,20 @@ export default function CanvasSurface(props: CanvasSurfaceProps) {
 		const viewport = viewportRef;
 		if (!viewport) return;
 
+		// The first non-zero size drives the initial framing: viewport first,
+		// then the signal (unbatched, so the layout memo + `set_content_bounds`
+		// effect flush synchronously), then fit against the settled bounds.
+		let initial_fit_done = false;
 		const observer = new ResizeObserver((entries) => {
 			const entry = entries[0];
 			const size = { width: entry.contentRect.width, height: entry.contentRect.height };
+			if (!initial_fit_done && (size.width <= 0 || size.height <= 0)) return;
 			camera.set_viewport(size);
 			setViewportSize(size);
+			if (initial_fit_done) return;
+			initial_fit_done = true;
+			camera.fit();
+			setInitialFitDone(true);
 		});
 		observer.observe(viewport);
 		onCleanup(() => {
@@ -385,15 +406,18 @@ export default function CanvasSurface(props: CanvasSurfaceProps) {
 			viewport.removeEventListener("wheel", on_wheel);
 		});
 
-		camera.fit();
-		run_task(revalidate(), { component: "canvas-surface", action: "revalidate" });
 		run_task(
-			getBrowserClient()
-				.projects.getViewState(props.projectId)
-				.then((result) => {
-					if (result.ok) setPins(result.value.pins);
-				}),
-			{ component: "canvas-surface", action: "load-view-state" },
+			Promise.all([
+				revalidate(),
+				getBrowserClient()
+					.projects.getViewState(props.projectId)
+					.then((result) => {
+						if (result.ok) setPins(result.value.pins);
+					}),
+			]).finally(() => {
+				setInitialLoaded(true);
+			}),
+			{ component: "canvas-surface", action: "initial-load" },
 		);
 	});
 
@@ -597,6 +621,9 @@ export default function CanvasSurface(props: CanvasSurfaceProps) {
 			class="canvas-viewport"
 			classList={{ "canvas-viewport-moving": camera.is_moving() }}
 			data-testid="canvas-viewport"
+			data-canvas-ready={ready() ? "true" : "false"}
+			data-camera-settled={String(!camera.is_moving())}
+			data-layout-rankdir={placedLayout().rankdir}
 			aria-label="Interactive project canvas"
 			tabIndex={0}
 			onPointerDown={on_pointer_down}
@@ -669,7 +696,7 @@ export default function CanvasSurface(props: CanvasSurfaceProps) {
 
 			<div
 				class="canvas-world"
-				classList={{ "canvas-world-moving": camera.is_moving() }}
+				classList={{ "canvas-world-moving": camera.is_moving() || !ready() }}
 				style={{
 					transform: `translate(${String(transform().x)}px, ${String(transform().y)}px) scale(${String(transform().scale)})`,
 					// Exposed so map-tier dots/fold-pills can counter-scale themselves

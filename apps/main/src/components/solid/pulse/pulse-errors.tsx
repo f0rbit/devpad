@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { Badge, Empty } from "@f0rbit/ui";
 import type { PulseErrorIssue } from "@devpad/api";
 import ChevronRight from "lucide-solid/icons/chevron-right";
@@ -53,6 +54,14 @@ const exceptionStacktrace = (properties: Record<string, unknown> | null): string
 };
 
 export default function PulseErrors(props: PulseErrorsProps) {
+	return (
+		<IslandBoundary component="PulseErrors">
+			<PulseErrorsContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function PulseErrorsContent(props: PulseErrorsProps) {
 	const [expanded, setExpanded] = createSignal<string | null>(null);
 
 	const issues = () => props.issues ?? [];

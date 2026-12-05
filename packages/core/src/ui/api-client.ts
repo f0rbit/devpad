@@ -1,9 +1,10 @@
 import { ApiClient } from "@devpad/api";
+import { CHECK_SESSION_SENTINEL } from "@devpad/schema/contracts";
 
 const SESSION_SENTINELS = new Set(["injected", "verified"]);
 
 type AstroLocals = {
-	session: { id: string } | null;
+	session: { id: string; authorization?: string } | null;
 	runtime?: {
 		env?: {
 			internal_api?: { fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> };
@@ -22,19 +23,24 @@ export function getServerApiClient(locals: AstroLocals): ApiClient {
 	if (!base_url) throw new Error("No API server URL available");
 
 	const api_url = base_url.endsWith("/api/v1") ? base_url : `${base_url}/api/v1`;
-	const session_id = locals.session?.id;
+	const session = locals.session;
 	const default_headers: Record<string, string> = {};
 
-	if (session_id && !SESSION_SENTINELS.has(session_id)) {
-		default_headers.Cookie = `auth_session=${session_id}`;
+	if (session && session.id === CHECK_SESSION_SENTINEL && typeof session.authorization === "string") {
+		// phase 3 (task 3.4a) — the edge already introspected this Session
+		// token before stamping `X-Auth-User`; forward it so the check
+		// principal's SSR data fetches resolve to the check principal.
+		default_headers.Authorization = session.authorization;
+	} else if (session && session.id !== CHECK_SESSION_SENTINEL && !SESSION_SENTINELS.has(session.id)) {
+		default_headers.Cookie = `auth_session=${session.id}`;
 	}
 
 	const custom_fetch = api_app
-		? ((async (input: string | Request, init?: RequestInit): Promise<Response> => {
+		? async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
 				const request = new Request(input, init);
 				const ctx = runtime.ctx ?? { waitUntil: () => {}, passThroughOnException: () => {} };
 				return api_app.fetch(request, runtime.env, ctx);
-			}) as unknown as typeof fetch)
+			}
 		: undefined;
 
 	return new ApiClient({

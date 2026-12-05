@@ -1,4 +1,5 @@
 import { createSessionCookie, getSessionCookieName, validateSession } from "@devpad/core/auth";
+import { CHECK_SESSION_SCOPE, CHECK_SESSION_SENTINEL } from "@devpad/schema/contracts";
 import { graph, hooks } from "@devpad/core/services";
 import {
 	type ActionExecutor,
@@ -23,12 +24,15 @@ import { createPulse } from "@f0rbit/pulse-client";
 import { pulseTracing } from "@f0rbit/pulse-client/hono";
 import { make_log, noop_log } from "./lib/log.js";
 import { strip_internal_auth_headers } from "./lib/strip-internal-headers.js";
+import { cached_introspect, rpc_session_introspector, type SessionIntrospector } from "./lib/session-introspector.js";
 import { corpus_r2 } from "./corpus-r2.js";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { AppConfig, AppContext, OAuthSecrets } from "./bindings.js";
-import { authMiddleware } from "./middleware/auth.js";
+import { createAuthMiddleware } from "./middleware/auth.js";
+import { checkPrincipalMiddleware, resolve_check_principal } from "./middleware/check-principal.js";
 import { configMiddleware } from "./middleware/config.js";
+import { validate_env } from "./env-schema.js";
 import { unifiedContextMiddleware } from "./middleware/context.js";
 import { dbMiddleware } from "./middleware/db.js";
 import { requestContextMiddleware } from "./middleware/request-context.js";
@@ -54,6 +58,14 @@ export type ApiOptions = {
 	dispatch?: DispatchProvider;
 	/** v2.4 (task A4.1) — same injection pattern as `dispatch`; see `bindings.ts`. */
 	docsBackend?: Backend;
+	/**
+	 * phase 3 (task 3.4a) — the `SessionIntrospector` behind the read-only
+	 * `check` principal, injected the same way `db`/`config` are for the bun
+	 * dev/test path (`dev.ts`), which never has real `c.env`. Undefined in
+	 * the real Workers runtime, where the `PIPELINES_SESSIONS` service
+	 * binding is resolved per request instead.
+	 */
+	session_introspector?: SessionIntrospector;
 };
 
 type AstroHandler = {
@@ -216,7 +228,11 @@ export const createApi = (options?: ApiOptions) => {
 		await next();
 	});
 
-	app.use("*", authMiddleware);
+	app.use("*", createAuthMiddleware({ session_introspector: options?.session_introspector }));
+	// phase 3 (task 3.4a) — deny-by-default enforcement for the check
+	// principal: read-only, allowlisted GET routes only. Runs before any
+	// route handler sees the request.
+	app.use("*", checkPrincipalMiddleware);
 	if (options?.blogContext && options.mediaContext) {
 		const blog_ctx = options.blogContext;
 		const media_ctx = options.mediaContext;
@@ -229,7 +245,21 @@ export const createApi = (options?: ApiOptions) => {
 		app.use("*", unifiedContextMiddleware);
 	}
 
-	app.get("/health", (c) => c.json({ status: "ok", timestamp: new Date().toISOString() }));
+	app.get("/health", (c) => {
+		// phase 3 (task 3.1a) — the unauthenticated config-health surface:
+		// binding NAMES only, never values, with 503 when a required binding
+		// is absent so deploy-time smoke fails loudly instead of silently.
+		const check = validate_env(c.env);
+		return c.json(
+			{
+				status: check.ok ? "ok" : "degraded",
+				timestamp: new Date().toISOString(),
+				config_ok: check.ok,
+				missing: check.missing,
+			},
+			check.ok ? 200 : 503,
+		);
+	});
 
 	app.route("/api/auth", authRoutes);
 	app.route("/api/auth/platforms", mediaAuthRoutes);
@@ -262,9 +292,34 @@ async function resolveAuth(
 	request: Request,
 	env: Bindings,
 	open_db: OpenDb,
+	session_introspector: SessionIntrospector | undefined,
 ): Promise<{ request: Request; session_cookie?: string }> {
 	const db = open_db(env);
 	if (!db) return { request };
+
+	const auth_header = request.headers.get("Authorization");
+	if (
+		auth_header?.startsWith("Session ") &&
+		session_introspector &&
+		(request.method === "GET" || request.method === "HEAD")
+	) {
+		const result = await cached_introspect(session_introspector, auth_header.slice("Session ".length));
+		// An expired / wrong-scope / unintrospectable session renders
+		// anonymously; the API-side middleware answers the 401 for API calls.
+		if (!result.active || !result.scope.includes(CHECK_SESSION_SCOPE)) return { request };
+		const principal = await resolve_check_principal(db, env.ENVIRONMENT);
+		if (!principal) return { request };
+
+		const headers = new Headers(request.headers);
+		headers.set("X-Auth-User", JSON.stringify(principal.user));
+		// The sentinel session id `getServerApiClient` keys the Session
+		// forwarding on (never a real cookie value, so clients can't forge
+		// it — the strip above removed any inbound copy).
+		headers.set("X-Auth-Session-Id", CHECK_SESSION_SENTINEL);
+
+		const authed = new Request(request, { headers });
+		return { request: authed };
+	}
 
 	const session_id = parseCookie(request, getSessionCookieName());
 	if (!session_id) return { request };
@@ -370,7 +425,10 @@ async function runGraphSweep(db: Database): Promise<void> {
 	}
 }
 
-export function createUnifiedWorker(handlers: UnifiedHandlers, deps: { open_db?: OpenDb } = {}) {
+export function createUnifiedWorker(
+	handlers: UnifiedHandlers,
+	deps: { open_db?: OpenDb; session_introspector?: SessionIntrospector } = {},
+) {
 	const api = createApi();
 	const open_db = deps.open_db ?? openD1;
 
@@ -386,7 +444,15 @@ export function createUnifiedWorker(handlers: UnifiedHandlers, deps: { open_db?:
 				return api.fetch(request, enriched_env, ctx);
 			}
 
-			const auth = await resolveAuth(request, env, open_db);
+			// phase 3 (task 3.4a) — same resolution pattern as the API-side
+			// middleware: injected introspector for the bun dev/test path,
+			// `c.env.PIPELINES_SESSIONS` in the real runtime, and no Session
+			// auth at all when the binding is unbound.
+			const edge_introspector =
+				deps.session_introspector ??
+				(env.PIPELINES_SESSIONS ? rpc_session_introspector(env.PIPELINES_SESSIONS) : undefined);
+
+			const auth = await resolveAuth(request, env, open_db, edge_introspector);
 
 			const handler = hostname.startsWith("blog.")
 				? handlers.blog

@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import {
 	Badge,
@@ -35,6 +36,14 @@ type PulseSubscriptionsProps = {
 const LEVELS = ["any", "fatal", "error", "warn", "info"] as const;
 
 export default function PulseSubscriptions(props: PulseSubscriptionsProps) {
+	return (
+		<IslandBoundary component="PulseSubscriptions">
+			<PulseSubscriptionsContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function PulseSubscriptionsContent(props: PulseSubscriptionsProps) {
 	const [subs, setSubs] = createSignal<Subscription[]>(props.subscriptions);
 	const [showCreate, setShowCreate] = createSignal(false);
 	const [deleteTarget, setDeleteTarget] = createSignal<Subscription | null>(null);

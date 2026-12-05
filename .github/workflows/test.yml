@@ -35,7 +35,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y shellcheck
 
       # Mirrors scripts/gate.sh order: manifest check -> typecheck -> package builds
-      # -> unified worker build -> migration lint/check -> unit -> integration ->
+      # -> unified worker build -> migration lint/check -> config preflight ->
+      # unit -> island-boundary check -> script tests -> integration ->
       # lint -> lint:sh -> lint:actions -> fmt:check -> blocking build.
       - name: Lint config drift check
         run: bunx f0rbit-lint check
@@ -62,11 +63,23 @@ jobs:
       - name: Migration rebuild check
         run: bun run db:migration-check
 
+      - name: Config preflight
+        run: |
+          bun run config:preflight --worker main --env production
+          bun run config:preflight --worker main --env preview
+          bun run config:preflight --worker orchestrator --env production
+
       - name: Run unit tests
         run: bun run test:unit
         env:
           DATABASE_FILE: ./test.db
           NODE_ENV: test
+
+      - name: Check island boundaries
+        run: bun scripts/check-island-boundaries.ts
+
+      - name: Script tests
+        run: bun run test:scripts
 
       - name: Run integration tests
         run: bun run test:integration

@@ -198,6 +198,8 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 		let last_point: Point = { x: 0, y: 0 };
 		let animation_frame: RafHandle | null = null;
 		let wheel_settle_timer: ReturnType<typeof setTimeout> | undefined;
+		/** True once the user (or a navigation call) has taken the camera somewhere; until then bounds/viewport corrections re-fit instead of clamping. */
+		let user_moved = false;
 
 		/** Effective scale for a level — `map` is the dynamic fit-to-forest scale, every other level is fixed. */
 		const level_scale = (target_level: CameraLevel): number =>
@@ -264,10 +266,20 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 
 		const apply_clamped = (t: Transform) => set_transform(clamp_transform(t, bounds, viewport, clamp_margin));
 
+		/** Drops any in-flight animation so it can never overwrite a corrected framing, and clears the moving flag it owned. */
+		const settle_in_place = () => {
+			cancel_animation();
+			if (!dragging && wheel_settle_timer === undefined) set_is_moving(false);
+		};
+
 		const animate_to = (target: Transform) => {
 			cancel_animation();
-			const from = transform();
-			if (animation_ms <= 0) {
+			const from = untrack(transform);
+			const already_there =
+				Math.abs(from.x - target.x) < 0.5 &&
+				Math.abs(from.y - target.y) < 0.5 &&
+				Math.abs(from.scale - target.scale) < 1e-6;
+			if (animation_ms <= 0 || already_there) {
 				apply_clamped(target);
 				if (!dragging) set_is_moving(false);
 				return;
@@ -300,6 +312,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 		};
 
 		const zoom_to = (target_level: CameraLevel, anchor?: Point) => {
+			user_moved = true;
 			const t = transform();
 			const target_scale = level_scale(target_level);
 			const screen_point = anchor ?? { x: viewport.width / 2, y: viewport.height / 2 };
@@ -321,6 +334,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 		};
 
 		const fit = (top_inset_px = fit_top_inset_px) => {
+			user_moved = false;
 			if (!bounds || bounds.w <= 0 || bounds.h <= 0) {
 				animate_to({ x: 0, y: top_inset_px / 2, scale: level_scale("map") });
 				return;
@@ -346,6 +360,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 
 		const on_wheel = (e: WheelInput) => {
 			e.preventDefault?.();
+			user_moved = true;
 			cancel_animation();
 			const t = transform();
 			const anchor = { x: e.offsetX, y: e.offsetY };
@@ -374,6 +389,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 		};
 		const on_pointer_move = (e: PointerInput) => {
 			if (!dragging) return;
+			user_moved = true;
 			const dx = e.clientX - last_point.x;
 			const dy = e.clientY - last_point.y;
 			last_point = { x: e.clientX, y: e.clientY };
@@ -421,9 +437,26 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 			if (Math.abs(current.scale - previous_map_scale) > 1e-6) return false;
 			if (!bounds || bounds.w <= 0 || bounds.h <= 0) return false;
 			const scale = untrack(map_scale);
+			settle_in_place();
 			apply_clamped({
 				x: viewport.width / 2 - (bounds.x + bounds.w / 2) * scale,
 				y: fit_top_inset_px + (viewport.height - fit_top_inset_px) / 2 - (bounds.y + bounds.h / 2) * scale,
+				scale,
+			});
+			return true;
+		};
+		// Instant (untracked, un-animated) fit used while the user hasn't
+		// navigated: late bounds/viewport corrections re-frame the content
+		// instead of merely clamping a stale framing.
+		const refit_if_unmoved = (): boolean => {
+			const b = bounds;
+			if (user_moved || !b || b.w <= 0 || b.h <= 0) return false;
+			if (viewport.width <= 0 || viewport.height <= 0) return false;
+			const scale = untrack(() => level_scale(best_fit_level(b, viewport, fit_margin, fit_top_inset_px)));
+			settle_in_place();
+			apply_clamped({
+				x: viewport.width / 2 - (b.x + b.w / 2) * scale,
+				y: fit_top_inset_px + (viewport.height - fit_top_inset_px) / 2 - (b.y + b.h / 2) * scale,
 				scale,
 			});
 			return true;
@@ -432,6 +465,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 			const previous_map_scale = untrack(map_scale);
 			bounds = next_bounds;
 			recompute_map_scale();
+			if (refit_if_unmoved()) return;
 			if (snap_to_map_fit_if_parked(previous_map_scale)) return;
 			apply_clamped(untrack(transform));
 		};
@@ -442,6 +476,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 			const previous_map_scale = untrack(map_scale);
 			viewport = next_viewport;
 			recompute_map_scale();
+			if (refit_if_unmoved()) return;
 			if (snap_to_map_fit_if_parked(previous_map_scale)) return;
 			apply_clamped(untrack(transform));
 		};
@@ -450,6 +485,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 		// slot as the outline's onKeyDown (1/2/3 depth, z zoom, f/0 fit).
 		const handle_key = (e: KeyInput) => {
 			const t = transform();
+			if (e.key.startsWith("Arrow")) user_moved = true;
 			switch (e.key) {
 				case "ArrowUp":
 					e.preventDefault?.();

@@ -183,6 +183,7 @@ export type VerifiedOidcClaims = z.infer<typeof verified_oidc_claims_schema>;
 
 export const OIDC_SESSION_SCOPES = [
 	"artifacts:upload",
+	"check:read",
 	"packages:write",
 	"runs:cancel",
 	"runs:events",
@@ -269,25 +270,41 @@ export type OidcExchangeError =
 // ─── Glob → RegExp compiler ─────────────────────────────────────────
 
 /**
- * Convert a single-segment glob to a regex. Supports `*` (any run),
- * `?` (single char), and `[...]` character classes. No `**` — we only
- * match short names (`<repo>`), not paths.
+ * Convert a single-segment glob to an anchored, case-insensitive regex.
+ * Semantics (decided in verification-hardening 3.3 — refs are paths, so
+ * a bare `*` must not walk into a nested segment):
  *
- * The compiled regex is anchored (`^...$`) so a pattern like `forbit-*`
- * doesn't accidentally match `forbit-x-foo` as a substring.
+ * - `*` matches any run of characters EXCEPT `/`.
+ * - A pattern that is EXACTLY `*` (the whole pattern) means "any
+ *   value", including values containing `/`.
+ * - `?` matches exactly one non-`/` character.
+ * - `[...]` character classes pass through verbatim.
+ * - Every other regex metacharacter is escaped.
+ *
+ * Both consumers are covered: `repo_pattern` matches short repo
+ * basenames (no `/` in a repo name, so `forbit-*` behaves exactly as
+ * under the old `.*` semantics), and `allowed_refs` matches git ref
+ * paths (`refs/tags/v*` matches `refs/tags/v2.6.11` but not
+ * `refs/tags/v2/beta`; `refs/heads/main` stays an exact match; `*`
+ * alone still means any ref).
+ *
+ * The regex is case-insensitive — GitHub owners/repos are
+ * case-insensitive, and ref matching keeps the leniency of the previous
+ * exact-list matcher (`list_includes_ci`).
  */
 export const compile_glob = (pattern: string): RegExp => {
+	if (pattern === "*") return /^.*$/i;
 	let out = "^";
 	let i = 0;
 	while (i < pattern.length) {
 		const ch = pattern[i];
 		if (ch === "*") {
-			out += ".*";
+			out += "[^/]*";
 			i += 1;
 			continue;
 		}
 		if (ch === "?") {
-			out += ".";
+			out += "[^/]";
 			i += 1;
 			continue;
 		}

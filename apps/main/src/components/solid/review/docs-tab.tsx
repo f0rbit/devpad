@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { DocVersionInfo, PullDocResponse } from "@devpad/api";
 import type { Document } from "@devpad/schema";
@@ -15,6 +16,14 @@ type SelectedDoc = { id: string; initial: PullDocResponse; initialVersions: DocV
 
 /** Task B3.1/B3.3 — the `docs` tab's interactive list: selecting a document renders its DocViewer below, in place (no navigation — lenses/overlays convention extended to this tab). `initialDocId` (from `?doc=` — see reviews.ts) auto-opens a document on load, so "Waiting on you" cards can deep-link straight to a checkpoint's DocViewer. */
 export default function DocsTab(props: DocsTabProps) {
+	return (
+		<IslandBoundary component="DocsTab">
+			<DocsTabContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function DocsTabContent(props: DocsTabProps) {
 	const [selected, setSelected] = createSignal<SelectedDoc | null>(null);
 	const [loadingId, setLoadingId] = createSignal<string | null>(null);
 	const [loadError, setLoadError] = createSignal<string | null>(null);

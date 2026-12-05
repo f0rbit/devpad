@@ -4,7 +4,7 @@ import { stream } from "hono/streaming";
 import { z } from "zod";
 import type { AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { isProjectScopeDenied, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
+import { is_project_scope_denied, project_scope_of, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
 import { noop_log } from "../../lib/log.js";
 
 const app = new Hono<AppContext>();
@@ -29,7 +29,8 @@ app.post("/scan", requireAuth, async (c) => {
 	if (!project_id) return c.json({ error: "project_id parameter required" }, 400);
 
 	const scoped_project = await projects.getProject(db, auth_user.id, project_id);
-	if (scoped_project.ok && isProjectScopeDenied(c, scoped_project.value.id)) return projectScopeDeniedResponse(c);
+	if (scoped_project.ok && is_project_scope_denied(project_scope_of(c), scoped_project.value.id))
+		return projectScopeDeniedResponse(c);
 
 	const log = c.get("log") ?? noop_log;
 	const span = log.span("github_scan");
@@ -56,7 +57,8 @@ app.get("/updates", requireAuth, async (c) => {
 	if (!project_id) return c.json({ error: "project_id required" }, 400);
 
 	const scoped_project = await projects.getProject(db, auth_user.id, project_id);
-	if (scoped_project.ok && isProjectScopeDenied(c, scoped_project.value.id)) return projectScopeDeniedResponse(c);
+	if (scoped_project.ok && is_project_scope_denied(project_scope_of(c), scoped_project.value.id))
+		return projectScopeDeniedResponse(c);
 
 	const result = await scanning.getPendingUpdates(db, project_id, auth_user.id);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
@@ -72,7 +74,8 @@ app.post("/scan_status", requireAuth, async (c) => {
 	if (!project_id) return c.json({ error: "project_id parameter required" }, 400);
 
 	const scoped_project = await projects.getProject(db, auth_user.id, project_id);
-	if (scoped_project.ok && isProjectScopeDenied(c, scoped_project.value.id)) return projectScopeDeniedResponse(c);
+	if (scoped_project.ok && is_project_scope_denied(project_scope_of(c), scoped_project.value.id))
+		return projectScopeDeniedResponse(c);
 
 	const body = await c.req.json();
 	const parsed = scan_status_schema.safeParse(body);

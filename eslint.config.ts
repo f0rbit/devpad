@@ -19,6 +19,15 @@ const BOUNDARY_FILES = [
 	"packages/worker/src/routes/v1/pipelines-dashboard.ts",
 	"packages/worker/src/routes/v1/pulse.ts",
 	"packages/worker/src/lib/log.ts",
+	// phase 3 (task 3.1a) — the deployed-config boundary (validate_env) and
+	// the check-principal stack (untrusted session tokens crossing the RPC).
+	"packages/worker/src/env-schema.ts",
+	"packages/worker/src/middleware/check-principal.ts",
+	"packages/worker/src/lib/session-introspector.ts",
+	// phase 3 (task 3.8a) — SSR forwards the `Authorization: Session` header
+	// through these two; both sit on the trust-header path.
+	"packages/core/src/ui/middleware.ts",
+	"packages/core/src/ui/api-client.ts",
 	"packages/mcp/src/**",
 	"apps/main/src/lib/pulse.ts",
 	"apps/main/src/components/solid/pipelines/**",
@@ -249,6 +258,11 @@ export default define_lint_config({
 			ignores: ["packages/cli/tests/golden/**"],
 		},
 		{
+			// Text fixtures for scripts/check-island-boundaries.test.ts -- parsed as
+			// text by the checker, never compiled, and in no tsconfig.
+			ignores: ["scripts/check-island-boundaries/fixtures/**"],
+		},
+		{
 			// Alchemy deploy state (.alchemy/, .alchemy-quarantine/) and the timestamped
 			// backups deploy:orchestrator leaves behind (.alchemy.bak-*) -- not source.
 			ignores: [".alchemy*/**"],
@@ -294,11 +308,12 @@ export default define_lint_config({
 			],
 		},
 		{
-			// PipelinesGrantsEndpoint is the Cloudflare Worker RPC entrypoint vault
-			// binds to via `services[].entrypoint` -- WorkerEntrypoint is Cloudflare's
-			// mandated base class, no functional-style escape hatch. Same precedent as
-			// the scaffolder template's src/index.ts override.
-			files: ["packages/pipelines/src/grants-rpc-entrypoint.ts"],
+			// PipelinesGrantsEndpoint and PipelinesSessionEndpoint (task 3.3) are
+			// Cloudflare Worker RPC entrypoints other Workers bind to via
+			// `services[].entrypoint` -- WorkerEntrypoint is Cloudflare's
+			// mandated base class, no functional-style escape hatch. Same
+			// precedent as the scaffolder template's src/index.ts override.
+			files: ["packages/pipelines/src/grants-rpc-entrypoint.ts", "packages/pipelines/src/session-rpc-entrypoint.ts"],
 			rules: {
 				"functional/no-classes": "off",
 				"functional/no-this-expressions": "off",
@@ -506,11 +521,18 @@ export default define_lint_config({
 			// scripts/deploy-orchestrator.ts (`bun run deploy:orchestrator`)
 			// are the same class again -- local ops scripts whose stdout IS
 			// their report (PASS/FAIL lines, deploy log path, verification
-			// summary).
+			// summary). phase 3 (tasks 3.2/3.7) adds scripts/smoke.ts,
+			// scripts/check.ts, scripts/check-identity.ts (`bun run smoke` /
+			// `check`) and scripts/config-contract.ts (`config:preflight` /
+			// `config:live`) -- same class again: their stdout IS the report.
 			files: [
 				"scripts/build-unified.ts",
 				"scripts/d1-migration-check.ts",
 				"scripts/deploy-orchestrator.ts",
+				"scripts/smoke.ts",
+				"scripts/check.ts",
+				"scripts/check-identity.ts",
+				"scripts/config-contract.ts",
 				"packages/pipelines/scripts/**",
 			],
 			rules: {
@@ -543,7 +565,8 @@ export default define_lint_config({
 			// apps/main -- every call site was migrated for real, with one
 			// scoped exception: island-boundary.tsx.
 			//
-			// apps/main/src/components/solid/pipelines/island-boundary.tsx is
+			// packages/core/src/ui/island-boundary.tsx (and buffer-html.ts, the
+			// SSR buffering wrapper) is
 			// the shared ErrorBoundary wrapper for the run-detail Solid
 			// islands. Its report_island_error() runs in BOTH environments:
 			// in the browser it reports to pulse via log.error, but during
@@ -560,7 +583,8 @@ export default define_lint_config({
 				"apps/blog/src/components/post/post-editor.tsx",
 				"apps/blog/src/components/category/categories-page.tsx",
 				"apps/blog/src/components/settings/settings-page.tsx",
-				"apps/main/src/components/solid/pipelines/island-boundary.tsx",
+				"packages/core/src/ui/buffer-html.ts",
+				"packages/core/src/ui/island-boundary.tsx",
 				"apps/media/src/utils/error-logger.ts",
 				"apps/media/src/components/solid/profile-selector.tsx",
 				"apps/media/src/components/solid/profile-list.tsx",

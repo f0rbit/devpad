@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import type { PulseSummary } from "@devpad/api";
 import { Show } from "solid-js";
 import PulseChart from "../pulse/pulse-chart";
@@ -11,6 +12,14 @@ type PulseWidgetProps = {
 const num = (n: number | undefined | null): string => (typeof n === "number" ? n.toLocaleString() : "0");
 
 export default function PulseWidget(props: PulseWidgetProps) {
+	return (
+		<IslandBoundary component="PulseWidget">
+			<PulseWidgetContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function PulseWidgetContent(props: PulseWidgetProps) {
 	const pageviewSeries = (): number[] => (props.summary?.by_day ?? []).map((d) => d.pageviews);
 
 	const href = `/project/${props.projectSlug}/pulse`;

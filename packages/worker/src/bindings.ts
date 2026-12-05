@@ -5,40 +5,30 @@ import type { AppContext as MediaAppContext } from "@devpad/core/services/media"
 import type { Backend } from "@f0rbit/corpus";
 import type { Pulse } from "@f0rbit/pulse-client";
 import type { PulseLog } from "./lib/log.js";
+import type { ProjectScope } from "./middleware/scope-guard.js";
 import type { AuthUser, Bindings } from "@devpad/schema/bindings";
 import type { Database } from "@devpad/schema/database/types";
+import type { z } from "zod";
+import type { app_config_schema, oauth_secrets_schema } from "./env-schema.js";
 
 export type { AuthUser };
 
-export type AppConfig = {
-	environment: string;
-	api_url: string;
-	frontend_url: string;
-	jwt_secret: string;
-	encryption_key: string;
-	pulse_api_base?: string;
-	pulse_internal_key?: string;
-	pulse_devpad_ingest_key?: string;
-	devpad_project_id?: string;
-	git_sha?: string;
-	// v2.4 (task A3.4) — the pipeline action executor's target. Absent means
-	// hooks configured with a `pipeline` action permanently fail (no
-	// orchestrator to call), not a retry loop.
-	pipelines_api_base?: string;
-	pipelines_token?: string;
-	github_webhook_secret?: string;
-};
+// Derived from the Zod schemas in `./env-schema.js` — the shape has exactly
+// one source (`app_config_schema` / `oauth_secrets_schema` there).
+export type AppConfig = z.infer<typeof app_config_schema>;
 
-export type OAuthSecrets = {
-	github_client_id: string;
-	github_client_secret: string;
-	reddit_client_id: string;
-	reddit_client_secret: string;
-	twitter_client_id: string;
-	twitter_client_secret: string;
-};
+export type OAuthSecrets = z.infer<typeof oauth_secrets_schema>;
 
-export type AuthChannel = "user" | "api";
+export type AuthChannel = "user" | "api" | "check";
+
+/**
+ * phase 3 (task 3.4a) — the service-facing provenance channel. `check`
+ * principals can never reach a mutating handler (the check middleware 403s
+ * every non-GET/HEAD before routing), so the `"check" → "api"` mapping is
+ * unreachable in practice; it exists only so provenance call sites
+ * typecheck against the widened union.
+ */
+export const service_channel = (channel: AuthChannel): "user" | "api" => (channel === "check" ? "api" : channel);
 
 export type AppVariables = {
 	db: Database;
@@ -50,6 +40,11 @@ export type AppVariables = {
 	// covers cookie auth AND legacy all-projects keys — both behave exactly
 	// as before the scope guard existed.
 	api_key_project_id: string | null;
+	// phase 3 (task 3.4b): the request's effective project scope — the check
+	// principal's allowlisted project ids (resolved from `env-schema.ts`'s
+	// allowlist against the local D1), `null` for every other channel.
+	// Route-level enforcement reads it via `project_scope_of` (scope-guard).
+	project_scope: ProjectScope;
 	// Optional: `unifiedContextMiddleware` skips setting these when the
 	// required Cloudflare bindings (DB/BLOG_CORPUS_BUCKET/MEDIA_CORPUS_BUCKET)
 	// aren't configured — consumers must check for undefined rather than

@@ -67,6 +67,15 @@ max_batch_size = 10
 max_batch_timeout = 30
 max_retries = 5
 
+# phase 3 (task 3.1a) — session introspection RPC to the orchestrator
+# singleton (`PipelinesSessionEndpoint.introspect`, contract in
+# packages/schema/src/contracts/session-introspection.ts). Not a secret: a
+# service binding is identity by construction on the platform.
+[[services]]
+binding = "PIPELINES_SESSIONS"
+service = "devpad-pipelines"
+entrypoint = "PipelinesSessionEndpoint"
+
 [env.preview]
 name = "devpad-unified-preview"
 routes = [
@@ -122,6 +131,16 @@ queue = "devpad-hooks-preview"
 max_batch_size = 10
 max_batch_timeout = 30
 max_retries = 5
+
+# phase 3 (task 3.1a) — preview binds the SAME production orchestrator
+# singleton for session introspection only. The pipelines proxy itself stays
+# unconfigured on preview (no PIPELINES_TOKEN secret there, by design).
+# `[[env.preview.services]]` does not inherit the top-level `[[services]]`
+# block, so this must be declared explicitly.
+[[env.preview.services]]
+binding = "PIPELINES_SESSIONS"
+service = "devpad-pipelines"
+entrypoint = "PipelinesSessionEndpoint"
 
 [env.preview.observability]
 enabled = true

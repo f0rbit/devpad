@@ -2,6 +2,7 @@
 // we want to add pagination as well.
 // using solidjs
 
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import type { HistoryAction } from "@devpad/schema";
 import ArrowRight from "lucide-solid/icons/arrow-right";
 import Bot from "lucide-solid/icons/bot";
@@ -19,6 +20,14 @@ import { createSignal, For, Show } from "solid-js";
 const pageSize = () => 10;
 
 export default function HistoryTimeline(props: { actions: HistoryAction[]; view: "project" | "task" | "account" }) {
+	return (
+		<IslandBoundary component="HistoryTimeline">
+			<HistoryTimelineContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function HistoryTimelineContent(props: { actions: HistoryAction[]; view: "project" | "task" | "account" }) {
 	// duplicate the actions x30 for testing
 	const actions = props.actions;
 	const [page, setPage] = createSignal(0);

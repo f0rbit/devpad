@@ -18,6 +18,7 @@
         "concurrently": "^9.2.1",
         "drizzle-orm": "^0.44.7",
         "playwright": "^1.55.0",
+        "smol-toml": "1.6.1",
       },
     },
     "apps/blog": {

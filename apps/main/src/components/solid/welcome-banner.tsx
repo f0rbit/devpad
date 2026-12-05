@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { Badge, Button } from "@f0rbit/ui";
 import ChevronRight from "lucide-solid/icons/chevron-right";
 import FolderPlus from "lucide-solid/icons/folder-plus";
@@ -48,6 +49,14 @@ const STEPS: Step[] = [
 ];
 
 export function WelcomeBanner(props: Props) {
+	return (
+		<IslandBoundary component="WelcomeBanner">
+			<WelcomeBannerContent {...props} />
+		</IslandBoundary>
+	);
+}
+
+function WelcomeBannerContent(props: Props) {
 	const [visible, setVisible] = createSignal(false);
 
 	onMount(() => {

@@ -4,6 +4,12 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
+import {
+	filter_to_scope,
+	is_project_scope_denied,
+	project_scope_of,
+	projectScopeDeniedResponse,
+} from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -20,7 +26,7 @@ app.get("/", requireAuth, async (c) => {
 
 	const result = await keys.getAPIKeys(db, auth_user.id);
 	if (!result.ok) return c.json({ error: "Failed to fetch API keys" }, 500);
-	return c.json(result.value);
+	return c.json(filter_to_scope(project_scope_of(c), result.value, (key) => key.project_id));
 });
 
 app.post("/", requireAuth, async (c) => {
@@ -38,6 +44,11 @@ app.post("/", requireAuth, async (c) => {
 			return c.json({ error: "Project not found" }, 404);
 		}
 	}
+
+	// A project-scoped key may only mint keys scoped to the SAME project — an
+	// unscoped or cross-project mint would defeat the scope entirely.
+	if (is_project_scope_denied(project_scope_of(c), parsed.data.project_id ?? null))
+		return projectScopeDeniedResponse(c);
 
 	const result = await keys.createApiKey(
 		db,
@@ -63,6 +74,16 @@ app.delete("/:key_id", requireAuth, async (c) => {
 	const key_id = c.req.param("key_id");
 
 	if (!key_id) return c.json({ error: "Key ID required" }, 400);
+
+	// A project-scoped key may only revoke keys scoped to its own project (itself
+	// included). Unscoped keys and foreign keys are 403 — same split as writes.
+	const scope = project_scope_of(c);
+	if (scope) {
+		const owned = await keys.getAPIKeys(db, auth_user.id);
+		if (!owned.ok) return c.json({ error: "Failed to delete API key" }, 500);
+		const target = owned.value.find((key) => key.id === key_id);
+		if (target && is_project_scope_denied(scope, target.project_id)) return projectScopeDeniedResponse(c);
+	}
 
 	const result = await keys.deleteApiKey(db, key_id, auth_user.id);
 	if (!result.ok) {

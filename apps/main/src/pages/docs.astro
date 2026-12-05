@@ -1,5 +1,4 @@
 ---
-import { Code } from "astro:components";
 import PageLayout from "@/layouts/PageLayout.astro";
 
 const keywords = [
@@ -46,7 +45,7 @@ const keywords = [
 	<div class="stack stack-sm" style="gap: 5px;">
 		<span>The API is available at <a href="https://devpad.tools/api/v1">devpad.tools/api/v1</a></span>
 		<span>You should put an <code>API_KEY</code> in the <code>Authorization</code> header for each request in this format:</span>
-		<Code code={`Authorization: Bearer <API_KEY>`} lang="http" />
+		<pre>{`Authorization: Bearer <API_KEY>`}</pre>
 		<span>API keys are generated on the <a href="/account">account</a> page.</span>
 	</div>
 	<br />
@@ -95,7 +94,7 @@ const keywords = [
 				</div>
 			</div>
 
-			<pre><Code code={`type Project = {
+			<pre>{`type Project = {
     id: string;
     project_id: string;
     owner_id: string;
@@ -112,7 +111,7 @@ const keywords = [
     visibility: "PUBLIC" | "PRIVATE" | "HIDDEN" | "ARCHIVED" | "DRAFT" | "DELETED";
     current_version: string | null;
     scan_branch: string | null;
-};`} lang="ts" /></pre>
+};`}</pre>
 		</section>
 		<section>
 			<h2>tasks</h2>
@@ -166,7 +165,7 @@ const keywords = [
 				</div>
 			</div>
 
-			<pre><Code code={`type Task = {
+			<pre>{`type Task = {
     id: string;
     owner_id: string;
     title: string;
@@ -214,7 +213,7 @@ type Tag = {
     deleted: boolean;
     render: boolean;
     owner_id: string;
-};`} lang="ts" /></pre>
+};`}</pre>
 		</section>
 	</div>
 </PageLayout>

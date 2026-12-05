@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { HistoryAction, Project, TagWithTypedColor, TaskWithDetails, UpsertTag } from "@devpad/schema";
 import Check from "lucide-solid/icons/check";
@@ -35,7 +36,7 @@ type Props = {
 	default_goal_id?: string | null;
 };
 
-const TaskEditor = ({
+const TaskEditorContent = ({
 	task,
 	user_tags,
 	current_tags,
@@ -314,4 +315,10 @@ const LinkedCode = ({ code }: { code: NonNullable<TaskWithDetails["codebase_task
 	);
 };
 
-export default TaskEditor;
+export default function TaskEditor(props: Props) {
+	return (
+		<IslandBoundary component="TaskEditor">
+			<TaskEditorContent {...props} />
+		</IslandBoundary>
+	);
+}

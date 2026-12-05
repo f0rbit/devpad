@@ -8,25 +8,28 @@
  * deploy. This script wraps the whole flow so the mistake is impossible:
  * preflight, detached temp worktree at --ref, state copy-in, schema build,
  * alchemy deploy (teed to a log file), state copy-back with a backup of the
- * previous state (last 3 kept), and post-deploy verification against the
- * Cloudflare API + the live worker.
+ * previous state (last 3 kept), and post-deploy verification via `config:live`,
+ * `smoke` and `check` against the live worker (verification-hardening 3.9).
  */
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
-const ACCOUNT_ID = "81874bc21b868deba3276f551acde354";
-const WORKER_URL = "https://devpad-pipelines.dev-818.workers.dev";
 const REQUIRED_SECRETS = ["CF_API_TOKEN", "PIPELINES_TOKEN", "OIDC_SESSION_SIGNING_KEY"];
-const REQUIRED_BINDINGS = [
-	"CF_API_TOKEN",
-	"PIPELINES_TOKEN",
-	"OIDC_SESSION_SIGNING_KEY",
-	"OIDC_EXPECTED_AUDIENCE",
-	"GITHUB",
-	"DB",
-	"CORPUS_BUCKET",
-	"PIPELINE_RUNS",
+
+/**
+ * Post-deploy verification, run from the MAIN checkout (the worktree is
+ * already removed by then). `config:live` needs a CF API token (the
+ * operator's `.env` CF_API_TOKEN); `check` needs the admin bearer — the
+ * `.env` PIPELINES_TOKEN — passed via env so it is never printed.
+ */
+const VERIFY_STEPS: ReadonlyArray<{ label: string; cmd: string[] }> = [
+	{
+		label: "bun run config:live --script devpad-pipelines (deployed bindings vs the env schema)",
+		cmd: ["bun", "run", "config:live", "--script", "devpad-pipelines"],
+	},
+	{ label: "bun run smoke --target orchestrator", cmd: ["bun", "run", "smoke", "--target", "orchestrator"] },
+	{ label: "bun run check --target orchestrator", cmd: ["bun", "run", "check", "--target", "orchestrator"] },
 ];
 
 const fail = (message: string): never => {
@@ -37,10 +40,10 @@ const stamp = (): string => new Date().toISOString().replace(/[:.]/g, "-");
 
 type CmdResult = { ok: boolean; out: string };
 
-const run = (cmd: string[], opts: { cwd?: string } = {}): CmdResult => {
+const run = (cmd: string[], opts: { cwd?: string; env?: Record<string, string> } = {}): CmdResult => {
 	const proc = Bun.spawnSync(cmd, {
 		cwd: opts.cwd,
-		env: { ...process.env, NO_COLOR: "1" },
+		env: { ...process.env, ...opts.env, NO_COLOR: "1" },
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -196,75 +199,17 @@ const cleanup_worktree = (worktree: string, root: string): void => {
 	rmSync(dirname(worktree), { recursive: true, force: true });
 };
 
-const status_of = async (url: string, init?: RequestInit): Promise<number | null> => {
-	try {
-		const res = await fetch(url, init);
-		return res.status;
-	} catch (error) {
-		console.error(
-			`[deploy-orchestrator] probe failed for ${url}:`,
-			error instanceof Error ? error.message : String(error),
-		);
-		return null;
-	}
-};
-
-const fetch_bound_names = async (token: string): Promise<Set<string> | null> => {
-	const url = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT_ID}/workers/scripts/devpad-pipelines/settings`;
-	try {
-		const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-		if (!res.ok) return null;
-		const raw: unknown = await res.json();
-		const body = raw as { result?: { bindings?: Array<{ name?: string }> } | null };
-		const names = (body.result?.bindings ?? [])
-			.map((binding) => binding.name)
-			.filter((name): name is string => typeof name === "string");
-		return new Set(names);
-	} catch (error) {
-		console.error(
-			"[deploy-orchestrator] bindings settings fetch failed:",
-			error instanceof Error ? error.message : String(error),
-		);
-		return null;
-	}
-};
-
-type Check = { label: string; passed: boolean; detail?: string };
-
-const verify = async (env: Record<string, string>): Promise<Check[]> => {
-	const checks: Check[] = [];
-	const bound = await fetch_bound_names(env.CF_API_TOKEN);
-	if (bound === null) {
-		checks.push({
-			label: "Cloudflare bindings",
-			passed: false,
-			detail: "settings API unreachable or rejected the token",
-		});
-	} else {
-		for (const name of REQUIRED_BINDINGS) {
-			checks.push({ label: `binding ${name}`, passed: bound.has(name) });
+const verify = (root: string, env: Record<string, string>): boolean => {
+	for (const step of VERIFY_STEPS) {
+		console.log(`verify: ${step.label}`);
+		const res = run(step.cmd, { cwd: root, env });
+		if (!res.ok) {
+			console.error(`verify FAILED: ${step.label}`);
+			if (res.out.length > 0) console.error(res.out);
+			return false;
 		}
 	}
-	const cancel = await status_of(`${WORKER_URL}/runs/x/cancel`, { method: "POST" });
-	checks.push({
-		label: "unauthenticated POST /runs/x/cancel -> 401",
-		passed: cancel === 401,
-		detail: cancel === null ? "unreachable" : `got ${String(cancel)}`,
-	});
-	const health = await status_of(`${WORKER_URL}/health`);
-	checks.push({
-		label: "GET /health -> 200",
-		passed: health === 200,
-		detail: health === null ? "unreachable" : `got ${String(health)}`,
-	});
-	return checks;
-};
-
-const print_checks = (checks: Check[]): number => {
-	for (const check of checks) {
-		console.log(`${check.passed ? "PASS" : "FAIL"} ${check.label}${check.detail ? ` (${check.detail})` : ""}`);
-	}
-	return checks.filter((check) => !check.passed).length;
+	return true;
 };
 
 const print_plan = (pre: Preflight, ref: string, sha: string): void => {
@@ -283,8 +228,10 @@ const print_plan = (pre: Preflight, ref: string, sha: string): void => {
 	console.log("    6. ALWAYS: backup main .alchemy -> .alchemy.bak-<timestamp> (keep last 3),");
 	console.log("       copy worktree .alchemy back over it (success or failure)");
 	console.log("    7. git worktree remove --force");
+	console.log("    8. verify: bun run config:live --script devpad-pipelines (deployed bindings vs the env schema)");
+	console.log("    9. verify: bun run smoke --target orchestrator");
 	console.log(
-		`    8. verify: ${String(REQUIRED_BINDINGS.length)} bindings + POST /runs/x/cancel 401 + GET /health 200`,
+		"    10. verify: bun run check --target orchestrator (identity via .env PIPELINES_TOKEN -> admin POST /auth/check-session; token passed via env, never printed)",
 	);
 };
 
@@ -316,10 +263,9 @@ const main = async (): Promise<void> => {
 	if (deploy_exit !== 0)
 		fail(`alchemy deploy exited ${String(deploy_exit)} (state was still synced back — see the deploy log above)`);
 
-	const checks = await verify(pre.env);
-	const failed = print_checks(checks);
-	if (failed > 0) {
-		console.error(`verification FAILED for ${String(failed)} check(s) — deployed sha ${sha}`);
+	const checks_passed = verify(pre.root, pre.env);
+	if (!checks_passed) {
+		console.error(`verification FAILED — deployed sha ${sha}`);
 		process.exitCode = 1;
 		return;
 	}

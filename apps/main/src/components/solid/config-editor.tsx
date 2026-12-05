@@ -1,3 +1,4 @@
+import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ConfigSchemaType, TagWithTypedColor } from "@devpad/schema";
 import ChevronLeft from "lucide-solid/icons/chevron-left";
@@ -23,7 +24,7 @@ type DefaultConfig = keyof typeof DEFAULT_CONFIGS;
 
 type Config = ConfigSchemaType;
 
-const TodoScannerConfig = ({
+const TodoScannerConfigContent = ({
 	config: initial_config,
 	id,
 	branches,
@@ -420,4 +421,10 @@ function ConfigDefaults({ tags, add }: { tags: Accessor<Config["tags"]>; add: (t
 	);
 }
 
-export default TodoScannerConfig;
+export default function ConfigEditor(props: Parameters<typeof TodoScannerConfigContent>[0]) {
+	return (
+		<IslandBoundary component="ConfigEditor">
+			<TodoScannerConfigContent {...props} />
+		</IslandBoundary>
+	);
+}
