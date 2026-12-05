@@ -4,7 +4,7 @@ import { ignore_path, project, tag, tag_config } from "@devpad/schema/database";
 import { zValidator } from "@hono/zod-validator";
 import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
-import type { AppContext } from "../../bindings.js";
+import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
 
 const app = new Hono<AppContext>();
@@ -81,7 +81,7 @@ app.patch("/", requireAuth, zValidator("json", upsert_project), async (c) => {
 			: undefined,
 	};
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await projects.upsertProject(
 		db,
 		data,

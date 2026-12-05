@@ -16,7 +16,7 @@ import { zValidator } from "@hono/zod-validator";
 import { eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import type { AppContext } from "../../bindings.js";
+import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { isProjectScopeDenied, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
 
@@ -126,7 +126,7 @@ app.patch("/", requireAuth, zValidator("json", upsert_todo), async (c) => {
 		tag_list = tag_parse.data;
 	}
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await tasks.upsertTask(db, data, tag_list, auth_user.id, auth_channel);
 	if (!result.ok) {
 		if (result.error.kind === "forbidden") return c.json({ error: result.error.message }, 401);
@@ -312,7 +312,7 @@ app.post("/:id/done", requireAuth, zValidator("json", done_request), async (c) =
 	if (existing.value.task.owner_id !== auth_user.id) return c.json(null, 401);
 	if (isProjectScopeDenied(c, existing.value.task.project_id)) return projectScopeDeniedResponse(c);
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const engine = new graph.SqlCompletionEngine(db);
 	const result = await engine.complete(id, auth_channel, data.base_rev);
 	if (!result.ok) return graph_error_response(c, result.error);
@@ -348,7 +348,7 @@ app.post("/:id/reopen", requireAuth, async (c) => {
 	if (existing.value.task.owner_id !== auth_user.id) return c.json(null, 401);
 	if (isProjectScopeDenied(c, existing.value.task.project_id)) return projectScopeDeniedResponse(c);
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const engine = new graph.SqlCompletionEngine(db);
 	const result = await engine.reopen(id, auth_channel);
 	if (!result.ok) {
@@ -377,7 +377,7 @@ app.post("/:id/stage", requireAuth, zValidator("json", advance_stage_request), a
 	if (existing.value.task.owner_id !== auth_user.id) return c.json(null, 401);
 	if (isProjectScopeDenied(c, existing.value.task.project_id)) return projectScopeDeniedResponse(c);
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.advance(db, id, data.to, {
 		actor: auth_channel,
 		override: data.override,

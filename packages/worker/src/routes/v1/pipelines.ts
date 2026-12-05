@@ -28,7 +28,8 @@
  *     proxy unchanged (same `{ error: code }` shape, preserved status).
  *  5. Forward `${pipelines_api_base}${path}` with the orchestrator bearer
  *     token, `X-Devpad-Actor: <user.id>` and
- *     `X-Devpad-Actor-Channel: <user|api>`. Client-supplied
+ *     `X-Devpad-Actor-Channel: <user|api|check>` (`check` only on allowlisted
+ *     reads; the orchestrator treats anything but `user` as non-human). Client-supplied
  *     `X-Devpad-Actor*` headers never pass (fresh header map) and
  *     `user_id` keys are stripped from every forwarded body; `owner_id`
  *     is overridden with the authenticated caller everywhere. Unscoped

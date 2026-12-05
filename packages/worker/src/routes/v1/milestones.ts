@@ -2,7 +2,7 @@ import { milestones } from "@devpad/core/services";
 import { upsert_milestone } from "@devpad/schema";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
-import type { AppContext } from "../../bindings.js";
+import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
 
 const app = new Hono<AppContext>();
@@ -38,7 +38,7 @@ app.post("/", requireAuth, zValidator("json", upsert_milestone), async (c) => {
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
 	const data = c.req.valid("json");
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await milestones.upsertMilestone(db, data, auth_user.id, auth_channel);
 	if (!result.ok) {
 		if (result.error.kind === "forbidden") return c.json({ error: result.error.message }, 401);
@@ -68,7 +68,7 @@ app.patch("/:id", requireAuth, zValidator("json", upsert_milestone), async (c) =
 	if (!milestone_id) return c.json({ error: "Missing milestone ID" }, 400);
 
 	const update_data = { ...data, id: milestone_id };
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await milestones.upsertMilestone(db, update_data, auth_user.id, auth_channel);
 	if (!result.ok) {
 		if (result.error.kind === "forbidden") return c.json({ error: result.error.message }, 401);
@@ -96,7 +96,7 @@ app.delete("/:id", requireAuth, async (c) => {
 
 	if (!milestone_id) return c.json({ error: "Missing milestone ID" }, 400);
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await milestones.deleteMilestone(db, milestone_id, auth_user.id, auth_channel);
 	if (!result.ok) {
 		if (result.error.kind === "forbidden") return c.json({ error: result.error.message }, 401);

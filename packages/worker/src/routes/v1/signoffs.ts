@@ -3,7 +3,7 @@ import { decide_checkpoint_request, request_checkpoint_request, signoff_checkpoi
 import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import type { AppContext } from "../../bindings.js";
+import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { isProjectScopeDenied, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
 
@@ -42,7 +42,7 @@ app.post("/", requireAuth, zValidator("json", request_checkpoint_request), async
 	const guard = await assertProjectOwnership(c, data.project_id);
 	if (!guard.ok) return guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.request_checkpoint(db, data, { owner_id: auth_user.id, auth_channel });
 	if (!result.ok) return signoff_error_response(c, result.error);
 	return c.json(result.value);
@@ -126,7 +126,7 @@ app.post("/:id/decide", requireAuth, zValidator("json", decide_checkpoint_reques
 	const backend = c.get("docsBackend");
 	if (!backend) return c.json({ error: "Docs corpus backend not configured" }, 503);
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.decide_checkpoint(db, backend, id, data, { user_id: auth_user.id, auth_channel });
 	if (!result.ok) return signoff_error_response(c, result.error);
 	return c.json(result.value);

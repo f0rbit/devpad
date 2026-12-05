@@ -5,6 +5,7 @@ import { createMediaContext, defaultProviderFactory } from "@devpad/core/service
 import { create_memory_backend } from "@devpad/schema/blog";
 import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
 import type { AppConfig, OAuthSecrets } from "./bindings.js";
+import { dev_session_introspector } from "./lib/session-introspector.js";
 import { createApi } from "./index.js";
 
 export type BunServerOptions = {
@@ -100,6 +101,10 @@ export function createBunApp(options: BunServerOptions) {
 		// v2.4 (task A4.1) — no real R2/D1 corpus bucket in the bun runtime;
 		// same pattern as blog/media's memory-backed contexts above.
 		docsBackend: create_memory_backend(),
+		// phase 3 (task 3.4a) — no `PIPELINES_SESSIONS` binding in the bun
+		// runtime; the in-memory introspector is the dev/test Provider. Tests
+		// register sessions via the same `dev_session_introspector()` singleton.
+		session_introspector: dev_session_introspector(),
 	});
 
 	const fetch = (request: Request) => app.fetch(request);

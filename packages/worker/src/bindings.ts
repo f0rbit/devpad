@@ -18,7 +18,16 @@ export type AppConfig = z.infer<typeof app_config_schema>;
 
 export type OAuthSecrets = z.infer<typeof oauth_secrets_schema>;
 
-export type AuthChannel = "user" | "api";
+export type AuthChannel = "user" | "api" | "check";
+
+/**
+ * phase 3 (task 3.4a) — the service-facing provenance channel. `check`
+ * principals can never reach a mutating handler (the check middleware 403s
+ * every non-GET/HEAD before routing), so the `"check" → "api"` mapping is
+ * unreachable in practice; it exists only so provenance call sites
+ * typecheck against the widened union.
+ */
+export const service_channel = (channel: AuthChannel): "user" | "api" => (channel === "check" ? "api" : channel);
 
 export type AppVariables = {
 	db: Database;
@@ -30,6 +39,11 @@ export type AppVariables = {
 	// covers cookie auth AND legacy all-projects keys — both behave exactly
 	// as before the scope guard existed.
 	api_key_project_id: string | null;
+	// phase 3 (task 3.4a): the check principal's allowlisted project ids
+	// (resolved from `env-schema.ts`'s allowlist against the local D1).
+	// Empty for every other channel. Route-level enforcement of the set is
+	// task 3.4b.
+	project_scope: ReadonlySet<string>;
 	// Optional: `unifiedContextMiddleware` skips setting these when the
 	// required Cloudflare bindings (DB/BLOG_CORPUS_BUCKET/MEDIA_CORPUS_BUCKET)
 	// aren't configured — consumers must check for undefined rather than

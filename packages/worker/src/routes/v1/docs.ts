@@ -9,7 +9,7 @@ import {
 import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import { Hono } from "hono";
-import type { AppContext } from "../../bindings.js";
+import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { isProjectScopeDenied, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
 
@@ -57,7 +57,7 @@ app.post("/", requireAuth, zValidator("json", push_doc_request), async (c) => {
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	// v2.4 (task A4.2) — `push_document_annotated` reconciles any markers the
 	// pushed HTML already carries (re-anchor or orphan) before sanitizing +
 	// pushing; a no-op superset of the plain sanitize for a marker-free doc.
@@ -113,7 +113,7 @@ app.post("/interface", requireAuth, zValidator("json", push_interface_report_req
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.push_interface_report(db, backend_guard.backend, data, { auth_channel });
 	if (!result.ok) {
 		if (result.error.kind === "not_found")
@@ -240,7 +240,7 @@ app.post("/:id/threads", requireAuth, zValidator("json", create_thread_request),
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.create_thread(db, backend_guard.backend, id, data, {
 		author: auth_user.id,
 		channel: auth_channel,
@@ -268,7 +268,7 @@ app.post("/:id/threads/:thread_id/reply", requireAuth, zValidator("json", reply_
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.reply_thread(db, backend_guard.backend, id, thread_id, data.body, {
 		author: auth_user.id,
 		channel: auth_channel,
@@ -295,7 +295,7 @@ app.post("/:id/threads/:thread_id/resolve", requireAuth, async (c) => {
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.resolve_thread(db, backend_guard.backend, id, thread_id, {
 		author: auth_user.id,
 		channel: auth_channel,
@@ -323,7 +323,7 @@ app.post("/:id/threads/:thread_id/blocking", requireAuth, zValidator("json", tog
 	const backend_guard = requireDocsBackend(c);
 	if (!backend_guard.ok) return backend_guard.response;
 
-	const auth_channel = c.get("auth_channel");
+	const auth_channel = service_channel(c.get("auth_channel"));
 	const result = await docs.toggle_blocking(db, backend_guard.backend, id, thread_id, data.blocking, {
 		author: auth_user.id,
 		channel: auth_channel,
