@@ -44,6 +44,13 @@
 		"db:migration-lint": "bun scripts/migration-lint.ts",
 		"pipelines:pulse-check": "bun packages/pipelines/scripts/pulse-roundtrip-check.ts",
 		"deploy:orchestrator": "bun scripts/deploy-orchestrator.ts",
+		"smoke": "bun scripts/smoke.ts",
+		"check": "bun scripts/check.ts",
+		"config:preflight": "bun scripts/config-contract.ts preflight",
+		"config:live": "bun scripts/config-contract.ts live",
+		"deploy": "bun run build:worker && bunx wrangler deploy --env preview",
+		"ship": "bash scripts/ship.sh",
+		"test:scripts": "bun test scripts/",
 		"gate": "bash scripts/gate.sh"
 	},
 	"dependencies": {
@@ -59,7 +66,8 @@
 		"@types/node": "^24.3.0",
 		"concurrently": "^9.2.1",
 		"drizzle-orm": "^0.44.7",
-		"playwright": "^1.55.0"
+		"playwright": "^1.55.0",
+		"smol-toml": "1.6.1"
 	},
 	"resolutions": {
 		"drizzle-orm": "^0.44.7"
