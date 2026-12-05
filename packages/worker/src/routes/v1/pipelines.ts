@@ -52,15 +52,22 @@
 
 import { pipelines, projects } from "@devpad/core/services";
 import {
+	pipeline_analysis_template_list_wire,
+	pipeline_analysis_template_wire,
 	pipeline_dispatch_ledger_wire,
 	pipeline_grant_list_wire,
 	pipeline_grant_wire,
 	pipeline_ingest_response_wire,
+	pipeline_oidc_trust_list_wire,
+	pipeline_oidc_trust_wire,
 	pipeline_package_list_wire,
 	pipeline_package_wire,
 	pipeline_run_list_wire,
+	pipeline_run_start_wire,
 	pipeline_run_wire,
 	pipeline_stage_event_list_wire,
+	pipelines_deleted_wire,
+	pipelines_deny_wire,
 } from "@devpad/schema/pipelines";
 import { try_catch } from "@f0rbit/corpus";
 import { and, eq, inArray, or } from "drizzle-orm";
@@ -366,7 +373,12 @@ app.post("/runs", requireAuth, async (c) => {
 	const denied = await guard_owned_package(c, package_id);
 	if (denied) return denied;
 
-	return forward_to_pipelines(c, { upstream_path: "/runs", method: "POST", body: without_user_id(body) });
+	return forward_to_pipelines(c, {
+		upstream_path: "/runs",
+		method: "POST",
+		body: without_user_id(body),
+		value_schema: pipeline_run_start_wire,
+	});
 });
 
 /**
@@ -552,7 +564,12 @@ app.post("/grants/:id/deny", requireAuth, async (c) => {
 
 	const body = await parse_body(c);
 	const forward_body = typeof body.reason === "string" ? { reason: body.reason } : {};
-	return forward_to_pipelines(c, { upstream_path: `/grants/${grant_id}/deny`, method: "POST", body: forward_body });
+	return forward_to_pipelines(c, {
+		upstream_path: `/grants/${grant_id}/deny`,
+		method: "POST",
+		body: forward_body,
+		value_schema: pipelines_deny_wire,
+	});
 });
 
 /* ─── Packages ───────────────────────────────────────────────────── */
@@ -649,7 +666,11 @@ app.delete("/packages/:id", requireAuth, async (c) => {
 	const package_id = c.req.param("id");
 	const denied = await guard_owned_package(c, package_id);
 	if (denied) return denied;
-	return forward_to_pipelines(c, { upstream_path: `/packages/${package_id}`, method: "DELETE" });
+	return forward_to_pipelines(c, {
+		upstream_path: `/packages/${package_id}`,
+		method: "DELETE",
+		value_schema: pipelines_deleted_wire,
+	});
 });
 
 /* ─── Analysis templates + OIDC trust ───────────────────────────── */
@@ -675,6 +696,7 @@ app.get("/analysis-templates", requireAuth, async (c) => {
 		upstream_path: "/analysis-templates",
 		method: "GET",
 		query: owner_override_query(c),
+		value_schema: pipeline_analysis_template_list_wire,
 	});
 });
 
@@ -685,6 +707,7 @@ app.get("/analysis-templates/:id", requireAuth, async (c) => {
 		upstream_path: `/analysis-templates/${c.req.param("id")}`,
 		method: "GET",
 		query: owner_override_query(c),
+		value_schema: pipeline_analysis_template_wire,
 	});
 });
 
@@ -698,6 +721,7 @@ app.post("/analysis-templates", requireAuth, async (c) => {
 		upstream_path: "/analysis-templates",
 		method: "POST",
 		body: { ...without_owner_id(body), owner_id: user.id },
+		value_schema: pipeline_analysis_template_wire,
 	});
 });
 
@@ -711,6 +735,7 @@ app.patch("/analysis-templates/:id", requireAuth, async (c) => {
 		upstream_path: `/analysis-templates/${c.req.param("id")}`,
 		method: "PATCH",
 		body: { ...without_owner_id(body), owner_id: user.id },
+		value_schema: pipeline_analysis_template_wire,
 	});
 });
 
@@ -721,13 +746,19 @@ app.delete("/analysis-templates/:id", requireAuth, async (c) => {
 		upstream_path: `/analysis-templates/${c.req.param("id")}`,
 		method: "DELETE",
 		query: owner_override_query(c),
+		value_schema: pipelines_deleted_wire,
 	});
 });
 
 app.get("/oidc-trust", requireAuth, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
-	return forward_to_pipelines(c, { upstream_path: "/oidc-trust", method: "GET", query: owner_override_query(c) });
+	return forward_to_pipelines(c, {
+		upstream_path: "/oidc-trust",
+		method: "GET",
+		query: owner_override_query(c),
+		value_schema: pipeline_oidc_trust_list_wire,
+	});
 });
 
 app.get("/oidc-trust/:id", requireAuth, async (c) => {
@@ -737,6 +768,7 @@ app.get("/oidc-trust/:id", requireAuth, async (c) => {
 		upstream_path: `/oidc-trust/${c.req.param("id")}`,
 		method: "GET",
 		query: owner_override_query(c),
+		value_schema: pipeline_oidc_trust_wire,
 	});
 });
 
@@ -750,6 +782,7 @@ app.post("/oidc-trust", requireAuth, async (c) => {
 		upstream_path: "/oidc-trust",
 		method: "POST",
 		body: { ...without_owner_id(body), owner_id: user.id },
+		value_schema: pipeline_oidc_trust_wire,
 	});
 });
 
@@ -763,6 +796,7 @@ app.patch("/oidc-trust/:id", requireAuth, async (c) => {
 		upstream_path: `/oidc-trust/${c.req.param("id")}`,
 		method: "PATCH",
 		body: { ...without_owner_id(body), owner_id: user.id },
+		value_schema: pipeline_oidc_trust_wire,
 	});
 });
 
@@ -773,6 +807,7 @@ app.delete("/oidc-trust/:id", requireAuth, async (c) => {
 		upstream_path: `/oidc-trust/${c.req.param("id")}`,
 		method: "DELETE",
 		query: owner_override_query(c),
+		value_schema: pipelines_deleted_wire,
 	});
 });
 

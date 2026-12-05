@@ -1,7 +1,8 @@
 import { Database as BunSqlite } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
-import { pipeline_grant, pipeline_package, pipeline_run, session, user as user_table } from "@devpad/schema";
+import { pipeline_grant, pipeline_package, pipeline_run, project, session, user as user_table } from "@devpad/schema";
+import { pipelines_dashboard_wire } from "@devpad/schema/pipelines";
 import { createBunDatabase } from "@devpad/schema/database/bun";
 import { setupIntegration } from "../shared/base-integration-test";
 import {
@@ -30,6 +31,7 @@ const OWNED_PACKAGE_ID = "pipeline-package_proxy_owned";
 const OTHER_PACKAGE_ID = "pipeline-package_proxy_other";
 const OWNED_GRANT_ID = "pipeline-grant_proxy_owned";
 const OTHER_GRANT_ID = "pipeline-grant_proxy_other";
+const DASHBOARD_PROJECT_ID = "project_pipelines_dashboard";
 
 let owned_run_id = "";
 let unowned_run_id = "";
@@ -73,6 +75,13 @@ describe("Pipelines proxy (issue #156)", () => {
 		await db.insert(pipeline_package).values({ id: OWNED_PACKAGE_ID, owner_id: TEST_USER_ID, name: "proxy-owned" });
 		await db.insert(pipeline_package).values({ id: OTHER_PACKAGE_ID, owner_id: OTHER_USER_ID, name: "proxy-other" });
 
+		await db.insert(project).values({
+			id: DASHBOARD_PROJECT_ID,
+			project_id: "pipelines-dashboard",
+			name: "Dashboard Contract Test",
+			owner_id: TEST_USER_ID,
+		});
+
 		const inserted_runs = await db
 			.insert(pipeline_run)
 			.values([
@@ -113,6 +122,7 @@ describe("Pipelines proxy (issue #156)", () => {
 		await db.delete(pipeline_grant).where(inArray(pipeline_grant.package_id, [OWNED_PACKAGE_ID, OTHER_PACKAGE_ID]));
 		await db.delete(pipeline_run).where(inArray(pipeline_run.package_id, [OWNED_PACKAGE_ID, OTHER_PACKAGE_ID]));
 		await db.delete(pipeline_package).where(inArray(pipeline_package.id, [OWNED_PACKAGE_ID, OTHER_PACKAGE_ID]));
+		await db.delete(project).where(eq(project.id, DASHBOARD_PROJECT_ID));
 		await db.delete(user_table).where(eq(user_table.id, OTHER_USER_ID));
 		close();
 	});
@@ -319,5 +329,246 @@ describe("Pipelines proxy (issue #156)", () => {
 		} finally {
 			setPipelinesStubResponder(null);
 		}
+	});
+
+	// ─── Remaining wire DTOs (2.3c): run start, deny, deletes, ────────
+	// analysis templates, oidc trust, dashboard. Same rule: a malformed
+	// upstream value is a 502 `pipelines_contract_violation`, never a
+	// silently-broken page; a valid one is relayed unchanged.
+
+	test("run start with a malformed upstream value → 502 pipelines_contract_violation", async () => {
+		resetPipelinesUpstreamCalls();
+		setPipelinesStubResponder(({ method, pathname }) =>
+			method === "POST" && pathname === "/runs" ? pipelinesStubJson({ status: "queued" }) : null,
+		);
+		try {
+			const res = await fetch(`${TEST_BASE_URL}/runs`, {
+				method: "POST",
+				headers: { "content-type": "application/json", cookie: user_cookie },
+				body: JSON.stringify({ package_id: OWNED_PACKAGE_ID, version_set_id: "vs_proxy_owned" }),
+			});
+			expect(res.status).toBe(502);
+			const body: unknown = await res.json();
+			expect(body).toMatchObject({ error: "pipelines_contract_violation" });
+		} finally {
+			setPipelinesStubResponder(null);
+		}
+	});
+
+	test("run start valid upstream relays the run-start value", async () => {
+		resetPipelinesUpstreamCalls();
+		const res = await fetch(`${TEST_BASE_URL}/runs`, {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie: user_cookie },
+			body: JSON.stringify({ package_id: OWNED_PACKAGE_ID, version_set_id: "vs_proxy_owned" }),
+		});
+		expect(res.status).toBe(200);
+		const body: unknown = await res.json();
+		expect(body).toMatchObject({ run_id: "pipeline-run_stub", status: "queued" });
+	});
+
+	test("grant deny with a malformed upstream value → 502 pipelines_contract_violation", async () => {
+		setPipelinesStubResponder(({ pathname }) =>
+			pathname === `/grants/${OWNED_GRANT_ID}/deny` ? pipelinesStubJson({ success: false }) : null,
+		);
+		try {
+			const res = await fetch(`${TEST_BASE_URL}/grants/${OWNED_GRANT_ID}/deny`, {
+				method: "POST",
+				headers: { "content-type": "application/json", cookie: user_cookie },
+				body: JSON.stringify({ reason: "not needed" }),
+			});
+			expect(res.status).toBe(502);
+			const body: unknown = await res.json();
+			expect(body).toMatchObject({ error: "pipelines_contract_violation" });
+		} finally {
+			setPipelinesStubResponder(null);
+		}
+	});
+
+	test("grant deny valid upstream relays the deny ack", async () => {
+		const res = await fetch(`${TEST_BASE_URL}/grants/${OWNED_GRANT_ID}/deny`, {
+			method: "POST",
+			headers: { "content-type": "application/json", cookie: user_cookie },
+			body: JSON.stringify({ reason: "not needed" }),
+		});
+		expect(res.status).toBe(200);
+		const body: unknown = await res.json();
+		expect(body).toMatchObject({ success: true });
+	});
+
+	test("package delete with a malformed upstream value → 502 pipelines_contract_violation", async () => {
+		setPipelinesStubResponder(({ method, pathname }) =>
+			method === "DELETE" && pathname === `/packages/${OWNED_PACKAGE_ID}`
+				? pipelinesStubJson({ deleted: false })
+				: null,
+		);
+		try {
+			const res = await fetch(`${TEST_BASE_URL}/packages/${OWNED_PACKAGE_ID}`, {
+				method: "DELETE",
+				headers: { "content-type": "application/json", cookie: user_cookie },
+			});
+			expect(res.status).toBe(502);
+			const body: unknown = await res.json();
+			expect(body).toMatchObject({ error: "pipelines_contract_violation" });
+		} finally {
+			setPipelinesStubResponder(null);
+		}
+	});
+
+	test("package delete valid upstream relays the deleted ack", async () => {
+		const res = await fetch(`${TEST_BASE_URL}/packages/${OWNED_PACKAGE_ID}`, {
+			method: "DELETE",
+			headers: { "content-type": "application/json", cookie: user_cookie },
+		});
+		expect(res.status).toBe(200);
+		const body: unknown = await res.json();
+		expect(body).toMatchObject({ deleted: true });
+	});
+
+	test("analysis-template routes: valid upstream passes through on every verb", async () => {
+		const headers = { "content-type": "application/json", cookie: user_cookie };
+
+		const list = await fetch(`${TEST_BASE_URL}/analysis-templates`, { headers });
+		expect(list.status).toBe(200);
+		const list_body: unknown = await list.json();
+		expect(Array.isArray(list_body)).toBe(true);
+		expect(list_body).toMatchObject([{ name: "stub", threshold_dsl: "errors > 0" }]);
+
+		const single = await fetch(`${TEST_BASE_URL}/analysis-templates/pipeline-analysis-template_stub`, { headers });
+		expect(single.status).toBe(200);
+
+		const created = await fetch(`${TEST_BASE_URL}/analysis-templates`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ owner_id: TEST_USER_ID, name: "new", threshold_dsl: "errors > 0" }),
+		});
+		expect(created.status).toBe(200);
+
+		const patched = await fetch(`${TEST_BASE_URL}/analysis-templates/pipeline-analysis-template_stub`, {
+			method: "PATCH",
+			headers,
+			body: JSON.stringify({ name: "renamed" }),
+		});
+		expect(patched.status).toBe(200);
+
+		const removed = await fetch(`${TEST_BASE_URL}/analysis-templates/pipeline-analysis-template_stub`, {
+			method: "DELETE",
+			headers,
+		});
+		expect(removed.status).toBe(200);
+		const removed_body: unknown = await removed.json();
+		expect(removed_body).toMatchObject({ deleted: true });
+	});
+
+	test("analysis-template list with a malformed row → 502 pipelines_contract_violation", async () => {
+		setPipelinesStubResponder(({ pathname }) =>
+			pathname === "/analysis-templates" ? pipelinesStubJson([{ id: "t1" }]) : null,
+		);
+		try {
+			const res = await fetch(`${TEST_BASE_URL}/analysis-templates`, {
+				headers: { "content-type": "application/json", cookie: user_cookie },
+			});
+			expect(res.status).toBe(502);
+			const body: unknown = await res.json();
+			expect(body).toMatchObject({ error: "pipelines_contract_violation" });
+		} finally {
+			setPipelinesStubResponder(null);
+		}
+	});
+
+	test("analysis-template single GET with a malformed row → 502 pipelines_contract_violation", async () => {
+		setPipelinesStubResponder(({ pathname }) =>
+			pathname === "/analysis-templates/pipeline-analysis-template_stub" ? pipelinesStubJson({ name: "x" }) : null,
+		);
+		try {
+			const res = await fetch(`${TEST_BASE_URL}/analysis-templates/pipeline-analysis-template_stub`, {
+				headers: { "content-type": "application/json", cookie: user_cookie },
+			});
+			expect(res.status).toBe(502);
+			const body: unknown = await res.json();
+			expect(body).toMatchObject({ error: "pipelines_contract_violation" });
+		} finally {
+			setPipelinesStubResponder(null);
+		}
+	});
+
+	test("oidc-trust routes: valid upstream passes through on every verb", async () => {
+		const headers = { "content-type": "application/json", cookie: user_cookie };
+
+		const list = await fetch(`${TEST_BASE_URL}/oidc-trust`, { headers });
+		expect(list.status).toBe(200);
+		const list_body: unknown = await list.json();
+		expect(Array.isArray(list_body)).toBe(true);
+		expect(list_body).toMatchObject([{ provider: "github", github_owner: "stub-owner" }]);
+
+		const single = await fetch(`${TEST_BASE_URL}/oidc-trust/pipeline-oidc-trust_stub`, { headers });
+		expect(single.status).toBe(200);
+
+		const created = await fetch(`${TEST_BASE_URL}/oidc-trust`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				owner_id: TEST_USER_ID,
+				provider: "github",
+				github_owner: "stub-owner",
+				repo_pattern: "*",
+				expected_audience: "https://pipelines.example",
+			}),
+		});
+		expect(created.status).toBe(200);
+
+		const patched = await fetch(`${TEST_BASE_URL}/oidc-trust/pipeline-oidc-trust_stub`, {
+			method: "PATCH",
+			headers,
+			body: JSON.stringify({ repo_pattern: "fix/*" }),
+		});
+		expect(patched.status).toBe(200);
+
+		const removed = await fetch(`${TEST_BASE_URL}/oidc-trust/pipeline-oidc-trust_stub`, { method: "DELETE", headers });
+		expect(removed.status).toBe(200);
+		const removed_body: unknown = await removed.json();
+		expect(removed_body).toMatchObject({ deleted: true });
+	});
+
+	test("oidc-trust list with a malformed row → 502 pipelines_contract_violation", async () => {
+		setPipelinesStubResponder(({ pathname }) =>
+			pathname === "/oidc-trust" ? pipelinesStubJson([{ id: "trust1" }]) : null,
+		);
+		try {
+			const res = await fetch(`${TEST_BASE_URL}/oidc-trust`, {
+				headers: { "content-type": "application/json", cookie: user_cookie },
+			});
+			expect(res.status).toBe(502);
+			const body: unknown = await res.json();
+			expect(body).toMatchObject({ error: "pipelines_contract_violation" });
+		} finally {
+			setPipelinesStubResponder(null);
+		}
+	});
+
+	test("oidc-trust single GET with a malformed row → 502 pipelines_contract_violation", async () => {
+		setPipelinesStubResponder(({ pathname }) =>
+			pathname === "/oidc-trust/pipeline-oidc-trust_stub" ? pipelinesStubJson({ provider: "gitlab" }) : null,
+		);
+		try {
+			const res = await fetch(`${TEST_BASE_URL}/oidc-trust/pipeline-oidc-trust_stub`, {
+				headers: { "content-type": "application/json", cookie: user_cookie },
+			});
+			expect(res.status).toBe(502);
+			const body: unknown = await res.json();
+			expect(body).toMatchObject({ error: "pipelines_contract_violation" });
+		} finally {
+			setPipelinesStubResponder(null);
+		}
+	});
+
+	test("dashboard assembled body satisfies pipelines_dashboard_wire (pulse leniency intact)", async () => {
+		const res = await fetch(`${TEST_BASE_URL}/pipelines/dashboard?project_id=${DASHBOARD_PROJECT_ID}`, {
+			headers: { "content-type": "application/json", cookie: user_cookie },
+		});
+		expect(res.status).toBe(200);
+		const body: unknown = await res.json();
+		expect(pipelines_dashboard_wire.safeParse(body).success).toBe(true);
+		expect(body).toMatchObject({ pulse: null, run_counts: { total: 0 } });
 	});
 });

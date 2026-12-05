@@ -24,10 +24,16 @@
  *     (NOT a 503). The dashboard is run-data first; pulse is best-effort.
  *  6. Stamp `Cache-Control: public, max-age=30` (shorter than pulse's 60s
  *     since pipeline state changes more frequently).
+ *  7. Contract check (verification-hardening 2.3c): the assembled body is
+ *     parsed with `pipelines_dashboard_wire` before it is relayed; drift
+ *     from the aggregator ⇒ 502 `pipelines_contract_violation`. The pulse
+ *     enrichment is best-effort by design (`.catch(null)` on the wire
+ *     field) — a malformed pulse body degrades to `pulse: null`.
  */
 
 import { pipelines, projects } from "@devpad/core/services";
 import type { DashboardResponse } from "@devpad/schema/validation";
+import { pipelines_dashboard_wire } from "@devpad/schema/pipelines";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
@@ -180,6 +186,27 @@ const aggregate_snapshots = (
 const DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_WINDOW_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
+/**
+ * Contract-check the assembled dashboard body (verification-hardening 2.3c)
+ * before it reaches the page. The snapshot itself comes from the typed
+ * aggregator, so this only fails when the aggregator's output drifts from
+ * `pipelines_dashboard_wire` — a 502 `pipelines_contract_violation`
+ * (route + Zod issue paths logged), never a silently-wrong payload. The
+ * pulse enrichment is best-effort by design: the wire schema's
+ * `.catch(null)` keeps a malformed pulse body lenient, and
+ * `try_pulse_summary` already degrades to `null`.
+ */
+const relay_dashboard = (c: Context<AppContext>, body: unknown): Response => {
+	const parsed = pipelines_dashboard_wire.safeParse(body);
+	if (!parsed.success) {
+		const issue_paths = parsed.error.issues.map((issue) => `${issue.path.map(String).join(".")}: ${issue.message}`);
+		c.get("log")?.warning("pipelines_contract_violation", { route: "/pipelines/dashboard", issues: issue_paths });
+		return c.json({ error: "pipelines_contract_violation" }, 502);
+	}
+	c.header("Cache-Control", "public, max-age=30");
+	return c.json(parsed.data);
+};
+
 app.get("/dashboard", requireAuth, async (c) => {
 	const db = c.get("db");
 	const user = c.get("user");
@@ -223,11 +250,7 @@ app.get("/dashboard", requireAuth, async (c) => {
 	if (packages.length === 0) {
 		// No package linked → return an empty snapshot rather than 404 so the
 		// UI can render its empty state without an error toast.
-		c.header("Cache-Control", "public, max-age=30");
-		return c.json({
-			...aggregate_snapshots([]),
-			pulse: null,
-		});
+		return relay_dashboard(c, { ...aggregate_snapshots([]), pulse: null });
 	}
 
 	// Call get_dashboard for each package.
@@ -255,12 +278,7 @@ app.get("/dashboard", requireAuth, async (c) => {
 
 	const combined = aggregate_snapshots(per_package);
 	const pulse = await try_pulse_summary(c, project_id);
-
-	c.header("Cache-Control", "public, max-age=30");
-	return c.json({
-		...combined,
-		pulse,
-	});
+	return relay_dashboard(c, { ...combined, pulse });
 });
 
 export default app;
