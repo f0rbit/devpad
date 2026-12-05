@@ -11,12 +11,15 @@
  * Flow:
  *
  *  1. `requireAuth` middleware ensures a session/user is present (401).
- *  2. Ownership check via `doesUserOwnProject` happens BEFORE any pipeline
+ *  2. Project scope (task 3.4b): a project-scoped API key or the `check`
+ *     principal reading a project outside its scope gets 404 before any
+ *     pipeline read.
+ *  3. Ownership check via `doesUserOwnProject` happens BEFORE any pipeline
  *     read so we never leak counts to non-owners (403).
- *  3. Resolve the project to its pipeline_package(s) — a project may have
+ *  4. Resolve the project to its pipeline_package(s) — a project may have
  *     multiple packages; we aggregate across them.
- *  4. Call `get_dashboard` for each package and merge the snapshots.
- *  5. Optionally enrich with pulse `GET /summary` — if pulse is unreachable
+ *  5. Call `get_dashboard` for each package and merge the snapshots.
+ *  6. Optionally enrich with pulse `GET /summary` — if pulse is unreachable
  *     or unconfigured, we still render the response with `pulse: null`
  *     (NOT a 503). The dashboard is run-data first; pulse is best-effort.
  *  6. Stamp `Cache-Control: public, max-age=30` (shorter than pulse's 60s
@@ -30,6 +33,7 @@ import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
 import { is_record } from "../../lib/is-record.js";
 import { requireAuth } from "../../middleware/auth.js";
+import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -183,6 +187,13 @@ app.get("/dashboard", requireAuth, async (c) => {
 
 	const project_id = c.req.query("project_id");
 	if (!project_id) return c.json({ error: "project_id required" }, 400);
+
+	// Scope (task 3.4b) BEFORE any DB read of pipeline_* tables — a project
+	// outside the caller's allowlist/key scope is 404, never 403.
+	if (is_project_scope_denied(project_scope_of(c), project_id)) {
+		c.get("log")?.warning("dashboard_scope_denied", { project_id });
+		return c.json({ error: "Not found" }, 404);
+	}
 
 	// Ownership BEFORE any DB read of pipeline_* tables.
 	const ownership = await projects.doesUserOwnProject(db, user.id, project_id);
