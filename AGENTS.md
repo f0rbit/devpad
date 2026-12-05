@@ -944,6 +944,18 @@ canvas/
 - **The `devpad` production pipeline package is ACCESS-CONTROL ONLY** — it exists as the grant subject and the session's `package_ids` binding target. No `github:dispatch:*` grant is ever requested for it, so it can never be dispatched; do not "complete" it with dispatch grants.
 - **Buffered SSR + island boundaries (3.8)**: `buffer_html` (`packages/core/src/ui/buffer-html.ts`) buffers only `text/html` responses (redirects, non-HTML, streaming API routes untouched); render errors become 500 with `data-testid="render-error"`. `IslandBoundary` lives in `packages/core/src/ui/island-boundary.tsx` (shared by all three apps, injectable reporter); `bun scripts/check-island-boundaries.ts` is a gate step. Pulse alerting for deployed exceptions comes from the Workers themselves — CI never posts to pulse (no ingest key there, by design).
 
+## Runtime harness (phase 4)
+
+`tests/runtime/workerd.ts` boots the BUILT Workers in workerd via Miniflare 4 (`bun run test:runtime` = `build:worker` + `build:orchestrator` + `bun test tests/runtime`; not yet in `gate`/CI — 4.4 wires it). Types are gated by `tsc -p tests/runtime/tsconfig.json`, chained onto root `bun run typecheck`.
+
+- **No source fallback.** A missing bundle is a typed `bundle_missing` error (`dist/_worker.js` for main, `packages/pipelines/dist/worker/index.js` for the orchestrator). Each Worker's env-schema binding specs (`worker_binding_specs`/`pipeline_binding_specs`) are the checklist: a required binding with no entry in the harness profile (or a kind mismatch) fails the start with `profile_incomplete`.
+- **Orchestrator bundling mirrors alchemy.** Alchemy's esbuild `buildOptions` (`lib/cloudflare/worker-bundle.js`) aren't exported, so `packages/pipelines/scripts/build-worker.ts` replicates them (target/loaders/keepNames/defines/conditions/`cloudflare:*` external) with the esbuild range alchemy pins (`^0.25.1`, devDep on `@devpad/pipelines` — this moves the hoisted root esbuild to 0.25.x; astro/tsup nest 0.27.x). Entrypoint, compat date/flags, DO class come from `packages/pipelines/worker-config.ts`, shared with `infra.ts` so the harness can't drift from what ships. alchemy's nodejs_compat plugin is NOT mirrored: `node:*` is externalised and listed as a warning.
+- **Miniflare rejects non-literal `import()`** in `scriptPath` mode (Astro chunks). Pass an explicit `modules` list instead; the main Worker's artifact is the `wrangler deploy --dry-run --outdir <tmp>` output (the exact esbuild pass the deploy workflow runs). `--dry-run` also drops `.wrangler/tmp` in the repo — gitignored, harmless.
+- **Migrations**: `wrangler d1 migrations apply DB --local --persist-to <tmp>` from the repo root (same command + `migrations_dir` as the deploy workflows, `--local`). Applied once per test process into a template that each start copies. Miniflare 4 reads wrangler 3's local D1 layout at `<persist>/v3/d1`, so set `d1Persist` there.
+- **Secrets Store secrets are seeded AFTER `mf.ready`** (`getSecretsStoreSecretAPI(name, worker)().create(value)`) — there is no up-front value option.
+- **Outbound `fetch` is captured** by an `outboundService` handler: the harness-owned pulse host answers 204 (so request telemetry stays quiet), everything else 503. Stubs in `fixtures/stub-upstreams.js` answer the contract's "not available" shape, never a fake success.
+- **Headers cross an undici boundary**: Miniflare's `Request`/`Response` are undici's, not the runtime's — copy with `headers.forEach(...)` (see `headers_of`), never spread/`Object.fromEntries` a foreign `Headers`.
+
 # Debugging
 
 When running integration tests, logs will get piped to `packages/worker/server.log`, only read the logs if you're looking for errors.

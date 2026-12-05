@@ -1,0 +1,618 @@
+/**
+ * workerd runtime harness (verification-hardening phase 4, task 4.1).
+ *
+ * Boots the BUILT devpad Workers inside workerd via Miniflare's programmatic
+ * API, on a throwaway local D1 migrated with the deploy workflows' own
+ * command, so tests observe the classes of failure the bun fakes cannot
+ * model: D1's FK enforcement, the request IoContext cancelling unowned work,
+ * the bundle actually loading.
+ *
+ * - main          → `dist/_worker.js` (`bun run build:worker`), loaded by path.
+ * - orchestrator  → `packages/pipelines/dist/worker/index.js`
+ *                   (`bun run build:orchestrator`, alchemy-mirrored esbuild).
+ * A missing bundle is a typed `bundle_missing` error — there is no source
+ * fallback, by design.
+ *
+ * Bindings: each Worker's env schema (`worker_binding_specs` /
+ * `pipeline_binding_specs`) is the checklist and a test profile below
+ * supplies the value per binding. A required schema binding with no profile
+ * entry (or a kind mismatch) fails the start with `profile_incomplete`, so a
+ * new binding can't silently go unwired here. Upstream platform services are
+ * bound to `fixtures/stub-upstreams.js`; every outbound `fetch` is captured
+ * by the harness (recorded, answered 503 unless the caller passes `outbound`).
+ */
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { err, ok, type Result, try_catch_async } from "@f0rbit/corpus";
+import {
+	Miniflare,
+	Response as MiniflareResponse,
+	type Request as MiniflareRequest,
+	type WorkerOptions,
+} from "miniflare";
+import { parse as parse_toml } from "smol-toml";
+import { z } from "zod";
+import { ORCHESTRATOR_WORKER } from "../../packages/pipelines/worker-config";
+import { pipeline_binding_specs } from "../../packages/pipelines/src/env-schema";
+import { worker_binding_specs } from "../../packages/worker/src/env-schema";
+
+export const ROOT = resolve(import.meta.dir, "../..");
+const FIXTURES = join(import.meta.dir, "fixtures");
+const STUB_WORKER = "stub-upstreams";
+const PERSIST_PREFIX = "devpad-workerd-run-";
+const CACHE_PREFIX = "devpad-workerd-cache-";
+
+export type WorkerName = "main" | "orchestrator";
+
+export type HarnessError =
+	| { kind: "bundle_missing"; worker: WorkerName | "fixture"; path: string; hint: string }
+	| { kind: "config_invalid"; source: string; message: string }
+	| { kind: "migrations_failed"; exit_code: number; output: string }
+	| { kind: "bundle_failed"; worker: WorkerName; exit_code: number; output: string }
+	| { kind: "profile_incomplete"; worker: WorkerName; missing: string[]; mismatched: string[] }
+	| { kind: "start_failed"; message: string }
+	| { kind: "secret_seed_failed"; name: string; message: string };
+
+export type RecordedRequest = { method: string; url: string; body: string };
+
+export type OutboundHandler = (request: Request) => Response | Promise<Response>;
+
+type MiniflareD1 = Awaited<ReturnType<Miniflare["getD1Database"]>>;
+
+export type WorkerdHandle = {
+	/** Base URL of the booted Worker (`http://127.0.0.1:<port>/`). */
+	url: string;
+	/** The Worker's `DB` binding, driven from bun (real local D1, FKs on). */
+	d1: MiniflareD1;
+	/** Every outbound `fetch` the Worker made, in order. */
+	outbound: () => readonly RecordedRequest[];
+	/** The persist directory backing D1/R2/DO/queues — gone after `dispose`. */
+	persist_dir: string;
+	dispose: () => Promise<void>;
+};
+
+export type StartOptions = {
+	worker: WorkerName;
+	/** Override var/secret profile values (e.g. point PIPELINES_API_BASE at a Bun.serve stub). */
+	overrides?: Readonly<Record<string, string>>;
+	/** Answer the Worker's outbound fetches; requests are recorded either way. */
+	outbound?: OutboundHandler;
+};
+
+// ─── test profile ────────────────────────────────────────────────────
+
+type ProfileBinding =
+	| { kind: "var"; value: string }
+	| { kind: "secret"; value: string }
+	| { kind: "secrets_store"; value: string }
+	| { kind: "d1" }
+	| { kind: "r2"; bucket: string }
+	| { kind: "queue"; queue: string }
+	| { kind: "do"; class_name: string }
+	| { kind: "service"; entrypoint?: string };
+
+type Profile = Readonly<Partial<Record<string, ProfileBinding>>>;
+
+/** Hosts the harness owns; outbound requests to them never leave the process. */
+const harness_host = (name: string) => `http://${name}.harness.invalid`;
+
+/** Test-only constants (plan: "Miniflare test profile"). Not secrets. */
+const STUB_SECRET = "workerd-harness-test-secret";
+
+const main_profile = (toml: WranglerConfig): Profile => ({
+	ENVIRONMENT: { kind: "var", value: "production" },
+	API_URL: { kind: "var", value: "http://127.0.0.1" },
+	FRONTEND_URL: { kind: "var", value: "http://127.0.0.1" },
+	PULSE_API_BASE: { kind: "var", value: harness_host("pulse") },
+	DEVPAD_PROJECT_ID: { kind: "var", value: "project_workerd_harness" },
+	PIPELINES_API_BASE: { kind: "var", value: harness_host("pipelines") },
+	GITHUB_CLIENT_ID: { kind: "secret", value: STUB_SECRET },
+	GITHUB_CLIENT_SECRET: { kind: "secret", value: STUB_SECRET },
+	JWT_SECRET: { kind: "secret", value: STUB_SECRET },
+	ENCRYPTION_KEY: { kind: "secret", value: STUB_SECRET },
+	PULSE_INTERNAL_KEY: { kind: "secret", value: STUB_SECRET },
+	PULSE_DEVPAD_INGEST_KEY: { kind: "secret", value: STUB_SECRET },
+	PIPELINES_TOKEN: { kind: "secret", value: STUB_SECRET },
+	DB: { kind: "d1" },
+	BLOG_CORPUS_BUCKET: { kind: "r2", bucket: bucket_of(toml, "BLOG_CORPUS_BUCKET") },
+	MEDIA_CORPUS_BUCKET: { kind: "r2", bucket: bucket_of(toml, "MEDIA_CORPUS_BUCKET") },
+	DOCS_CORPUS_BUCKET: { kind: "r2", bucket: bucket_of(toml, "DOCS_CORPUS_BUCKET") },
+	HOOKS_QUEUE: { kind: "queue", queue: toml.queues.producers.find((p) => p.binding === "HOOKS_QUEUE")?.queue ?? "" },
+	PIPELINES_SESSIONS: {
+		kind: "service",
+		entrypoint: toml.services.find((s) => s.binding === "PIPELINES_SESSIONS")?.entrypoint,
+	},
+});
+
+const orchestrator_profile: Profile = {
+	DB: { kind: "d1" },
+	CORPUS_BUCKET: { kind: "r2", bucket: "devpad-corpus" },
+	PIPELINE_RUNS: { kind: "do", class_name: ORCHESTRATOR_WORKER.durable_object_class },
+	ANTHROPIC: { kind: "service" },
+	PULSE: { kind: "service" },
+	CLOUDFLARE: { kind: "service", entrypoint: "CloudflareVault" },
+	GITHUB: { kind: "service", entrypoint: "GitHubVault" },
+	ENVIRONMENT: { kind: "var", value: "production" },
+	CF_ACCOUNT_ID: { kind: "var", value: "workerd-harness-account" },
+	OIDC_EXPECTED_AUDIENCE: { kind: "var", value: harness_host("orchestrator") },
+	CF_API_TOKEN: { kind: "secrets_store", value: STUB_SECRET },
+	PIPELINES_TOKEN: { kind: "secrets_store", value: STUB_SECRET },
+	OIDC_SESSION_SIGNING_KEY: { kind: "secrets_store", value: STUB_SECRET },
+};
+
+// ─── wrangler.toml (main worker IaC; D1 id + migrations dir shared with the orchestrator) ──
+
+const wrangler_config_schema = z.object({
+	name: z.string(),
+	main: z.string(),
+	compatibility_date: z.string(),
+	compatibility_flags: z.array(z.string()).default([]),
+	d1_databases: z.array(z.object({ binding: z.string(), database_id: z.string(), migrations_dir: z.string() })),
+	r2_buckets: z.array(z.object({ binding: z.string(), bucket_name: z.string() })),
+	queues: z.object({
+		producers: z.array(z.object({ binding: z.string(), queue: z.string() })),
+		consumers: z.array(
+			z.object({
+				queue: z.string(),
+				max_batch_size: z.number().optional(),
+				max_batch_timeout: z.number().optional(),
+				max_retries: z.number().optional(),
+			}),
+		),
+	}),
+	services: z.array(z.object({ binding: z.string(), service: z.string(), entrypoint: z.string().optional() })),
+});
+
+type WranglerConfig = z.infer<typeof wrangler_config_schema>;
+
+const bucket_of = (toml: WranglerConfig, binding: string): string =>
+	toml.r2_buckets.find((b) => b.binding === binding)?.bucket_name ?? "";
+
+const read_wrangler_config = (): Result<WranglerConfig, HarnessError> => {
+	const source = join(ROOT, "wrangler.toml");
+	const parsed = wrangler_config_schema.safeParse(parse_toml(readFileSync(source, "utf-8")));
+	if (!parsed.success) return err({ kind: "config_invalid", source, message: parsed.error.message });
+	return ok(parsed.data);
+};
+
+const db_config = (toml: WranglerConfig): Result<WranglerConfig["d1_databases"][number], HarnessError> => {
+	const db = toml.d1_databases.find((d) => d.binding === "DB");
+	if (db === undefined) return err({ kind: "config_invalid", source: "wrangler.toml", message: "no DB d1 binding" });
+	return ok(db);
+};
+
+// ─── per-process cached wrangler steps ───────────────────────────────
+
+type WranglerRun = { exit_code: number; output: string };
+
+const run_wrangler = async (args: string[]): Promise<WranglerRun> => {
+	const proc = Bun.spawn([join(ROOT, "node_modules/.bin/wrangler"), ...args], {
+		cwd: ROOT,
+		env: { ...process.env, CI: "1", NO_COLOR: "1" },
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const [stdout, stderr, exit_code] = await Promise.all([
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+		proc.exited,
+	]);
+	return { exit_code, output: `${stdout}${stderr}` };
+};
+
+const cached_dirs = new Map<string, Promise<Result<string, HarnessError>>>();
+
+/**
+ * Run a wrangler step once per test process into a fresh tmp dir (removed on
+ * `dispose_runtime_cache()` and, as a backstop, at process exit).
+ */
+const cached_wrangler_dir = (
+	key: string,
+	args: (dir: string) => string[],
+	on_failure: (run: WranglerRun) => HarnessError,
+): Promise<Result<string, HarnessError>> => {
+	const existing = cached_dirs.get(key);
+	if (existing !== undefined) return existing;
+	const created = (async (): Promise<Result<string, HarnessError>> => {
+		const dir = mkdtempSync(join(tmpdir(), CACHE_PREFIX));
+		process.once("exit", () => {
+			rmSync(dir, { recursive: true, force: true });
+		});
+		const run = await run_wrangler(args(dir));
+		if (run.exit_code !== 0) {
+			rmSync(dir, { recursive: true, force: true });
+			return err(on_failure(run));
+		}
+		return ok(dir);
+	})();
+	cached_dirs.set(key, created);
+	return created;
+};
+
+/**
+ * Migrations: `wrangler d1 migrations apply DB --local --persist-to <tmp>`
+ * from the repo root against the real wrangler.toml (its `migrations_dir`) —
+ * the deploy workflows run the same command with `--remote`. Applied once
+ * per process into a template; each start copies it (~4s apply vs ~ms copy).
+ */
+const migrated_template = (): Promise<Result<string, HarnessError>> =>
+	cached_wrangler_dir(
+		"migrations",
+		(dir) => ["d1", "migrations", "apply", "DB", "--local", "--persist-to", dir],
+		(run) => ({ kind: "migrations_failed", exit_code: run.exit_code, output: run.output }),
+	);
+
+/**
+ * The main Worker's upload artifact: `wrangler deploy --dry-run --outdir`
+ * over wrangler.toml's `main` (dist/_worker.js) — the exact esbuild pass the
+ * deploy workflows' `wrangler deploy` performs before uploading. Loading the
+ * raw multi-file dist/ instead is not what production runs (Astro's chunks
+ * carry non-literal dynamic imports that only the bundle pass resolves).
+ */
+const main_upload_bundle = (): Promise<Result<string, HarnessError>> =>
+	cached_wrangler_dir(
+		"main-upload",
+		(dir) => ["deploy", "--dry-run", "--outdir", dir],
+		(run) => ({ kind: "bundle_failed", worker: "main", exit_code: run.exit_code, output: run.output }),
+	);
+
+/** Remove the per-process cached dirs now (they are also removed on exit). */
+export const dispose_runtime_cache = async (): Promise<void> => {
+	const entries = [...cached_dirs.values()];
+	cached_dirs.clear();
+	for (const entry of await Promise.all(entries)) {
+		if (entry.ok) rmSync(entry.value, { recursive: true, force: true });
+	}
+};
+
+// ─── bindings from the env schema ────────────────────────────────────
+
+type SpecKind = "var" | "secret" | "d1" | "r2" | "do" | "service" | "queue" | "secrets_store";
+type Spec = { name: string; kind: SpecKind; requirement: "required" | "optional" | "forbidden" };
+
+const specs_for = (worker: WorkerName): Spec[] =>
+	worker === "main" ? worker_binding_specs("production") : pipeline_binding_specs();
+
+type ResolvedBindings = { entries: [string, ProfileBinding][]; missing: string[]; mismatched: string[] };
+
+const resolve_bindings = (specs: Spec[], profile: Profile): ResolvedBindings => {
+	const resolved: ResolvedBindings = { entries: [], missing: [], mismatched: [] };
+	for (const spec of specs) {
+		if (spec.requirement === "forbidden") continue;
+		const binding = profile[spec.name];
+		if (binding === undefined) {
+			if (spec.requirement === "required") resolved.missing.push(spec.name);
+			continue;
+		}
+		if (binding.kind !== spec.kind) {
+			resolved.mismatched.push(`${spec.name} (schema: ${spec.kind}, profile: ${binding.kind})`);
+			continue;
+		}
+		resolved.entries.push([spec.name, binding]);
+	}
+	return resolved;
+};
+
+const apply_overrides = (binding: ProfileBinding, override: string | undefined): ProfileBinding => {
+	if (override === undefined) return binding;
+	if (binding.kind === "var" || binding.kind === "secret" || binding.kind === "secrets_store")
+		return { ...binding, value: override };
+	return binding;
+};
+
+type BindingOptions = Pick<
+	WorkerOptions,
+	| "bindings"
+	| "d1Databases"
+	| "r2Buckets"
+	| "queueProducers"
+	| "durableObjects"
+	| "serviceBindings"
+	| "secretsStoreSecrets"
+>;
+
+const SECRETS_STORE_ID = "workerd-harness-store";
+
+const to_worker_options = (entries: [string, ProfileBinding][], database_id: string): BindingOptions => {
+	const bindings: Record<string, string> = {};
+	const d1: Record<string, string> = {};
+	const r2: Record<string, string> = {};
+	const queues: Record<string, string> = {};
+	const durable_objects: Record<string, { className: string; useSQLite: boolean }> = {};
+	const services: Record<string, { name: string; entrypoint?: string }> = {};
+	const secrets: Record<string, { store_id: string; secret_name: string }> = {};
+	for (const [name, binding] of entries) {
+		if (binding.kind === "var" || binding.kind === "secret") bindings[name] = binding.value;
+		if (binding.kind === "d1") d1[name] = database_id;
+		if (binding.kind === "r2") r2[name] = binding.bucket;
+		if (binding.kind === "queue") queues[name] = binding.queue;
+		if (binding.kind === "do") durable_objects[name] = { className: binding.class_name, useSQLite: true };
+		if (binding.kind === "service") services[name] = { name: STUB_WORKER, entrypoint: binding.entrypoint };
+		if (binding.kind === "secrets_store") secrets[name] = { store_id: SECRETS_STORE_ID, secret_name: name };
+	}
+	return {
+		bindings,
+		d1Databases: d1,
+		r2Buckets: r2,
+		queueProducers: queues,
+		durableObjects: durable_objects,
+		serviceBindings: services,
+		secretsStoreSecrets: secrets,
+	};
+};
+
+// ─── boot ────────────────────────────────────────────────────────────
+
+type WorkerTarget = {
+	name: string;
+	script_path: string;
+	compatibility_date: string;
+	compatibility_flags: string[];
+	extra: Pick<WorkerOptions, "queueConsumers">;
+};
+
+const bundle_path = (worker: WorkerName, toml: WranglerConfig): string =>
+	worker === "main" ? join(ROOT, toml.main) : join(ROOT, ORCHESTRATOR_WORKER.bundle_dir, "index.js");
+
+const target_for = (worker: WorkerName, toml: WranglerConfig): WorkerTarget => {
+	if (worker === "orchestrator") {
+		return {
+			name: ORCHESTRATOR_WORKER.name,
+			script_path: bundle_path(worker, toml),
+			compatibility_date: ORCHESTRATOR_WORKER.compatibilityDate,
+			compatibility_flags: [...ORCHESTRATOR_WORKER.compatibilityFlags],
+			extra: {},
+		};
+	}
+	return {
+		name: toml.name,
+		script_path: bundle_path(worker, toml),
+		compatibility_date: toml.compatibility_date,
+		compatibility_flags: toml.compatibility_flags,
+		extra: {
+			queueConsumers: Object.fromEntries(
+				toml.queues.consumers.map((c) => [
+					c.queue,
+					{ maxBatchSize: c.max_batch_size, maxBatchTimeout: c.max_batch_timeout, maxRetries: c.max_retries },
+				]),
+			),
+		},
+	};
+};
+
+const BUILD_HINT: Record<WorkerName, string> = {
+	main: "run `bun run build:worker` first",
+	orchestrator: "run `bun run build:orchestrator` first",
+};
+
+type Recorder = { requests: RecordedRequest[]; handler: (request: MiniflareRequest) => Promise<MiniflareResponse> };
+
+/**
+ * Default answer for outbound fetches: the harness-owned pulse host accepts
+ * ingest (204, like pulse's `POST /e`) so request telemetry stays quiet;
+ * everything else is refused — tests never reach the real network.
+ */
+const default_outbound = (url: string): MiniflareResponse => {
+	if (new URL(url).origin === harness_host("pulse")) return new MiniflareResponse(null, { status: 204 });
+	return MiniflareResponse.json({ error: "outbound fetch blocked by the workerd harness" }, { status: 503 });
+};
+
+/** Copy headers across the undici (Miniflare) ↔ runtime `Headers` boundary. */
+const headers_of = (headers: { forEach(cb: (value: string, key: string) => void): void }): Record<string, string> => {
+	const out: Record<string, string> = {};
+	headers.forEach((value, key) => {
+		out[key] = value;
+	});
+	return out;
+};
+
+const make_recorder = (outbound: OutboundHandler | undefined): Recorder => {
+	const requests: RecordedRequest[] = [];
+	const handler = async (request: MiniflareRequest): Promise<MiniflareResponse> => {
+		const body = await request.text();
+		requests.push({ method: request.method, url: request.url, body });
+		if (outbound === undefined) return default_outbound(request.url);
+		const answer = await outbound(
+			new Request(request.url, {
+				method: request.method,
+				headers: headers_of(request.headers),
+				body: body === "" ? undefined : body,
+			}),
+		);
+		return new MiniflareResponse(await answer.arrayBuffer(), {
+			status: answer.status,
+			headers: headers_of(answer.headers),
+		});
+	};
+	return { requests, handler };
+};
+
+const describe_error = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+type BootInput = {
+	target: WorkerTarget;
+	binding_options: BindingOptions;
+	template_dir: string | null;
+	recorder: Recorder;
+	secrets: [string, string][];
+};
+
+type Booted = { mf: Miniflare; url: string; persist_dir: string };
+
+const cleanup = async (mf: Miniflare | null, persist_dir: string): Promise<void> => {
+	if (mf !== null) {
+		const disposed = await try_catch_async(() => mf.dispose(), describe_error);
+		if (!disposed.ok) process.stderr.write(`workerd harness: dispose failed: ${disposed.error}\n`);
+	}
+	rmSync(persist_dir, { recursive: true, force: true });
+};
+
+const boot = async (input: BootInput): Promise<Result<Booted, HarnessError>> => {
+	const persist_dir = mkdtempSync(join(tmpdir(), PERSIST_PREFIX));
+	if (input.template_dir !== null) cpSync(join(input.template_dir, "v3"), join(persist_dir, "v3"), { recursive: true });
+	const mf_result = await try_catch_async(async () => {
+		const mf = new Miniflare({
+			host: "127.0.0.1",
+			port: 0,
+			defaultPersistRoot: join(persist_dir, "v3"),
+			d1Persist: join(persist_dir, "v3", "d1"),
+			workers: [
+				{
+					name: input.target.name,
+					// The module list is given explicitly — exactly what wrangler
+					// uploads (one ESM module) — instead of `scriptPath` + import
+					// scanning, which rejects the bundle's non-literal `import()`
+					// that the platform itself accepts.
+					modulesRoot: dirname(input.target.script_path),
+					modules: [{ type: "ESModule", path: input.target.script_path }],
+					compatibilityDate: input.target.compatibility_date,
+					compatibilityFlags: input.target.compatibility_flags,
+					outboundService: input.recorder.handler,
+					...input.target.extra,
+					...input.binding_options,
+				},
+				{
+					name: STUB_WORKER,
+					modules: true,
+					scriptPath: join(FIXTURES, "stub-upstreams.js"),
+					compatibilityDate: input.target.compatibility_date,
+				},
+			],
+		});
+		return mf;
+	}, describe_error);
+	if (!mf_result.ok) {
+		await cleanup(null, persist_dir);
+		return err({ kind: "start_failed", message: mf_result.error });
+	}
+	const mf = mf_result.value;
+	const ready = await try_catch_async(() => mf.ready, describe_error);
+	if (!ready.ok) {
+		await cleanup(mf, persist_dir);
+		return err({ kind: "start_failed", message: ready.error });
+	}
+	for (const [name, value] of input.secrets) {
+		const seeded = await try_catch_async(async () => {
+			const admin = (await mf.getSecretsStoreSecretAPI(name, input.target.name))();
+			await admin.create(value);
+		}, describe_error);
+		if (!seeded.ok) {
+			await cleanup(mf, persist_dir);
+			return err({ kind: "secret_seed_failed", name, message: seeded.error });
+		}
+	}
+	return ok({ mf, url: ready.value.href, persist_dir });
+};
+
+/**
+ * Boot one built devpad Worker in workerd. Always `dispose()` the handle —
+ * it stops workerd and deletes the persist directory.
+ */
+export const start_workerd = async (options: StartOptions): Promise<Result<WorkerdHandle, HarnessError>> => {
+	const toml = read_wrangler_config();
+	if (!toml.ok) return toml;
+	const db = db_config(toml.value);
+	if (!db.ok) return db;
+
+	const target = target_for(options.worker, toml.value);
+	if (!existsSync(target.script_path)) {
+		return err({
+			kind: "bundle_missing",
+			worker: options.worker,
+			path: target.script_path,
+			hint: BUILD_HINT[options.worker],
+		});
+	}
+
+	const profile = options.worker === "main" ? main_profile(toml.value) : orchestrator_profile;
+	const resolved = resolve_bindings(specs_for(options.worker), profile);
+	if (resolved.missing.length > 0 || resolved.mismatched.length > 0) {
+		return err({
+			kind: "profile_incomplete",
+			worker: options.worker,
+			missing: resolved.missing,
+			mismatched: resolved.mismatched,
+		});
+	}
+	const overrides = options.overrides ?? {};
+	const entries = resolved.entries.map(([name, binding]): [string, ProfileBinding] => [
+		name,
+		apply_overrides(binding, overrides[name]),
+	]);
+	const secrets = entries.flatMap(([name, binding]): [string, string][] =>
+		binding.kind === "secrets_store" ? [[name, binding.value]] : [],
+	);
+
+	const [template, upload] = await Promise.all([
+		migrated_template(),
+		options.worker === "main" ? main_upload_bundle() : Promise.resolve(ok(null)),
+	]);
+	if (!template.ok) return template;
+	if (!upload.ok) return upload;
+	const loaded = upload.value === null ? target : { ...target, script_path: join(upload.value, "_worker.js") };
+
+	const recorder = make_recorder(options.outbound);
+	const booted = await boot({
+		target: loaded,
+		binding_options: to_worker_options(entries, db.value.database_id),
+		template_dir: template.value,
+		recorder,
+		secrets,
+	});
+	if (!booted.ok) return booted;
+	const { mf, url, persist_dir } = booted.value;
+
+	const d1 = await try_catch_async(() => mf.getD1Database("DB", target.name), describe_error);
+	if (!d1.ok) {
+		await cleanup(mf, persist_dir);
+		return err({ kind: "start_failed", message: d1.error });
+	}
+
+	return ok({
+		url,
+		d1: d1.value,
+		outbound: () => recorder.requests,
+		persist_dir,
+		dispose: () => cleanup(mf, persist_dir),
+	});
+};
+
+export type FixtureHandle = Omit<WorkerdHandle, "d1">;
+
+/**
+ * Boot a tiny fixture Worker script (tests/runtime/fixtures/) in the SAME
+ * runtime configuration as the main Worker (compat date/flags, outbound
+ * capture, persist + dispose lifecycle) — for runtime-semantics probes that
+ * are impractical to drive through the real bundle.
+ */
+export const start_fixture = async (
+	script: string,
+	options: { outbound?: OutboundHandler } = {},
+): Promise<Result<FixtureHandle, HarnessError>> => {
+	const toml = read_wrangler_config();
+	if (!toml.ok) return toml;
+	const script_path = join(FIXTURES, script);
+	if (!existsSync(script_path)) {
+		return err({ kind: "bundle_missing", worker: "fixture", path: script_path, hint: "fixture script not found" });
+	}
+	const recorder = make_recorder(options.outbound);
+	const booted = await boot({
+		target: {
+			name: "fixture",
+			script_path,
+			compatibility_date: toml.value.compatibility_date,
+			compatibility_flags: toml.value.compatibility_flags,
+			extra: {},
+		},
+		binding_options: {},
+		template_dir: null,
+		recorder,
+		secrets: [],
+	});
+	if (!booted.ok) return booted;
+	const { mf, url, persist_dir } = booted.value;
+	return ok({ url, outbound: () => recorder.requests, persist_dir, dispose: () => cleanup(mf, persist_dir) });
+};
+
+export const HARNESS_TMP_PREFIXES = { run: PERSIST_PREFIX, cache: CACHE_PREFIX } as const;
