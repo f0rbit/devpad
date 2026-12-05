@@ -15,7 +15,7 @@
 import type { AuthUser } from "@devpad/schema/bindings";
 import type { Database } from "@devpad/schema/database/types";
 import { project as project_table, user as user_table } from "@devpad/schema";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppContext } from "../bindings.js";
 import { check_project_allowlist } from "../env-schema.js";
@@ -49,7 +49,25 @@ export const resolve_check_principal = async (db: Database, environment: string)
 	const rows = await db
 		.select({ id: project_table.id, project_id: project_table.project_id, owner_id: project_table.owner_id })
 		.from(project_table)
-		.where(inArray(project_table.project_id, [...names]));
+		.where(
+			and(
+				inArray(project_table.project_id, [...names]),
+				// the API's project delete flips `visibility` to DELETED (the row's
+				// `deleted` flag is the entity-level one) — both mean "gone".
+				eq(project_table.deleted, false),
+				ne(project_table.visibility, "DELETED"),
+			),
+		);
+
+	// Fail closed on ambiguity: two live rows sharing an allowlisted name
+	// (e.g. different owners) have no safe deterministic choice, so the
+	// principal is denied rather than silently scoped to either.
+	const counts = rows.reduce(
+		(acc, row) => acc.set(row.project_id, (acc.get(row.project_id) ?? 0) + 1),
+		new Map<string, number>(),
+	);
+	if ([...counts.values()].some((count) => count > 1)) return null;
+
 	const by_name = new Map(rows.map((row) => [row.project_id, row]));
 	const resolved = names.flatMap((name) => {
 		const row = by_name.get(name);

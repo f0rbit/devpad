@@ -25,7 +25,7 @@ const setNullAuth = (c: Context<AppContext>) => {
 	c.set("auth_channel", "user");
 	c.set("api_key_scope", null);
 	c.set("api_key_project_id", null);
-	c.set("project_scope", new Set());
+	c.set("project_scope", null);
 };
 
 export type AuthMiddlewareOptions = {
@@ -66,7 +66,7 @@ export const createAuthMiddleware = (options?: AuthMiddlewareOptions) =>
 				c.set("auth_channel", "api");
 				c.set("api_key_scope", key_result.value.scope);
 				c.set("api_key_project_id", key_result.value.project_id);
-				c.set("project_scope", new Set());
+				c.set("project_scope", null);
 				return next();
 			}
 		}
@@ -127,7 +127,7 @@ export const createAuthMiddleware = (options?: AuthMiddlewareOptions) =>
 				c.set("auth_channel", "user");
 				c.set("api_key_scope", null);
 				c.set("api_key_project_id", null);
-				c.set("project_scope", new Set());
+				c.set("project_scope", null);
 
 				if (session_data.fresh) {
 					c.header("Set-Cookie", createSessionCookie(session_data.id, cookieConfig(config.environment)));

@@ -1,9 +1,10 @@
-import { goals } from "@devpad/core/services";
+import { goals, milestones } from "@devpad/core/services";
 import { upsert_goal } from "@devpad/schema";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
+import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -14,7 +15,15 @@ app.get("/", requireAuth, async (c) => {
 
 	const result = await goals.getUserGoals(db, auth_user.id);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
-	return c.json(result.value);
+
+	const scope = project_scope_of(c);
+	if (!scope) return c.json(result.value);
+
+	const scoped_milestones = await milestones.getUserMilestones(db, auth_user.id);
+	const milestone_ids_in_scope = new Set(
+		scoped_milestones.ok ? scoped_milestones.value.filter((m) => scope.has(m.project_id)).map((m) => m.id) : [],
+	);
+	return c.json(result.value.filter((g) => milestone_ids_in_scope.has(g.milestone_id)));
 });
 
 app.get("/:id", requireAuth, async (c) => {
@@ -29,6 +38,14 @@ app.get("/:id", requireAuth, async (c) => {
 		return c.json({ error: result.error.kind }, 500);
 	}
 	if (!result.value) return c.json({ error: "Goal not found" }, 404);
+
+	const scope = project_scope_of(c);
+	if (scope) {
+		const milestone_result = await milestones.getMilestone(db, result.value.milestone_id);
+		const milestone_project_id =
+			milestone_result.ok && milestone_result.value ? milestone_result.value.project_id : null;
+		if (is_project_scope_denied(scope, milestone_project_id)) return c.json({ error: "Goal not found" }, 404);
+	}
 	return c.json(result.value);
 });
 

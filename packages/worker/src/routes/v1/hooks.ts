@@ -5,7 +5,7 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { isProjectScopeDenied, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
+import { is_project_scope_denied, project_scope_of, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -19,7 +19,8 @@ async function assertProjectOwnership(c: Context<AppContext>, project_id: string
 	if (!project_result.ok || project_result.value.owner_id !== auth_user.id) {
 		return { ok: false as const, response: c.json({ error: "Project not found" }, 404) };
 	}
-	if (isProjectScopeDenied(c, project_id)) return { ok: false as const, response: projectScopeDeniedResponse(c) };
+	if (is_project_scope_denied(project_scope_of(c), project_id))
+		return { ok: false as const, response: projectScopeDeniedResponse(c) };
 	return { ok: true as const };
 }
 

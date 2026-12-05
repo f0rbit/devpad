@@ -5,6 +5,7 @@ import type { AppContext as MediaAppContext } from "@devpad/core/services/media"
 import type { Backend } from "@f0rbit/corpus";
 import type { Pulse } from "@f0rbit/pulse-client";
 import type { PulseLog } from "./lib/log.js";
+import type { ProjectScope } from "./middleware/scope-guard.js";
 import type { AuthUser, Bindings } from "@devpad/schema/bindings";
 import type { Database } from "@devpad/schema/database/types";
 import type { z } from "zod";
@@ -39,11 +40,11 @@ export type AppVariables = {
 	// covers cookie auth AND legacy all-projects keys — both behave exactly
 	// as before the scope guard existed.
 	api_key_project_id: string | null;
-	// phase 3 (task 3.4a): the check principal's allowlisted project ids
-	// (resolved from `env-schema.ts`'s allowlist against the local D1).
-	// Empty for every other channel. Route-level enforcement of the set is
-	// task 3.4b.
-	project_scope: ReadonlySet<string>;
+	// phase 3 (task 3.4b): the request's effective project scope — the check
+	// principal's allowlisted project ids (resolved from `env-schema.ts`'s
+	// allowlist against the local D1), `null` for every other channel.
+	// Route-level enforcement reads it via `project_scope_of` (scope-guard).
+	project_scope: ProjectScope;
 	// Optional: `unifiedContextMiddleware` skips setting these when the
 	// required Cloudflare bindings (DB/BLOG_CORPUS_BUCKET/MEDIA_CORPUS_BUCKET)
 	// aren't configured — consumers must check for undefined rather than

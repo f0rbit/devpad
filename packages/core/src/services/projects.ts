@@ -31,7 +31,14 @@ export async function getProject(
 	const result = await db
 		.select()
 		.from(project)
-		.where(and(eq(project.owner_id, user_id), eq(project.project_id, project_id)));
+		.where(
+			and(
+				eq(project.owner_id, user_id),
+				eq(project.project_id, project_id),
+				eq(project.deleted, false),
+				not(eq(project.visibility, "DELETED")),
+			),
+		);
 
 	if (!result[0]) return err({ kind: "not_found", resource: "project", id: project_id });
 	return ok(result[0]);

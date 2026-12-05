@@ -4,6 +4,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { service_channel, type AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
+import { filter_to_scope, is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -14,7 +15,7 @@ app.get("/", requireAuth, async (c) => {
 
 	const result = await milestones.getUserMilestones(db, auth_user.id);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
-	return c.json(result.value);
+	return c.json(filter_to_scope(project_scope_of(c), result.value, (m) => m.project_id));
 });
 
 app.get("/:id", requireAuth, async (c) => {
@@ -29,6 +30,8 @@ app.get("/:id", requireAuth, async (c) => {
 		return c.json({ error: result.error.kind }, 500);
 	}
 	if (!result.value) return c.json({ error: "Milestone not found" }, 404);
+	if (is_project_scope_denied(project_scope_of(c), result.value.project_id))
+		return c.json({ error: "Milestone not found" }, 404);
 	return c.json(result.value);
 });
 
@@ -118,6 +121,8 @@ app.get("/:id/goals", requireAuth, async (c) => {
 		return c.json({ error: milestone_result.error.kind }, 500);
 	}
 	if (!milestone_result.value) return c.json({ error: "Milestone not found" }, 404);
+	if (is_project_scope_denied(project_scope_of(c), milestone_result.value.project_id))
+		return c.json({ error: "Milestone not found" }, 404);
 
 	const { goals } = await import("@devpad/core/services");
 	const result = await goals.getMilestoneGoals(db, milestone_id);

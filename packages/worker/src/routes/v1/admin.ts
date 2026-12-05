@@ -2,7 +2,7 @@ import { docs, graph } from "@devpad/core/services";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { isProjectScopeDenied, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
+import { is_project_scope_denied, project_scope_of, projectScopeDeniedResponse } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -21,7 +21,7 @@ app.get("/verify-fold", requireAuth, async (c) => {
 	// This diagnostic spans every one of the caller's projects — a
 	// project-scoped API key has no single project_id to check against, so
 	// it's denied outright rather than silently narrowed.
-	if (isProjectScopeDenied(c, null)) return projectScopeDeniedResponse(c);
+	if (is_project_scope_denied(project_scope_of(c), null)) return projectScopeDeniedResponse(c);
 
 	const result = await graph.verify_fold(db, auth_user.id);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
@@ -39,7 +39,7 @@ app.post("/reconcile-docs-css", requireAuth, async (c) => {
 	const db = c.get("db");
 	const auth_user = c.get("user");
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
-	if (isProjectScopeDenied(c, null)) return projectScopeDeniedResponse(c);
+	if (is_project_scope_denied(project_scope_of(c), null)) return projectScopeDeniedResponse(c);
 
 	const backend = c.get("docsBackend");
 	if (!backend) return c.json({ error: "Docs corpus backend not configured" }, 503);
