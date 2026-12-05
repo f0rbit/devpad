@@ -34,13 +34,16 @@ const oauth_secret_fields = {
 	GITHUB_CLIENT_SECRET: nonempty_string,
 	JWT_SECRET: nonempty_string,
 	ENCRYPTION_KEY: nonempty_string,
-	REDDIT_CLIENT_ID: nonempty_string,
-	REDDIT_CLIENT_SECRET: nonempty_string,
-	TWITTER_CLIENT_ID: nonempty_string,
-	TWITTER_CLIENT_SECRET: nonempty_string,
 } as const;
 
 const optional_fields = {
+	// Media-platform OAuth apps. Never provisioned on either environment (the
+	// live contract proved it) — an absent pair just leaves that platform's
+	// connect flow unconfigured.
+	REDDIT_CLIENT_ID: nonempty_string.optional(),
+	REDDIT_CLIENT_SECRET: nonempty_string.optional(),
+	TWITTER_CLIENT_ID: nonempty_string.optional(),
+	TWITTER_CLIENT_SECRET: nonempty_string.optional(),
 	GIT_SHA: nonempty_string.optional(),
 	// v2.4 (task A3.6) — inbound GitHub webhook signing secret. Absent means
 	// the receiver rejects with a clean 501, not a crash (user ops prerequisite).

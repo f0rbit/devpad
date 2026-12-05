@@ -23,7 +23,7 @@
 
 import type { OidcSessionClaims } from "@devpad/core/services/pipelines";
 import type { Result } from "@f0rbit/corpus";
-import type { SessionIntrospectionResult } from "@devpad/schema/contracts";
+import type { SessionIntrospectionInput, SessionIntrospectionResult } from "@devpad/schema/contracts";
 
 export type SessionIntrospectError = { reason: string };
 
@@ -43,7 +43,7 @@ export type SessionIntrospector = {
  * doesn't need a workspace import on `@devpad/pipelines`.
  */
 export type PipelinesSessionsRPC = {
-	introspect(token: string): Promise<SessionIntrospectionResult>;
+	introspect(input: SessionIntrospectionInput): Promise<SessionIntrospectionResult>;
 };
 
 /**

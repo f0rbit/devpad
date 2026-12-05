@@ -16,7 +16,7 @@
  */
 
 import { WorkerEntrypoint } from "cloudflare:workers";
-import type { SessionIntrospectionResult } from "@devpad/schema/contracts";
+import type { SessionIntrospectionInput, SessionIntrospectionResult } from "@devpad/schema/contracts";
 import type { PipelineEnv } from "./bindings";
 import { make_session_signer } from "./providers/session-signer";
 import { introspect_session, type PipelinesSessionsRPC, type SessionIntrospector } from "./session-introspect";
@@ -30,7 +30,7 @@ export class PipelinesSessionEndpoint extends WorkerEntrypoint<PipelineEnv> impl
 		return this.introspector_cached;
 	}
 
-	async introspect(token: string): Promise<SessionIntrospectionResult> {
-		return introspect_session(this.introspector, token);
+	async introspect(input: SessionIntrospectionInput): Promise<SessionIntrospectionResult> {
+		return introspect_session(this.introspector, input.token);
 	}
 }

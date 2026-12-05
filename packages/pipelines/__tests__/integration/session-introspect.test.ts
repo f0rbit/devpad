@@ -15,7 +15,8 @@ import type { OidcSessionClaims } from "@devpad/core/services/pipelines";
 import { session_introspection_result } from "@devpad/schema/contracts";
 import { SignJWT } from "jose";
 import { make_session_signer } from "../../src/providers/session-signer";
-import { introspect_session } from "../../src/session-introspect";
+import { introspect_session, type PipelinesSessionsRPC } from "../../src/session-introspect";
+import type { PipelinesSessionsBinding } from "@devpad/schema/bindings";
 
 // Not valid base64 (contains `!`, odd length) — decode_signing_key's
 // documented two-format probe falls through to utf-8 encoding.
@@ -52,6 +53,16 @@ const sign = async (claims: OidcSessionClaims): Promise<string> => {
 	if (!signed.ok) throw new Error(`test setup: sign failed: ${signed.error.reason}`);
 	return signed.value;
 };
+
+describe("PipelinesSessionsRPC wire shape", () => {
+	test("the entrypoint's input is the object the main worker's binding sends, not a bare string", async () => {
+		const signer = make_signer();
+		const rpc: PipelinesSessionsRPC = { introspect: (input) => introspect_session(signer, input.token) };
+		const binding: PipelinesSessionsBinding = rpc;
+		const result = await binding.introspect({ token: await sign(make_claims()) });
+		expect(result.active).toBe(true);
+	});
+});
 
 describe("introspect_session", () => {
 	test("live token → active result, contract-valid", async () => {
