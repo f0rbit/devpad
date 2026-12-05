@@ -48,6 +48,8 @@
 		"./ui/styles": "./src/ui/styles/globals.css",
 		"./ui/api-client": "./src/ui/api-client.ts",
 		"./ui/client": "./src/ui/client.ts",
+		"./ui/buffer-html": "./src/ui/buffer-html.ts",
+		"./ui/island-boundary": "./src/ui/island-boundary.tsx",
 		"./ui/middleware": "./src/ui/middleware.ts"
 	},
 	"scripts": {

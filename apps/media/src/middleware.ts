@@ -1,5 +1,6 @@
 import { defineMiddleware } from "astro:middleware";
 import { resolveAuth } from "@devpad/core/ui/middleware";
+import { buffer_html } from "@devpad/core/ui/buffer-html";
 import type { AstroCookieSetOptions, MiddlewareHandler } from "astro";
 
 const API_SERVER_BASE = process.env.PUBLIC_API_SERVER_URL?.replace("/api/v1", "") ?? "";
@@ -17,5 +18,5 @@ export const onRequest: MiddlewareHandler = defineMiddleware(async (context, nex
 	if (result.redirect) {
 		return new Response(null, { status: 302, headers: { Location: result.redirect } });
 	}
-	return next();
+	return buffer_html(() => next(), { route: context.url.pathname });
 });

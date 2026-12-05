@@ -1,5 +1,6 @@
 import { defineMiddleware } from "astro:middleware";
 import { resolveAuth } from "@devpad/core/ui/middleware";
+import { buffer_html } from "@devpad/core/ui/buffer-html";
 import type { AstroCookieSetOptions, MiddlewareHandler } from "astro";
 
 function verifyRequestOrigin(origin: string, allowed_hosts: string[]): boolean {
@@ -80,7 +81,7 @@ export const onRequest: MiddlewareHandler = defineMiddleware(async (context, nex
 			task_view: "list",
 		};
 		context.locals.session = { id: "test-session" };
-		return next();
+		return buffer_html(() => next(), { route: context.url.pathname });
 	}
 
 	const cookies = {
@@ -96,5 +97,5 @@ export const onRequest: MiddlewareHandler = defineMiddleware(async (context, nex
 		return new Response(null, { status: 302, headers: { Location: result.redirect } });
 	}
 
-	return next();
+	return buffer_html(() => next(), { route: context.url.pathname });
 });
