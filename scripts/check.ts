@@ -74,6 +74,8 @@ export const resolve_since = (now: Date, provided?: string): Result<string, Sinc
 
 /* ─── SSR page probes ────────────────────────────────────────────── */
 
+const NOT_FOUND_PATH = "/404";
+
 const page_probe = async (input: {
 	do_fetch: FetchFn;
 	base: string;
@@ -97,7 +99,8 @@ const page_probe = async (input: {
 		if (!input.expected_redirect) return fail(label, `unexpected HTTP ${String(response.status)} redirect`);
 		return pass(label, "expected redirect");
 	}
-	if (response.status !== 200) return fail(label, `HTTP ${String(response.status)}`);
+	const expected_status = input.path === NOT_FOUND_PATH ? 404 : 200;
+	if (response.status !== expected_status) return fail(label, `HTTP ${String(response.status)}`);
 	const body = await try_catch_async(
 		() => response.text(),
 		(): string | null => null,

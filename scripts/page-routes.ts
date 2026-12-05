@@ -62,6 +62,23 @@ export const STATIC_SKIP: readonly { prefix: string; reason: string }[] = [
 	},
 ];
 
+/** Project pages whose SSR reads fall outside the check principal's route allowlist. */
+export const PROJECT_SKIP: readonly { template: string; reason: string }[] = [
+	{
+		template: "/project/:project/history",
+		reason:
+			"SSR reads the project action history (GET /projects/:id/history), outside the check principal's route allowlist",
+	},
+	{
+		template: "/project/:project/settings",
+		reason: "SSR reads project config, tags and GitHub branches, outside the check principal's route allowlist",
+	},
+	{
+		template: "/project/:project/tasks/create",
+		reason: "SSR reads the project map and tags, outside the check principal's route allowlist",
+	},
+];
+
 const renderable_static = (template: string): string | null => {
 	if (STATIC_RENDER.includes(template)) return null;
 	for (const skip of STATIC_SKIP)
@@ -109,6 +126,11 @@ export const discover_page_routes = (files: readonly RouteFile[]): Result<Discov
 		const template = template_of(file.path);
 		if (!template.ok) {
 			skipped.push({ template: file.path, reason: template.error.message });
+			continue;
+		}
+		const project_skip = PROJECT_SKIP.find((entry) => entry.template === template.value);
+		if (project_skip) {
+			skipped.push({ template: template.value, reason: project_skip.reason });
 			continue;
 		}
 		if (template.value.includes(":project")) {

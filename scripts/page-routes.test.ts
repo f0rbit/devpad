@@ -93,6 +93,21 @@ describe("discover_page_routes", () => {
 		expect(skip_reasons).toContain("/history");
 	});
 
+	test("skips project pages that read outside the check principal's allowlist", () => {
+		const result = templates_of([
+			"project/[project_id]/pulse.astro",
+			"project/[project_id]/history.astro",
+			"project/[project_id]/settings.astro",
+			"project/[project_id]/tasks/create.astro",
+		]);
+		expect(result.routes.map((route) => route.template)).toStrictEqual(["/project/:project/pulse"]);
+		expect(result.skipped.map((skip) => skip.template)).toStrictEqual([
+			"/project/:project/history",
+			"/project/:project/settings",
+			"/project/:project/tasks/create",
+		]);
+	});
+
 	test("fails on an empty file set and on a zero-renderable outcome", () => {
 		expect(discover_page_routes([]).ok).toBe(false);
 		const all_skipped = discover_page_routes([file("account.astro"), file("todo/new.astro")]);
