@@ -25,6 +25,7 @@
  * deploy_started, bake_*) — those exist for observability only.
  */
 
+import { error_message_with_causes } from "../../utils/error-message.js";
 import type { PipelineStageEvent, StageEventKind } from "@devpad/schema";
 import { pipeline_run, pipeline_stage_event } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
@@ -267,7 +268,7 @@ export const ingest_event = async (
 		return err({
 			kind: "store_error",
 			operation: "insert_pipeline_stage_event",
-			message: String(e),
+			message: error_message_with_causes(e),
 		} satisfies ServiceError);
 	}
 

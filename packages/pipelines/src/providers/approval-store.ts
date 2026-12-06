@@ -26,7 +26,7 @@ import type { Database } from "@devpad/schema/database/types";
 const first_row = <T>(rows: T[]): T | undefined => rows[0];
 import type { ApprovalStore, Decision, StoreError } from "@devpad/core/services/pipelines/gates";
 import { and, desc, eq } from "drizzle-orm";
-import { error_message_with_causes } from "../error-message";
+import { error_message_with_causes } from "@devpad/core/utils/error-message";
 
 const make_approval_id = (): string => `pipeline-approval_${crypto.randomUUID()}`;
 
