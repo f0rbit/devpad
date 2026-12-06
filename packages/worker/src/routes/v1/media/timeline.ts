@@ -1,8 +1,8 @@
 import { timelineService } from "@devpad/core/services/media";
 import { Hono } from "hono";
 import type { AppContext } from "../../../bindings.js";
-import { badRequest, forbidden, handleResult } from "../../../utils/response.js";
-import { getAuth, getContext } from "./auth-context.js";
+import { badRequest, forbidden } from "../../../utils/response.js";
+import { getAuth, getContext, handle_media_result } from "./auth-context.js";
 
 export const timelineRoutes = new Hono<AppContext>();
 
@@ -19,7 +19,7 @@ timelineRoutes.get("/:user_id", async (c) => {
 	const to = c.req.query("to");
 
 	const result = await timelineService.get(ctx, userId, { from, to });
-	return handleResult(c, result);
+	return handle_media_result(c, result);
 });
 
 timelineRoutes.get("/:user_id/raw/:platform", async (c) => {
@@ -38,5 +38,5 @@ timelineRoutes.get("/:user_id/raw/:platform", async (c) => {
 	}
 
 	const result = await timelineService.getRaw(ctx, userId, platform, accountId);
-	return handleResult(c, result);
+	return handle_media_result(c, result);
 });

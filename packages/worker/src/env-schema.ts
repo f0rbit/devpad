@@ -228,6 +228,18 @@ export const check_project_allowlist: Readonly<Record<"production" | "preview", 
 };
 
 /**
+ * The media profile slugs the check principal may read (`GET
+ * /api/v1/profiles/:slug/timeline` only), keyed like
+ * `check_project_allowlist`. The slugs resolve against the check
+ * principal's user — the allowlisted projects' owner. Preview has no
+ * connected media profile, so it reads none.
+ */
+export const check_media_profile_allowlist: Readonly<Record<"production" | "preview", readonly string[]>> = {
+	production: ["public-timeline"],
+	preview: [],
+};
+
+/**
  * The runtime config the middleware hands to routes — `AppConfig`/`OAuthSecrets`
  * in `bindings.ts` are `z.infer`-derived from these two schemas, so the wire
  * shape has exactly one source.
