@@ -3,12 +3,21 @@
  * Run via `bun run test:runtime` (builds both bundles first).
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { dispose_runtime_cache, HARNESS_TMP_PREFIXES, ROOT, start_fixture, start_workerd } from "./workerd";
+import {
+	assert_migrated,
+	dispose_runtime_cache,
+	HARNESS_TMP_PREFIXES,
+	ROOT,
+	start_fixture,
+	start_workerd,
+} from "./workerd";
 
-const harness_tmp_dirs = (prefix: string): string[] => readdirSync(tmpdir()).filter((name) => name.startsWith(prefix));
+// Only this process's dirs (`<prefix><pid>-…`), so a concurrent run on the same tmp can't fake a leak.
+const harness_tmp_dirs = (prefix: string): string[] =>
+	readdirSync(tmpdir()).filter((name) => name.startsWith(`${prefix}${String(process.pid)}-`));
 
 // The system tmp dir is shared with every other harness run on the machine
 // (other worktrees, other agents), so leak checks compare against what was
@@ -84,6 +93,39 @@ describe("workerd harness", () => {
 		expect(handle.ok).toBe(false);
 		if (handle.ok) await handle.value.dispose();
 		else expect(handle.error.kind).toBe("bundle_missing");
+	});
+
+	test("a bundle older than its sources is a typed bundle_stale error unless explicitly allowed", async () => {
+		const bundle = join(ROOT, "packages/pipelines/dist/worker/index.js");
+		const original = statSync(bundle);
+		utimesSync(bundle, 1000, 1000);
+		const previous = process.env.DEVPAD_ALLOW_STALE_BUNDLE;
+		try {
+			delete process.env.DEVPAD_ALLOW_STALE_BUNDLE;
+			const stale = await start_workerd({ worker: "orchestrator" });
+			expect(stale.ok ? null : stale.error.kind).toBe("bundle_stale");
+			if (stale.ok) await stale.value.dispose();
+
+			process.env.DEVPAD_ALLOW_STALE_BUNDLE = "1";
+			const allowed = await start_workerd({ worker: "orchestrator" });
+			expect(allowed.ok ? null : allowed.error).toBeNull();
+			if (allowed.ok) await allowed.value.dispose();
+		} finally {
+			utimesSync(bundle, original.atime, original.mtime);
+			if (previous === undefined) delete process.env.DEVPAD_ALLOW_STALE_BUNDLE;
+			else process.env.DEVPAD_ALLOW_STALE_BUNDLE = previous;
+		}
+	}, 30_000);
+
+	test("a copied template missing the newest migration is a typed migration_missing error", () => {
+		const persist = mkdtempSync(join(tmpdir(), "devpad-workerd-selfcheck-"));
+		try {
+			mkdirSync(join(persist, "v3", "d1", "miniflare-D1DatabaseObject"), { recursive: true });
+			const checked = assert_migrated(persist, "9999_not_applied");
+			expect(checked.ok ? null : checked.error.kind).toBe("migration_missing");
+		} finally {
+			rmSync(persist, { recursive: true, force: true });
+		}
 	});
 
 	test("2. D1 enforces foreign keys: pipeline_approval.decided_by = 'system' is rejected", async () => {

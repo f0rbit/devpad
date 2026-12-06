@@ -21,10 +21,11 @@
  * bound to `fixtures/stub-upstreams.js`; every outbound `fetch` is captured
  * by the harness (recorded, answered 503 unless the caller passes `outbound`).
  */
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { Database as SqliteDatabase } from "bun:sqlite";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { err, ok, type Result, try_catch_async } from "@f0rbit/corpus";
+import { err, ok, type Result, try_catch, try_catch_async } from "@f0rbit/corpus";
 import {
 	Miniflare,
 	Response as MiniflareResponse,
@@ -46,12 +47,23 @@ const SESSION_BRIDGE_WORKER = "session-bridge";
 const PERSIST_PREFIX = "devpad-workerd-run-";
 const CACHE_PREFIX = "devpad-workerd-cache-";
 
+/**
+ * Every tmp dir the harness creates is namespaced by pid + a random token on
+ * top of mkdtemp's own suffix, so two concurrent runs (separate worktrees,
+ * parallel suites) can never share a migrations template or bundle cache — and
+ * a leak is attributable to the process that made it.
+ */
+const PROCESS_TOKEN = `${String(process.pid)}-${crypto.randomUUID().slice(0, 8)}-`;
+const make_tmp_dir = (prefix: string): string => mkdtempSync(join(tmpdir(), `${prefix}${PROCESS_TOKEN}`));
+
 export type WorkerName = "main" | "orchestrator";
 
 export type HarnessError =
 	| { kind: "bundle_missing"; worker: WorkerName | "fixture"; path: string; hint: string }
 	| { kind: "config_invalid"; source: string; message: string }
 	| { kind: "migrations_failed"; exit_code: number; output: string }
+	| { kind: "migration_missing"; expected: string; applied: string[]; detail: string }
+	| { kind: "bundle_stale"; worker: WorkerName; bundle: string; newer_source: string; hint: string }
 	| { kind: "bundle_failed"; worker: WorkerName; exit_code: number; output: string }
 	| { kind: "profile_incomplete"; worker: WorkerName; missing: string[]; mismatched: string[] }
 	| { kind: "override_unknown"; worker: WorkerName; names: string[] }
@@ -240,10 +252,9 @@ const cached_dirs = new Map<string, Promise<Result<string, HarnessError>>>();
 /**
  * Run a wrangler step once per test process into a fresh tmp dir. Removed by
  * `dispose_runtime_cache()` — call it from every suite file's `afterAll`.
- * The `process.once("exit")` registration below is a backstop for plain `bun`
- * scripts ONLY: `bun test` exits without running `exit`/`beforeExit` handlers
- * (verified on bun 1.4.4), so under the test runner an explicit dispose is the
- * sole thing that frees these dirs.
+ * There is deliberately no at-exit backstop: `bun test` exits without running
+ * `exit`/`beforeExit` handlers (verified on bun 1.4.4), so an explicit dispose
+ * is the only thing that frees these dirs.
  */
 const cached_wrangler_dir = (
 	key: string,
@@ -253,10 +264,7 @@ const cached_wrangler_dir = (
 	const existing = cached_dirs.get(key);
 	if (existing !== undefined) return existing;
 	const created = (async (): Promise<Result<string, HarnessError>> => {
-		const dir = mkdtempSync(join(tmpdir(), CACHE_PREFIX));
-		process.once("exit", () => {
-			rmSync(dir, { recursive: true, force: true });
-		});
+		const dir = make_tmp_dir(CACHE_PREFIX);
 		const run = await run_wrangler(args(dir));
 		if (run.exit_code !== 0) {
 			rmSync(dir, { recursive: true, force: true });
@@ -280,6 +288,96 @@ const migrated_template = (): Promise<Result<string, HarnessError>> =>
 		(dir) => ["d1", "migrations", "apply", "DB", "--local", "--persist-to", dir],
 		(run) => ({ kind: "migrations_failed", exit_code: run.exit_code, output: run.output }),
 	);
+
+const journal_schema = z.object({ entries: z.array(z.object({ tag: z.string() })) });
+
+/** The newest migration tag in the drizzle journal — what the template MUST have applied. */
+const newest_migration = (migrations_dir: string): Result<string, HarnessError> => {
+	const source = join(ROOT, migrations_dir, "meta", "_journal.json");
+	const parsed = journal_schema.safeParse(JSON.parse(readFileSync(source, "utf-8")));
+	if (!parsed.success) return err({ kind: "config_invalid", source, message: parsed.error.message });
+	const newest = parsed.data.entries.at(-1);
+	if (newest === undefined) return err({ kind: "config_invalid", source, message: "journal has no entries" });
+	return ok(newest.tag);
+};
+
+const applied_migrations = (sqlite_path: string): string[] => {
+	const sqlite = new SqliteDatabase(sqlite_path, { readonly: true });
+	try {
+		return sqlite
+			.query<{ name: string }, []>("SELECT name FROM d1_migrations ORDER BY id")
+			.all()
+			.map((row) => row.name);
+	} finally {
+		sqlite.close();
+	}
+};
+
+/**
+ * A copied template must carry the newest journal migration in
+ * `d1_migrations` — a partially-migrated (or wrong-tree) template would
+ * otherwise surface as an unrelated "no column named X" deep inside a suite.
+ */
+export const assert_migrated = (persist_dir: string, expected: string): Result<null, HarnessError> => {
+	const d1_dir = join(persist_dir, "v3", "d1", "miniflare-D1DatabaseObject");
+	const files = existsSync(d1_dir) ? readdirSync(d1_dir).filter((f) => f.endsWith(".sqlite")) : [];
+	const applied = try_catch(
+		() => files.flatMap((f) => applied_migrations(join(d1_dir, f))),
+		(error) => describe_error(error),
+	);
+	if (!applied.ok) return err({ kind: "migration_missing", expected, applied: [], detail: applied.error });
+	if (applied.value.some((name) => name === expected || name === `${expected}.sql`)) return ok(null);
+	return err({
+		kind: "migration_missing",
+		expected,
+		applied: applied.value,
+		detail: `${String(files.length)} sqlite file(s) in the copied template`,
+	});
+};
+
+// ─── stale-bundle guard ──────────────────────────────────────────────
+
+const SOURCE_DIRS: Record<WorkerName, string[]> = {
+	main: ["apps/*/src", "packages/*/src"],
+	orchestrator: ["packages/pipelines/src", "packages/core/src", "packages/schema/src"],
+};
+
+const is_source_file = (relative: string): boolean =>
+	/\.(ts|tsx|js|jsx|astro|css)$/.test(relative) &&
+	!/\.test\.[jt]sx?$/.test(relative) &&
+	!relative.split("/").includes("__tests__");
+
+const source_roots = (patterns: string[]): string[] =>
+	patterns.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: ROOT, onlyFiles: false })]);
+
+/** The newest (by mtime) non-test source file feeding the bundle, or null when there is none. */
+const newest_source = (worker: WorkerName): { path: string; mtime_ms: number } | null => {
+	let newest: { path: string; mtime_ms: number } | null = null;
+	for (const root of source_roots(SOURCE_DIRS[worker])) {
+		const dir = join(ROOT, root);
+		if (!statSync(dir).isDirectory()) continue;
+		for (const relative of readdirSync(dir, { recursive: true, encoding: "utf-8" })) {
+			if (!is_source_file(relative)) continue;
+			const path = join(dir, relative);
+			const mtime_ms = statSync(path).mtimeMs;
+			if (newest === null || mtime_ms > newest.mtime_ms) newest = { path, mtime_ms };
+		}
+	}
+	return newest;
+};
+
+const stale_bundle_check = (worker: WorkerName, bundle: string): Result<null, HarnessError> => {
+	if (process.env.DEVPAD_ALLOW_STALE_BUNDLE === "1") return ok(null);
+	const newest = newest_source(worker);
+	if (newest === null || statSync(bundle).mtimeMs >= newest.mtime_ms) return ok(null);
+	return err({
+		kind: "bundle_stale",
+		worker,
+		bundle,
+		newer_source: newest.path,
+		hint: `${BUILD_HINT[worker]} (or set DEVPAD_ALLOW_STALE_BUNDLE=1 to run it anyway)`,
+	});
+};
 
 /**
  * The main Worker's upload artifact: `wrangler deploy --dry-run --outdir`
@@ -318,10 +416,7 @@ const fixture_script_path = (script: string): Promise<Result<string, HarnessErro
 	const existing = cached_dirs.get(key);
 	if (existing !== undefined) return existing.then((dir) => (dir.ok ? ok(join(dir.value, "index.js")) : dir));
 	const created = (async (): Promise<Result<string, HarnessError>> => {
-		const dir = mkdtempSync(join(tmpdir(), CACHE_PREFIX));
-		process.once("exit", () => {
-			rmSync(dir, { recursive: true, force: true });
-		});
+		const dir = make_tmp_dir(CACHE_PREFIX);
 		const built = await try_catch_async(
 			() =>
 				Bun.build({
@@ -360,8 +455,8 @@ const resolve_fixture_workers = async (
 };
 
 /**
- * Remove the per-process cached dirs now. Under `bun test` this is the ONLY
- * removal that runs (the at-exit registration is for plain `bun` scripts).
+ * Remove the per-process cached dirs now. Every suite file that starts a
+ * Worker or fixture must call this from its own `afterAll`.
  */
 export const dispose_runtime_cache = async (): Promise<void> => {
 	const entries = [...cached_dirs.values()];
@@ -573,6 +668,8 @@ const make_recorder = (outbound: OutboundHandler | undefined): Recorder => {
 const describe_error = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 type BootInput = {
+	/** Newest migration tag from the journal; must be recorded in the copied template. */
+	expected_migration: string;
 	target: WorkerTarget;
 	binding_options: BindingOptions;
 	template_dir: string | null;
@@ -630,8 +727,15 @@ const cleanup = async (mf: Miniflare | null, persist_dir: string): Promise<void>
 };
 
 const boot = async (input: BootInput): Promise<Result<Booted, HarnessError>> => {
-	const persist_dir = mkdtempSync(join(tmpdir(), PERSIST_PREFIX));
-	if (input.template_dir !== null) cpSync(join(input.template_dir, "v3"), join(persist_dir, "v3"), { recursive: true });
+	const persist_dir = make_tmp_dir(PERSIST_PREFIX);
+	if (input.template_dir !== null) {
+		cpSync(join(input.template_dir, "v3"), join(persist_dir, "v3"), { recursive: true });
+		const migrated = assert_migrated(persist_dir, input.expected_migration);
+		if (!migrated.ok) {
+			await cleanup(null, persist_dir);
+			return migrated;
+		}
+	}
 	const mf_result = await try_catch_async(async () => {
 		const mf = new Miniflare({
 			host: "127.0.0.1",
@@ -720,6 +824,11 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 		});
 	}
 
+	const stale = stale_bundle_check(options.worker, target.script_path);
+	if (!stale.ok) return stale;
+	const expected_migration = newest_migration(db.value.migrations_dir);
+	if (!expected_migration.ok) return expected_migration;
+
 	const profile = options.worker === "main" ? main_profile(toml.value) : orchestrator_profile;
 	const services = options.services ?? {};
 	const resolved = resolve_bindings(specs_for(options.worker), profile);
@@ -771,6 +880,7 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 
 	const recorder = make_recorder(options.outbound);
 	const booted = await boot({
+		expected_migration: expected_migration.value,
 		target: loaded,
 		binding_options: with_session_bridge(
 			to_worker_options(entries, db.value.database_id, service_workers),
@@ -830,6 +940,7 @@ export const start_fixture = async (
 	}
 	const recorder = make_recorder(options.outbound);
 	const booted = await boot({
+		expected_migration: "",
 		target: {
 			name: "fixture",
 			script_path,
