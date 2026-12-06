@@ -6,9 +6,12 @@ export type LoadFunction<T = unknown> = (backend: Backend, accountId: string) =>
 // Re-export from platform-specific files
 export {
 	type CommitWithRepo,
+	type GitHubRepoSummary,
 	type GitHubTimelineData,
 	loadGitHubData,
+	loadGitHubRepoSummaries,
 	type PRWithRepo,
+	type RepoPredicate,
 } from "../platforms/github/timeline";
 export { loadRedditData, type RedditTimelineData } from "../platforms/reddit/timeline";
 export { loadTwitterData, type TwitterTimelineData } from "../platforms/twitter/timeline";

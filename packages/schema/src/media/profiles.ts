@@ -52,13 +52,20 @@ export const SetRepoVisibilitySchema = z
 		message: "commits and pull_requests must both be off when the repo is not visible",
 	});
 
+/** `enabled` is what the stored rules say for this item type, independent of how many items exist. */
+export const RepoItemVisibilitySchema = z.object({
+	total: z.number(),
+	visible: z.number(),
+	enabled: z.boolean(),
+});
+
 export const ProfileRepoVisibilitySchema = z.object({
 	full_name: z.string(),
 	is_private: z.boolean(),
 	pushed_at: z.string().nullable(),
 	visible: z.boolean(),
-	commits: z.object({ total: z.number(), visible: z.number() }),
-	pull_requests: z.object({ total: z.number(), visible: z.number() }),
+	commits: RepoItemVisibilitySchema,
+	pull_requests: RepoItemVisibilitySchema,
 });
 
 export const ProfileVisibilitySchema = z.object({
@@ -71,5 +78,6 @@ export type AddFilterInput = z.infer<typeof AddFilterSchema>;
 export type FilterType = z.infer<typeof FilterTypeSchema>;
 export type FilterKey = z.infer<typeof FilterKeySchema>;
 export type SetRepoVisibilityInput = z.infer<typeof SetRepoVisibilitySchema>;
+export type RepoItemVisibility = z.infer<typeof RepoItemVisibilitySchema>;
 export type ProfileRepoVisibility = z.infer<typeof ProfileRepoVisibilitySchema>;
 export type ProfileVisibility = z.infer<typeof ProfileVisibilitySchema>;
