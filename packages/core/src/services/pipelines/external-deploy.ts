@@ -17,6 +17,7 @@
  * boundary (raw JSON on the row is untrusted).
  */
 
+import { error_message_with_causes } from "../../utils/error-message.js";
 import type { ExternalTarget } from "@devpad/schema/validation";
 import { external_target as external_target_schema } from "@devpad/schema/validation";
 import { pipeline_dispatch } from "@devpad/schema/database/schema";
@@ -82,7 +83,7 @@ export const claim_dispatch = async (
 		return ok("claimed");
 	} catch (e) {
 		if (is_unique_violation(e)) return ok("already");
-		return err({ kind: "store_error", operation: "insert_pipeline_dispatch", message: String(e) });
+		return err({ kind: "store_error", operation: "insert_pipeline_dispatch", message: error_message_with_causes(e) });
 	}
 };
 
@@ -97,7 +98,7 @@ const set_dispatch_status = async (
 			.where(and(eq(pipeline_dispatch.run_id, input.run_id), eq(pipeline_dispatch.stage_name, input.stage_name)));
 		return ok(undefined);
 	} catch (e) {
-		return err({ kind: "store_error", operation: "update_pipeline_dispatch", message: String(e) });
+		return err({ kind: "store_error", operation: "update_pipeline_dispatch", message: error_message_with_causes(e) });
 	}
 };
 
@@ -219,7 +220,11 @@ export const redispatch_failed = async (
 					),
 				)
 				.returning(),
-		(e: unknown) => ({ kind: "store_error" as const, operation: "redispatch_pipeline_dispatch", message: String(e) }),
+		(e: unknown) => ({
+			kind: "store_error" as const,
+			operation: "redispatch_pipeline_dispatch",
+			message: error_message_with_causes(e),
+		}),
 	);
 	if (!flipped.ok) return flipped;
 	if (flipped.value.length === 0) {

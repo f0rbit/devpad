@@ -22,6 +22,7 @@
 		"./utils/context": "./src/utils/context-parser.ts",
 		"./utils/crypto": "./src/utils/crypto.ts",
 		"./utils/logger": "./src/utils/logger.ts",
+		"./utils/error-message": "./src/utils/error-message.ts",
 		"./services/blog": "./src/services/blog/index.ts",
 		"./services/docs": "./src/services/docs/index.ts",
 		"./services/hooks": "./src/services/hooks/index.ts",
