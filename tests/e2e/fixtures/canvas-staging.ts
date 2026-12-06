@@ -18,6 +18,7 @@ import { project, task, task_link } from "@devpad/schema/database/schema";
 import type { Database as DrizzleDatabase } from "@devpad/schema/database/types";
 import { eq, like } from "drizzle-orm";
 import { E2E_USER_ID } from "./canvas-ids";
+import { in_chunks, rows_per_insert } from "./d1-batch";
 import staging_graph from "./staging-devpad-graph.json" with { type: "json" };
 
 export { E2E_USER_ID } from "./canvas-ids";
@@ -57,7 +58,7 @@ export async function seed_canvas_staging_fixtures(db: DrizzleDatabase): Promise
 		parent_id: remap_ref(raw_task.parent_id),
 		goal_id: remap_ref(raw_task.goal_id),
 	}));
-	await db.insert(task).values(tasks as never[]);
+	for (const chunk of in_chunks(tasks, rows_per_insert(task))) await db.insert(task).values(chunk as never[]);
 
 	const links = (staging_graph.links as StagingLink[]).map((raw_link) => ({
 		...raw_link,
@@ -65,7 +66,7 @@ export async function seed_canvas_staging_fixtures(db: DrizzleDatabase): Promise
 		src_id: remap_id(raw_link.src_id),
 		dst_id: remap_ref(raw_link.dst_id),
 	}));
-	await db.insert(task_link).values(links as never[]);
+	for (const chunk of in_chunks(links, rows_per_insert(task_link))) await db.insert(task_link).values(chunk as never[]);
 }
 
 async function delete_canvas_staging_fixtures(db: DrizzleDatabase): Promise<void> {

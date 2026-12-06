@@ -171,3 +171,89 @@ export const discover_page_routes = (files: readonly RouteFile[]): Result<Discov
 /** Substitute `:project` with a concrete project name for one render. */
 export const render_path = (route: PageRoute, project_name: string): string =>
 	route.template.replaceAll(":project", project_name);
+
+// ─── render crawl (verification-hardening 4.4) ───────────────────────
+
+/**
+ * The three Astro apps the unified bundle serves, keyed by the host prefix
+ * `createUnifiedWorker` dispatches on (`blog.*` / `media.*` / anything else).
+ */
+export type AppName = "main" | "blog" | "media";
+
+/**
+ * A page template for the render crawl. Unlike the check verb's routes,
+ * EVERY `[param]` is kept (as `:param`) — the crawl fills them from seeded
+ * fixtures, so nothing is skipped for want of a value.
+ */
+export type RenderTemplate = {
+	app: AppName;
+	template: string;
+	params: string[];
+	expected_redirect: boolean;
+	file: string;
+};
+
+const render_template_of = (file_path: string): Result<{ template: string; params: string[] }, DiscoveryError> => {
+	const segments = file_path
+		.replace(/\.astro$/, "")
+		.split("/")
+		.filter((segment) => segment !== "" && segment !== ".");
+	const mapped: string[] = [];
+	const params: string[] = [];
+	for (const segment of segments) {
+		if (segment === "index") continue;
+		const param = /^\[([a-z_]+)\]$/.exec(segment);
+		if (param !== null) {
+			mapped.push(`:${param[1]}`);
+			params.push(param[1]);
+			continue;
+		}
+		if (segment.includes("[") || segment.includes("]"))
+			return err({ kind: "bad_path", message: `${file_path}: unsupported route segment ${segment}` });
+		mapped.push(segment);
+	}
+	return ok({ template: `/${mapped.join("/")}`.replace(/\/+$/, "") || "/", params });
+};
+
+/**
+ * Every page of one app as a fillable template. Fails on an empty file set
+ * (the pages root moved) and on any segment shape it can't express (a
+ * catch-all `[...rest]` would need a deliberate value, not a guess).
+ */
+export const render_templates = (
+	app: AppName,
+	files: readonly RouteFile[],
+): Result<RenderTemplate[], DiscoveryError> => {
+	if (files.length === 0)
+		return err({ kind: "empty_input", message: `no .astro page files were discovered for app "${app}"` });
+	const templates: RenderTemplate[] = [];
+	for (const file of files) {
+		const parsed = render_template_of(file.path);
+		if (!parsed.ok) return parsed;
+		templates.push({
+			app,
+			template: parsed.value.template,
+			params: parsed.value.params,
+			expected_redirect: is_redirect_page(file.content),
+			file: file.path,
+		});
+	}
+	return ok(templates.toSorted((a, b) => (a.template < b.template ? -1 : a.template > b.template ? 1 : 0)));
+};
+
+/** Fill every `:param` from `values`; the names it couldn't fill come back as the error. */
+export const fill_template = (
+	template: string,
+	values: Readonly<Partial<Record<string, string>>>,
+): Result<string, string[]> => {
+	const missing: string[] = [];
+	const path = template.replace(/:([a-z_]+)/g, (_match, name: string) => {
+		const value = values[name];
+		if (value === undefined) {
+			missing.push(name);
+			return `:${name}`;
+		}
+		return encodeURIComponent(value);
+	});
+	return missing.length > 0 ? err(missing) : ok(path);
+};

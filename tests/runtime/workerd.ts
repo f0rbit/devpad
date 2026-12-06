@@ -143,6 +143,13 @@ type Profile = Readonly<Partial<Record<string, ProfileBinding>>>;
 /** Hosts the harness owns; outbound requests to them never leave the process. */
 const harness_host = (name: string) => `http://${name}.harness.invalid`;
 
+/**
+ * Origins the main profile points its upstream vars at (`PULSE_API_BASE`,
+ * `PIPELINES_API_BASE`) — an `outbound` handler matches on these to answer
+ * or forward the Worker's upstream calls (e.g. to a booted orchestrator).
+ */
+export const HARNESS_ORIGINS = { pulse: harness_host("pulse"), pipelines: harness_host("pipelines") } as const;
+
 /** Test-only constants (plan: "Miniflare test profile"). Not secrets. */
 const STUB_SECRET = "workerd-harness-test-secret";
 

@@ -6,7 +6,14 @@
  * derivation shows up here before a deployed `check` run surprises it.
  */
 import { describe, expect, test } from "bun:test";
-import { discover_page_routes, render_path, type DiscoveredRoutes, type RouteFile } from "./page-routes";
+import {
+	discover_page_routes,
+	fill_template,
+	render_path,
+	render_templates,
+	type DiscoveredRoutes,
+	type RouteFile,
+} from "./page-routes";
 
 const file = (path: string, content = ""): RouteFile => ({ path, content });
 
@@ -124,5 +131,36 @@ describe("render_path", () => {
 		expect(result.routes).toHaveLength(1);
 		expect(render_path(result.routes[0], "devpad")).toBe("/project/devpad/pulse");
 		expect(render_path(result.routes[0], "chamber")).toBe("/project/chamber/pulse");
+	});
+});
+
+describe("render_templates (render crawl, 4.4)", () => {
+	test("keeps every [param] as :param and records it", () => {
+		const result = render_templates("main", [
+			file("./project/[project_id]/pipeline/runs/[run_id].astro"),
+			file("./todo/[todo_id]/index.astro"),
+			file("./index.astro", redirects),
+		]);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.value.map((t) => [t.template, t.params, t.expected_redirect])).toEqual([
+			["/", [], true],
+			["/project/:project_id/pipeline/runs/:run_id", ["project_id", "run_id"], false],
+			["/todo/:todo_id", ["todo_id"], false],
+		]);
+		expect(result.value.every((t) => t.app === "main")).toBe(true);
+	});
+
+	test("fails on an empty file set and on a catch-all segment", () => {
+		const empty = render_templates("blog", []);
+		expect(empty.ok ? null : empty.error.kind).toBe("empty_input");
+		const spread = render_templates("blog", [file("./posts/[...rest].astro")]);
+		expect(spread.ok ? null : spread.error.kind).toBe("bad_path");
+	});
+
+	test("fill_template substitutes and reports unfilled params", () => {
+		expect(fill_template("/posts/:slug", { slug: "hello world" })).toEqual({ ok: true, value: "/posts/hello%20world" });
+		const missing = fill_template("/project/:project_id/milestone/:milestone_id", { project_id: "p" });
+		expect(missing.ok ? null : missing.error).toEqual(["milestone_id"]);
 	});
 });
