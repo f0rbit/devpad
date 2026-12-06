@@ -120,13 +120,14 @@ function ConnectionListContent(props: ConnectionListProps) {
 			<Show when={hasValidProfile()}>
 				<ResourceState resource={data} loadingMessage="Loading connections..." errorPrefix="Failed to load connections">
 					{() => (
-						<Show when={profileId()} keyed>
-							{(id) => (
+						<Show when={currentProfile()} keyed>
+							{(profile) => (
 								<For each={sortedPlatforms()}>
 									{(platform) => (
 										<PlatformCard
 											platform={platform}
-											profileId={id}
+											profileId={profile.id}
+											profileSlug={profile.slug}
 											connection={getConnection(platform)}
 											onConnectionChange={() => {
 												run_task(Promise.resolve(refetch()), { component: "connection-list", action: "refetch" });

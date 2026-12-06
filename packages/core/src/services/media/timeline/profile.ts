@@ -4,12 +4,16 @@ import {
 	type DateGroup,
 	errors,
 	type NotFoundError,
+	type Payload,
 	type Platform,
 	type Profile,
 	type ProfileFilter,
 	profileFilters,
 	profiles,
+	type ProfileTimelineMeta,
+	type ProfileTimelineResponse,
 	type StoreError,
+	type TimelineDate,
 	type TimelineItem,
 } from "@devpad/schema/media";
 import type { Backend } from "@f0rbit/corpus";
@@ -21,6 +25,7 @@ import type { Database } from "../db";
 import { groupByDate, groupCommits } from "./grouping";
 import { loadGitHubData, loadRedditData, loadTwitterData } from "./loaders";
 import { normalizeGitHub, normalizeReddit, normalizeTwitter } from "./normalizers";
+import { fully_hidden, is_repo_rule, type RepoRule, repo_visibility } from "./visibility";
 
 const log = createLogger("timeline:profile");
 
@@ -29,22 +34,15 @@ type ProfileTimelineOptions = {
 	backend: Backend;
 	profileId: string;
 	limit?: number;
-	before?: string;
+	/** Exclusive upper bound on the date group key. */
+	before?: TimelineDate;
+	/** Inclusive lower bound on the date group key. */
+	since?: TimelineDate;
 };
 
-type ProfileMeta = {
-	profile_id: string;
-	profile_slug: string;
-	profile_name: string;
-	generated_at: string;
-};
+type ProfileMeta = ProfileTimelineMeta;
 
-type ProfileTimelineResult = {
-	meta: ProfileMeta;
-	data: {
-		groups: DateGroup[];
-	};
-};
+type ProfileTimelineResult = ProfileTimelineResponse;
 
 type ProfileSettings = {
 	profile: Profile;
@@ -91,55 +89,83 @@ export async function loadProfileSettings(db: Database, profileId: string): Prom
 	};
 }
 
+// === Repo rules (GitHub visibility) ===
+
+type RepoRulesByAccount = Map<string, RepoRule[]>;
+
+const group_repo_rules = (filters: readonly ProfileFilter[]): RepoRulesByAccount => {
+	const grouped: RepoRulesByAccount = new Map();
+	for (const filter of filters.filter(is_repo_rule)) {
+		grouped.set(filter.account_id, [...(grouped.get(filter.account_id) ?? []), filter]);
+	}
+	return grouped;
+};
+
+/**
+ * Pre-grouping: a commit is kept when its repo shows commits OR pull requests — a visible PR
+ * carries its own commits. Commits that end up in the standalone stream are re-checked after
+ * grouping by `drop_hidden_commit_stream`.
+ */
+const github_item_loaded = (item: TimelineItem, repo_rules: readonly RepoRule[]): boolean => {
+	switch (item.payload.type) {
+		case "commit":
+			return !fully_hidden(repo_rules, item.payload.repo);
+		case "pull_request":
+			return repo_visibility(repo_rules, item.payload.repo, "pull_request");
+		case "post":
+		case "video":
+		case "task":
+		case "comment":
+			return false;
+	}
+};
+
+// === Other (non-repo) filters — keyword, subreddit, twitter_account ===
+
 type FilterMatcher = (item: TimelineItem) => boolean;
 
+const subreddit_of = (payload: Payload): string | undefined =>
+	payload.type === "post" || payload.type === "comment" ? payload.subreddit : undefined;
+
+const author_of = (payload: Payload): string | undefined =>
+	payload.type === "post" || payload.type === "comment" ? payload.author_handle : undefined;
+
+const body_of = (payload: Payload): string => {
+	switch (payload.type) {
+		case "post":
+		case "comment":
+			return payload.content;
+		case "commit":
+			return payload.message;
+		case "video":
+		case "task":
+		case "pull_request":
+			return "";
+	}
+};
+
 const createFilterMatcher = (filter: ProfileFilter): FilterMatcher => {
-	const { filter_key, filter_value } = filter;
-	const valueLower = filter_value.toLowerCase();
+	const valueLower = filter.filter_value.toLowerCase();
 
-	switch (filter_key) {
-		case "repo":
-			return (item: TimelineItem) => {
-				if (item.platform !== "github") return false;
-				const payload = item.payload as { repo?: string };
-				return payload.repo?.toLowerCase() === valueLower;
-			};
-
+	switch (filter.filter_key) {
 		case "subreddit":
-			return (item: TimelineItem) => {
-				if (item.platform !== "reddit") return false;
-				const payload = item.payload as { subreddit?: string };
-				return payload.subreddit?.toLowerCase() === valueLower;
-			};
+			return (item) => item.platform === "reddit" && subreddit_of(item.payload)?.toLowerCase() === valueLower;
 
 		case "twitter_account":
-			return (item: TimelineItem) => {
-				if (item.platform !== "twitter") return false;
-				const payload = item.payload as { author_handle?: string };
-				return payload.author_handle?.toLowerCase() === valueLower;
-			};
+			return (item) => item.platform === "twitter" && author_of(item.payload)?.toLowerCase() === valueLower;
 
 		case "keyword":
-			return (item: TimelineItem) => {
-				const searchText = [
-					item.title,
-					"content" in item.payload ? (item.payload as { content?: string }).content : "",
-					"message" in item.payload ? (item.payload as { message?: string }).message : "",
-				]
-					.filter(Boolean)
-					.join(" ")
-					.toLowerCase();
-				return searchText.includes(valueLower);
-			};
+			return (item) => [item.title, body_of(item.payload)].join(" ").toLowerCase().includes(valueLower);
 
 		default:
 			return () => false;
 	}
 };
 
-type FiltersByAccount = Map<string, { include: ProfileFilter[]; exclude: ProfileFilter[] }>;
+type AccountFilters = { include: ProfileFilter[]; exclude: ProfileFilter[] };
+type FiltersByAccount = Map<string, AccountFilters>;
 
-const groupFiltersByAccount = (filters: ProfileFilter[]): FiltersByAccount => {
+const groupFiltersByAccount = (filters: readonly ProfileFilter[]): FiltersByAccount => {
 	const grouped: FiltersByAccount = new Map();
 
 	for (const filter of filters) {
@@ -155,54 +181,16 @@ const groupFiltersByAccount = (filters: ProfileFilter[]): FiltersByAccount => {
 	return grouped;
 };
 
-const applyFiltersToItem = (
-	item: TimelineItem,
-	accountFilters: { include: ProfileFilter[]; exclude: ProfileFilter[] },
-): boolean => {
+const applyFiltersToItem = (item: TimelineItem, accountFilters: AccountFilters): boolean => {
 	const { include, exclude } = accountFilters;
 
-	if (exclude.length > 0) {
-		const matchesAnyExclude = exclude.some((f) => createFilterMatcher(f)(item));
-		if (matchesAnyExclude) return false;
-	}
-
-	if (include.length > 0) {
-		const matchesAnyInclude = include.some((f) => createFilterMatcher(f)(item));
-		if (!matchesAnyInclude) return false;
-	}
+	if (exclude.some((f) => createFilterMatcher(f)(item))) return false;
+	if (include.length > 0 && !include.some((f) => createFilterMatcher(f)(item))) return false;
 
 	return true;
 };
 
 type AccountIdMap = Map<string, string>;
-
-const buildAccountIdMap = (items: TimelineItem[], accountsByPlatform: Map<Platform, AccountInfo[]>): AccountIdMap => {
-	const idMap: AccountIdMap = new Map();
-
-	for (const item of items) {
-		const platformAccounts = accountsByPlatform.get(item.platform);
-		if (!platformAccounts || platformAccounts.length === 0) continue;
-
-		const firstAccount = platformAccounts[0];
-
-		if (platformAccounts.length === 1) {
-			idMap.set(item.id, firstAccount.id);
-			continue;
-		}
-
-		const matched = platformAccounts.find((acc) => {
-			if (item.platform === "twitter" && item.payload.type === "post") {
-				const payload = item.payload as { author_handle?: string };
-				return acc.platform_user_id === payload.author_handle;
-			}
-			return false;
-		});
-
-		idMap.set(item.id, matched?.id ?? firstAccount.id);
-	}
-
-	return idMap;
-};
 
 const loadAccountsForIds = async (db: Database, accountIds: string[]): Promise<AccountInfo[]> => {
 	if (accountIds.length === 0) return [];
@@ -226,86 +214,74 @@ const loadAccountsForIds = async (db: Database, accountIds: string[]): Promise<A
 	return rows;
 };
 
-const groupAccountsByPlatform = (accountList: AccountInfo[]): Map<Platform, AccountInfo[]> => {
-	const grouped = new Map<Platform, AccountInfo[]>();
+// === Loading ===
 
-	for (const account of accountList) {
-		const existing = grouped.get(account.platform) ?? [];
-		existing.push(account);
-		grouped.set(account.platform, existing);
-	}
-
-	return grouped;
-};
-
-type PlatformLoader = {
-	load: (backend: Backend, accountId: string) => Promise<unknown>;
-	normalize: (data: unknown) => TimelineItem[];
-};
-
-const platformLoaders: Partial<Record<Platform, PlatformLoader>> = {
-	github: {
-		load: loadGitHubData,
-		normalize: (data) => normalizeGitHub(data as Awaited<ReturnType<typeof loadGitHubData>>),
-	},
-	reddit: {
-		load: loadRedditData,
-		normalize: (data) => normalizeReddit(data as Awaited<ReturnType<typeof loadRedditData>>, ""),
-	},
-	twitter: {
-		load: loadTwitterData,
-		normalize: (data) => normalizeTwitter(data as Awaited<ReturnType<typeof loadTwitterData>>),
-	},
-};
-
-const loadItemsForAccounts = async (
+const load_account_items = async (
 	backend: Backend,
-	accountsByPlatform: Map<Platform, AccountInfo[]>,
+	account: AccountInfo,
+	repo_rules: readonly RepoRule[],
 ): Promise<TimelineItem[]> => {
-	const items: TimelineItem[] = [];
-
-	for (const [platform, platformAccounts] of accountsByPlatform) {
-		const loader = platformLoaders[platform];
-		if (!loader) continue;
-
-		for (const account of platformAccounts) {
-			const data = await loader.load(backend, account.id);
-			const normalized = loader.normalize(data);
-			items.push(...normalized);
+	switch (account.platform) {
+		case "github": {
+			// Fully hidden repos are never read — defence in depth, not the security boundary.
+			const data = await loadGitHubData(backend, account.id, (repo) => !fully_hidden(repo_rules, repo));
+			return normalizeGitHub(data).filter((item) => github_item_loaded(item, repo_rules));
 		}
+		case "reddit":
+			return normalizeReddit(await loadRedditData(backend, account.id), "");
+		case "twitter":
+			return normalizeTwitter(await loadTwitterData(backend, account.id));
+		case "bluesky":
+		case "youtube":
+		case "devpad":
+			return [];
 	}
-
-	return items;
 };
 
-const filterCommitGroup = (
-	group: CommitGroup,
-	filtersByAccount: FiltersByAccount,
-	accountIdMap: AccountIdMap,
-): CommitGroup | null => {
-	if (filtersByAccount.size === 0) return group;
+type LoadedItems = { items: TimelineItem[]; account_ids: AccountIdMap };
 
-	const filteredCommits = group.commits.filter((commit) => {
-		const accountId = accountIdMap.get(commit.id);
-		if (!accountId) return true;
+const load_visible_items = async (
+	backend: Backend,
+	account_list: readonly AccountInfo[],
+	repo_rules: RepoRulesByAccount,
+): Promise<LoadedItems> => {
+	const per_account = await Promise.all(
+		account_list.map(async (account) => ({
+			account_id: account.id,
+			items: await load_account_items(backend, account, repo_rules.get(account.id) ?? []),
+		})),
+	);
 
-		const accountFilters = filtersByAccount.get(accountId);
-		if (!accountFilters) return true;
+	const account_ids: AccountIdMap = new Map();
+	for (const { account_id, items } of per_account) {
+		for (const item of items) account_ids.set(item.id, account_id);
+	}
 
-		return applyFiltersToItem(commit, accountFilters);
-	});
+	return { items: per_account.flatMap(({ items }) => items), account_ids };
+};
+
+// === Post-grouping filters (non-repo) ===
+
+const commit_stats = (item: TimelineItem): { additions: number; deletions: number; files: number } =>
+	item.payload.type === "commit"
+		? {
+				additions: item.payload.additions ?? 0,
+				deletions: item.payload.deletions ?? 0,
+				files: item.payload.files_changed ?? 0,
+			}
+		: { additions: 0, deletions: 0, files: 0 };
+
+const filter_commit_group = (group: CommitGroup, keep: (commit: TimelineItem) => boolean): CommitGroup | null => {
+	const filteredCommits = group.commits.filter(keep);
 
 	if (filteredCommits.length === 0) return null;
 
-	const totals = filteredCommits.reduce(
-		(acc, c) => {
-			const payload = c.payload as { additions?: number; deletions?: number; files_changed?: number };
-			return {
-				additions: acc.additions + (payload.additions ?? 0),
-				deletions: acc.deletions + (payload.deletions ?? 0),
-				files: acc.files + (payload.files_changed ?? 0),
-			};
-		},
+	const totals = filteredCommits.map(commit_stats).reduce(
+		(acc, s) => ({
+			additions: acc.additions + s.additions,
+			deletions: acc.deletions + s.deletions,
+			files: acc.files + s.files,
+		}),
 		{ additions: 0, deletions: 0, files: 0 },
 	);
 
@@ -320,7 +296,7 @@ const filterCommitGroup = (
 
 const filterTimelineEntries = (
 	entries: TimelineEntry[],
-	filters: ProfileFilter[],
+	filters: readonly ProfileFilter[],
 	accountIdMap: AccountIdMap,
 ): TimelineEntry[] => {
 	if (filters.length === 0) return entries;
@@ -330,7 +306,15 @@ const filterTimelineEntries = (
 	return entries
 		.map((entry) => {
 			if (isCommitGroup(entry)) {
-				return filterCommitGroup(entry, filtersByAccount, accountIdMap);
+				return filter_commit_group(entry, (commit) => {
+					const accountId = accountIdMap.get(commit.id);
+					if (!accountId) return true;
+
+					const accountFilters = filtersByAccount.get(accountId);
+					if (!accountFilters) return true;
+
+					return applyFiltersToItem(commit, accountFilters);
+				});
 			}
 
 			const accountId = accountIdMap.get(entry.id);
@@ -344,45 +328,71 @@ const filterTimelineEntries = (
 		.filter((entry): entry is TimelineEntry => entry !== null);
 };
 
-const applyPagination = (groups: DateGroup[], limit?: number, before?: string): DateGroup[] => {
-	let filtered = groups;
+/** "Commits off" hides the standalone commit stream: commit groups keep only commit-visible commits. */
+const drop_hidden_commit_stream = (
+	entries: TimelineEntry[],
+	repo_rules: RepoRulesByAccount,
+	accountIdMap: AccountIdMap,
+): TimelineEntry[] =>
+	entries
+		.map((entry) => {
+			if (!isCommitGroup(entry)) return entry;
+			return filter_commit_group(entry, (commit) => {
+				if (commit.payload.type !== "commit") return false;
+				const rules = repo_rules.get(accountIdMap.get(commit.id) ?? "") ?? [];
+				return repo_visibility(rules, commit.payload.repo, "commit");
+			});
+		})
+		.filter((entry): entry is TimelineEntry => entry !== null);
 
-	if (before) {
-		filtered = filtered.filter((g) => g.date < before);
+// === Pagination ===
+
+export type DateGroupPage = { groups: DateGroup[]; has_more: boolean; next_before: TimelineDate | null };
+
+/**
+ * Pages newest-first date groups. Groups are never split: a page takes whole groups until it
+ * holds at least `limit` items, so `next_before` (the last group's date, exclusive) resumes
+ * exactly where the page ended.
+ */
+export const paginate_date_groups = (
+	groups: readonly DateGroup[],
+	options: { limit?: number; before?: TimelineDate; since?: TimelineDate },
+): DateGroupPage => {
+	const { limit, before, since } = options;
+	const in_window = groups.filter(
+		(group) => (before === undefined || group.date < before) && (since === undefined || group.date >= since),
+	);
+
+	if (limit === undefined || limit <= 0) return { groups: in_window, has_more: false, next_before: null };
+
+	const page: DateGroup[] = [];
+	let item_count = 0;
+	for (const group of in_window) {
+		if (item_count >= limit) break;
+		page.push(group);
+		item_count += group.items.length;
 	}
 
-	if (limit && limit > 0) {
-		let itemCount = 0;
-		const limitedGroups: DateGroup[] = [];
-
-		for (const group of filtered) {
-			if (itemCount >= limit) break;
-
-			const remainingItems = limit - itemCount;
-			if (group.items.length <= remainingItems) {
-				limitedGroups.push(group);
-				itemCount += group.items.length;
-			} else {
-				limitedGroups.push({
-					date: group.date,
-					items: group.items.slice(0, remainingItems),
-				});
-				itemCount += remainingItems;
-			}
-		}
-
-		return limitedGroups;
-	}
-
-	return filtered;
+	const has_more = page.length < in_window.length;
+	const last = page.at(-1);
+	return { groups: page, has_more, next_before: has_more && last ? last.date : null };
 };
+
+const meta_for = (profile: Profile, page: Pick<DateGroupPage, "has_more" | "next_before">): ProfileMeta => ({
+	profile_id: profile.id,
+	profile_slug: profile.slug,
+	profile_name: profile.name,
+	generated_at: new Date().toISOString(),
+	has_more: page.has_more,
+	next_before: page.next_before,
+});
 
 export async function generateProfileTimeline(
 	options: ProfileTimelineOptions,
 ): Promise<Result<ProfileTimelineResult, ProfileTimelineError>> {
-	const { db, backend, profileId, limit, before } = options;
+	const { db, backend, profileId, limit, before, since } = options;
 
-	log.info("Generating profile timeline", { profile_id: profileId, limit, before });
+	log.info("Generating profile timeline", { profile_id: profileId, limit, before, since });
 
 	const settings = await loadProfileSettings(db, profileId);
 	if (!settings) {
@@ -394,55 +404,34 @@ export async function generateProfileTimeline(
 
 	if (accountIds.length === 0) {
 		log.info("No accounts for profile", { profile_id: profileId });
-		return ok({
-			meta: {
-				profile_id: profile.id,
-				profile_slug: profile.slug,
-				profile_name: profile.name,
-				generated_at: new Date().toISOString(),
-			},
-			data: { groups: [] },
-		});
+		return ok({ meta: meta_for(profile, { has_more: false, next_before: null }), data: { groups: [] } });
 	}
 
 	const accountList = await loadAccountsForIds(db, accountIds);
-	const accountsByPlatform = groupAccountsByPlatform(accountList);
+	const repo_rules = group_repo_rules(filters);
+	const other_filters = filters.filter((filter) => !is_repo_rule(filter));
 
-	log.debug("Loading items for accounts", {
-		profile_id: profileId,
-		account_count: accountList.length,
-		platforms: Array.from(accountsByPlatform.keys()),
-	});
-
-	const items = await loadItemsForAccounts(backend, accountsByPlatform);
-	const accountIdMap = buildAccountIdMap(items, accountsByPlatform);
+	const { items, account_ids } = await load_visible_items(backend, accountList, repo_rules);
 
 	log.debug("Loaded timeline items", {
 		profile_id: profileId,
 		item_count: items.length,
-		filter_count: filters.length,
+		repo_rules: filters.length - other_filters.length,
+		other_filters: other_filters.length,
 	});
 
-	const entries = groupCommits(items);
-	const filteredEntries = filterTimelineEntries(entries, filters, accountIdMap);
-	const dateGroups = groupByDate(filteredEntries);
-	const paginatedGroups = applyPagination(dateGroups, limit, before);
+	const entries = drop_hidden_commit_stream(groupCommits(items), repo_rules, account_ids);
+	const filteredEntries = filterTimelineEntries(entries, other_filters, account_ids);
+	const page = paginate_date_groups(groupByDate(filteredEntries), { limit, before, since });
 
 	log.info("Profile timeline generated", {
 		profile_id: profileId,
-		date_groups: paginatedGroups.length,
+		date_groups: page.groups.length,
 		total_entries: filteredEntries.length,
+		has_more: page.has_more,
 	});
 
-	return ok({
-		meta: {
-			profile_id: profile.id,
-			profile_slug: profile.slug,
-			profile_name: profile.name,
-			generated_at: new Date().toISOString(),
-		},
-		data: { groups: paginatedGroups },
-	});
+	return ok({ meta: meta_for(profile, page), data: { groups: page.groups } });
 }
 
 export type { ProfileTimelineOptions, ProfileTimelineResult, ProfileSettings, ProfileTimelineError, ProfileMeta };

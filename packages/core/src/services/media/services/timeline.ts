@@ -1,7 +1,15 @@
-import { accounts, DateGroupSchema, errors, profiles } from "@devpad/schema/media";
+import {
+	accountId as to_account_id,
+	accounts,
+	DateGroupSchema,
+	errors,
+	profiles,
+	userId as to_user_id,
+} from "@devpad/schema/media";
 import { err, ok, pipe, type Result } from "@f0rbit/corpus";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
+import { requireAccountOwnership } from "../auth-ownership";
 import type { AppContext } from "../context";
 import type { ServiceError } from "../route-helpers";
 import { type CorpusError, RawDataSchema, store } from "../storage";
@@ -108,13 +116,35 @@ const get = async (
 	return ok(result.value);
 };
 
+// The account must belong to the caller AND be on the requested platform;
+// anything else is indistinguishable from "no data" (existence never leaks).
+const ownedAccountOnPlatform = async (
+	ctx: AppContext,
+	user_id: string,
+	platform: string,
+	account_id: string,
+): Promise<boolean> => {
+	const owned = await requireAccountOwnership(ctx.db, to_user_id(user_id), to_account_id(account_id));
+	if (!owned.ok) return false;
+	const row = await ctx.db
+		.select({ platform: accounts.platform })
+		.from(accounts)
+		.where(eq(accounts.id, account_id))
+		.get();
+	return row?.platform === platform;
+};
+
 const getRaw = async (
 	ctx: AppContext,
-	_userId: string,
+	user_id: string,
 	platform: string,
-	accountId: string,
+	account_id: string,
 ): Promise<Result<RawDataResult, ServiceError>> => {
-	const result = await pipe(store.raw(ctx.backend, platform, accountId))
+	if (!(await ownedAccountOnPlatform(ctx, user_id, platform, account_id))) {
+		return errors.notFound("raw_data");
+	}
+
+	const result = await pipe(store.raw(ctx.backend, platform, account_id))
 		.map_err((e): RawRouteError => e)
 		.map(({ store: s }) => s)
 		.flat_map(async (s): Promise<Result<unknown, RawRouteError>> => {

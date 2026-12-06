@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../../bindings.js";
 import { badRequest, handleResult, notFound, serverError } from "../../../utils/response.js";
-import { getAuth, getContext } from "./auth-context.js";
+import { getAuth, getContext, handle_media_result } from "./auth-context.js";
 
 const CreateConnectionBodySchema = z.object({
 	profile_id: z.string().min(1),
@@ -81,6 +81,9 @@ connectionRoutes.post("/:account_id/refresh", async (c) => {
 		}
 		if (error.kind === "bad_request") {
 			return badRequest(c, error.message ?? "Bad request");
+		}
+		if (error.kind === "api_error") {
+			return handle_media_result(c, result);
 		}
 		return serverError(c, error.message ?? "Server error");
 	}

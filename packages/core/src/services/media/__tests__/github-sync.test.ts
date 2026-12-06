@@ -1,345 +1,28 @@
-import { Database } from "bun:sqlite";
-import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
-import type { Database as MediaDatabase } from "@devpad/schema/database/types";
-import { type GitHubSyncState, accounts, profiles, rateLimits } from "@devpad/schema/media";
-import { create_memory_backend, err, type Backend } from "@f0rbit/corpus";
+import { create_memory_backend } from "@f0rbit/corpus";
 import { eq } from "drizzle-orm";
 import { describe, expect, test } from "bun:test";
+import { accounts } from "@devpad/schema/media";
 import { processGitHubAccount } from "../cron/processors/github";
-import type { AppContext, GitHubProviderLike } from "../context";
-import { type GitHubProviderConfig, GitHubProvider } from "../platforms/github";
 import { loadGitHubData } from "../platforms/github/timeline";
-import type { ProviderError, ProviderFactory } from "../platforms/types";
-import { store } from "../storage";
 import { processAccount } from "../sync";
-import { secrets } from "../utils";
-
-// ============================================================================
-// In-memory GitHub REST fake (Provider pattern — counts every HTTP call)
-// ============================================================================
-
-type FakeCommit = {
-	sha: string;
-	message: string;
-	author_name: string;
-	author_email: string;
-	author_date: string;
-	committer_date: string;
-};
-
-type FakePR = {
-	id: number;
-	number: number;
-	title: string;
-	state: "open" | "closed";
-	created_at: string;
-	updated_at: string;
-	closed_at: string | null;
-	merged_at: string | null;
-	merge_commit_sha: string | null;
-	head_ref: string;
-	base_ref: string;
-	user_login: string;
-};
-
-type FakeRepo = {
-	owner: string;
-	name: string;
-	is_private: boolean;
-	fork: boolean;
-	pushed_at: string | null;
-	updated_at: string;
-	default_branch: string;
-	branches: string[];
-	commits: FakeCommit[];
-	pulls: FakePR[];
-	pr_commits: Record<string, string[]>;
-};
-
-type FakeCall = { path: string; params: Record<string, string> };
-
-type FakeGitHubOptions = {
-	username: string;
-	repos: FakeRepo[];
-	rate_limit: { limit: number; start_remaining: number; reset_at: number; cost_per_call?: number };
-	fail_on?: (call: FakeCall) => boolean;
-	provider_config?: Partial<GitHubProviderConfig>;
-};
-
-const createFakeGitHub = (options: FakeGitHubOptions) => {
-	const calls: FakeCall[] = [];
-	let remaining = options.rate_limit.start_remaining;
-	const cost = options.rate_limit.cost_per_call ?? 1;
-	let failing = false;
-
-	const respond = (data: unknown, status = 200, remaining_override?: number): Response => {
-		const headers = new Headers({
-			"content-type": "application/json",
-			"x-ratelimit-limit": String(options.rate_limit.limit),
-			"x-ratelimit-remaining": String(remaining_override ?? Math.max(0, remaining)),
-			"x-ratelimit-reset": String(options.rate_limit.reset_at),
-		});
-		return new Response(JSON.stringify(data), { status, headers });
-	};
-
-	const fetchImpl = (async (input: string | URL | Request): Promise<Response> => {
-		const url = new URL(typeof input === "string" ? input : input instanceof Request ? input.url : String(input));
-		const path = url.pathname;
-		const params = Object.fromEntries(url.searchParams);
-		calls.push({ path, params });
-		remaining -= cost;
-
-		const fail = failing || (options.fail_on?.({ path, params }) ?? false);
-		if (fail) return respond({ message: "API rate limit exceeded" }, 403, 0);
-
-		const page = Number.parseInt(params.page ?? "1", 10);
-		const per_page = Number.parseInt(params.per_page ?? "30", 10);
-
-		if (path === "/user") return respond({ login: options.username });
-
-		if (path === "/user/repos") {
-			const sorted = options.repos.toSorted(
-				(a, b) => new Date(b.pushed_at ?? 0).getTime() - new Date(a.pushed_at ?? 0).getTime(),
-			);
-			const slice = sorted.slice((page - 1) * per_page, page * per_page);
-			return respond(
-				slice.map((repo, index) => ({
-					id: options.repos.indexOf(repo) + 1 + index * 1000,
-					name: repo.name,
-					full_name: `${repo.owner}/${repo.name}`,
-					owner: { login: repo.owner },
-					default_branch: repo.default_branch,
-					private: repo.is_private,
-					fork: repo.fork,
-					pushed_at: repo.pushed_at,
-					updated_at: repo.updated_at,
-				})),
-			);
-		}
-
-		const repo_match = path.match(/^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/);
-		if (repo_match) {
-			const owner = repo_match[1];
-			const name = repo_match[2];
-			const sub = repo_match[3];
-			const repo = options.repos.find((r) => r.owner === owner && r.name === name);
-			if (!repo) return respond({ message: "Not Found" }, 404);
-			const full_name = `${owner}/${name}`;
-
-			if (sub === "/branches") return respond(repo.branches.map((branch_name) => ({ name: branch_name })));
-
-			if (sub === "/commits") {
-				const since = params.since;
-				const matching = since ? repo.commits.filter((c) => c.committer_date >= since) : repo.commits;
-				const slice = matching.slice((page - 1) * per_page, page * per_page);
-				return respond(
-					slice.map((c) => ({
-						sha: c.sha,
-						commit: {
-							message: c.message,
-							author: { name: c.author_name, email: c.author_email, date: c.author_date },
-							committer: { name: c.author_name, email: c.author_email, date: c.committer_date },
-						},
-						html_url: `https://github.com/${full_name}/commit/${c.sha}`,
-					})),
-				);
-			}
-
-			if (sub === "/pulls") {
-				const sorted = repo.pulls.toSorted(
-					(a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
-				);
-				const slice = sorted.slice((page - 1) * per_page, page * per_page);
-				return respond(
-					slice.map((p) => ({
-						id: p.id,
-						number: p.number,
-						title: p.title,
-						body: null,
-						state: p.state,
-						html_url: `https://github.com/${full_name}/pull/${String(p.number)}`,
-						created_at: p.created_at,
-						updated_at: p.updated_at,
-						closed_at: p.closed_at,
-						merged_at: p.merged_at,
-						head: { ref: p.head_ref },
-						base: { ref: p.base_ref },
-						merge_commit_sha: p.merge_commit_sha,
-						user: { login: p.user_login, avatar_url: `https://avatars.githubusercontent.com/u/${String(p.id)}` },
-					})),
-				);
-			}
-
-			const pr_match = sub?.match(/^\/pulls\/(\d+)\/commits$/);
-			if (pr_match) {
-				return respond((repo.pr_commits[String(pr_match[1])] ?? []).map((sha) => ({ sha })));
-			}
-		}
-
-		return respond({ message: "Not Found" }, 404);
-	}) as typeof fetch;
-
-	const provider = new GitHubProvider(options.provider_config ?? {}, fetchImpl);
-
-	return {
-		calls,
-		provider,
-		startFailing: () => {
-			failing = true;
-		},
-	};
-};
-
-const make_commit = (sha: string, committer_date: string, message = `commit ${sha.slice(0, 6)}`): FakeCommit => ({
-	sha,
-	message,
-	author_name: "Test User",
-	author_email: "test@example.com",
-	author_date: committer_date,
-	committer_date,
-});
-
-const make_pr = (
-	number: number,
-	updated_at: string,
-	state: "open" | "closed" = "open",
-	merged_at: string | null = null,
-): FakePR => ({
-	id: 900000 + number,
-	number,
-	title: `PR ${String(number)}`,
-	state,
-	created_at: "2025-01-01T00:00:00Z",
-	updated_at,
-	closed_at: state === "closed" ? updated_at : null,
-	merged_at,
-	merge_commit_sha: merged_at ? `merge${String(number)}` : null,
-	head_ref: "feature",
-	base_ref: "main",
-	user_login: "testuser",
-});
-
-const repoA = (): FakeRepo => ({
-	owner: "testuser",
-	name: "repo-a",
-	is_private: false,
-	fork: false,
-	pushed_at: "2026-01-01T00:00:00Z",
-	updated_at: "2026-01-01T00:00:00Z",
-	default_branch: "main",
-	branches: ["main"],
-	commits: [
-		make_commit("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "2025-12-01T00:00:00Z"),
-		make_commit("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "2025-12-15T00:00:00Z"),
-	],
-	pulls: [make_pr(1, "2025-12-20T00:00:00Z"), make_pr(2, "2025-12-10T00:00:00Z")],
-	pr_commits: {
-		"1": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
-		"2": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
-	},
-});
-
-const repoB = (): FakeRepo => ({
-	owner: "testuser",
-	name: "repo-b",
-	is_private: false,
-	fork: false,
-	pushed_at: "2025-06-01T00:00:00Z",
-	updated_at: "2025-06-01T00:00:00Z",
-	default_branch: "main",
-	branches: ["main"],
-	commits: [make_commit("cccccccccccccccccccccccccccccccccccccccc", "2025-05-01T00:00:00Z")],
-	pulls: [],
-	pr_commits: {},
-});
-
-const reset_at_epoch = (): number => Math.floor(Date.now() / 1000) + 3600;
-
-// ============================================================================
-// Test DB + AppContext helper
-// ============================================================================
-
-const TEST_KEY = "test-encryption-key";
-
-const createTestDb = (): MediaDatabase => {
-	const sqlite = new Database(":memory:");
-	migrateBunDatabase(sqlite);
-	return createBunDatabase(sqlite);
-};
-
-const providerFactory: ProviderFactory = {
-	create: async () => err<ProviderError>({ kind: "network_error", cause: new Error("unused") }),
-};
-
-const makeCtx = (db: MediaDatabase, backend: Backend, provider: GitHubProviderLike): AppContext => ({
-	db,
-	backend,
-	providerFactory,
-	encryptionKey: TEST_KEY,
-	gitHubProvider: provider,
-});
-
-const seedAccount = async (
-	db: MediaDatabase,
-	account_id: string,
-	last_fetched_at: string | null = null,
-): Promise<void> => {
-	const now = new Date().toISOString();
-	await db.insert(profiles).values({
-		id: "prof_test_1",
-		user_id: "user_test_1",
-		slug: "test",
-		name: "Test",
-		created_at: now,
-		updated_at: now,
-	});
-	const encrypted = await secrets.encrypt("test-token", TEST_KEY);
-	if (!encrypted.ok) throw new Error("test token encryption failed");
-	await db.insert(accounts).values({
-		id: account_id,
-		profile_id: "prof_test_1",
-		platform: "github",
-		platform_user_id: "gh_test_1",
-		platform_username: "testuser",
-		access_token_encrypted: encrypted.value,
-		is_active: true,
-		last_fetched_at,
-		created_at: now,
-		updated_at: now,
-	});
-};
-
-const loadAccount = async (db: MediaDatabase, account_id: string) => {
-	const row = await db.select().from(accounts).where(eq(accounts.id, account_id)).get();
-	if (!row) throw new Error("test account not seeded");
-	return { ...row, user_id: "user_test_1" };
-};
-
-const getRateLimitRow = async (db: MediaDatabase, account_id: string) =>
-	db.select().from(rateLimits).where(eq(rateLimits.account_id, account_id)).get();
-
-const storedCommits = async (backend: Backend, account_id: string, owner: string, repo: string) => {
-	const result = store.github.commits(backend, account_id, owner, repo);
-	if (!result.ok) return null;
-	const latest = await result.value.store.get_latest();
-	return latest.ok ? latest.value.data : null;
-};
-
-const storedPRs = async (backend: Backend, account_id: string, owner: string, repo: string) => {
-	const result = store.github.prs(backend, account_id, owner, repo);
-	if (!result.ok) return null;
-	const latest = await result.value.store.get_latest();
-	return latest.ok ? latest.value.data : null;
-};
-
-const latestSyncState = async (backend: Backend, account_id: string): Promise<GitHubSyncState | null> => {
-	const result = store.github.meta(backend, account_id);
-	if (!result.ok) return null;
-	const latest = await result.value.store.get_latest();
-	return latest.ok ? (latest.value.data.sync_state ?? null) : null;
-};
-
-const callsTo = (calls: FakeCall[], substring: string): FakeCall[] => calls.filter((c) => c.path.includes(substring));
+import {
+	callsTo,
+	createFakeGitHub,
+	createTestDb,
+	failingBackend,
+	getRateLimitRow,
+	latestSyncState,
+	loadAccount,
+	make_commit,
+	make_pr,
+	makeCtx,
+	repoA,
+	repoB,
+	reset_at_epoch,
+	seedAccount,
+	storedCommits,
+	storedPRs,
+} from "./github-fake";
 
 // ============================================================================
 // Tests
@@ -474,7 +157,7 @@ describe("github sync quota (#163)", () => {
 		const ctx = makeCtx(db, backend, fake.provider);
 
 		const snapshot1 = await processAccount(ctx, await loadAccount(db, "acc1"));
-		expect(snapshot1).not.toBeNull();
+		expect(snapshot1.ok && snapshot1.value.status).toBe("synced");
 
 		const row1 = await getRateLimitRow(db, "acc1");
 		expect(row1?.remaining).toBe(900);
@@ -492,7 +175,7 @@ describe("github sync quota (#163)", () => {
 
 		const calls_before = fake.calls.length;
 		const snapshot2 = await processAccount(ctx, await loadAccount(db, "acc1"));
-		expect(snapshot2).toBeNull();
+		expect(snapshot2.ok && snapshot2.value).toEqual({ status: "skipped", reason: "rate_limited" });
 		expect(fake.calls.length).toBe(calls_before);
 	});
 
@@ -511,7 +194,7 @@ describe("github sync quota (#163)", () => {
 		const ctx = makeCtx(db, backend, fake.provider);
 
 		const snapshot = await processAccount(ctx, await loadAccount(db, "acc1"));
-		expect(snapshot).not.toBeNull();
+		expect(snapshot.ok && snapshot.value.status).toBe("synced");
 
 		const row = await getRateLimitRow(db, "acc1");
 		expect(row?.remaining).toBe(0);
@@ -524,7 +207,7 @@ describe("github sync quota (#163)", () => {
 
 		const calls_before = fake.calls.length;
 		const snapshot2 = await processAccount(ctx, await loadAccount(db, "acc1"));
-		expect(snapshot2).toBeNull();
+		expect(snapshot2.ok && snapshot2.value).toEqual({ status: "skipped", reason: "rate_limited" });
 		expect(fake.calls.length).toBe(calls_before);
 	});
 
@@ -542,7 +225,8 @@ describe("github sync quota (#163)", () => {
 		const ctx = makeCtx(db, backend, fake.provider);
 
 		const snapshot = await processAccount(ctx, await loadAccount(db, "acc1"));
-		expect(snapshot).toBeNull();
+		expect(snapshot.ok).toBe(false);
+		if (!snapshot.ok) expect(snapshot.error.retry_after_seconds).toBeGreaterThan(0);
 
 		const row = await getRateLimitRow(db, "acc1");
 		expect(row?.remaining).toBe(0);
@@ -564,12 +248,12 @@ describe("github sync quota (#163)", () => {
 		const ctx = makeCtx(db, backend, fake.provider);
 
 		const first = await processAccount(ctx, await loadAccount(db, "acc1"));
-		expect(first).not.toBeNull();
+		expect(first.ok && first.value.status).toBe("synced");
 		const calls_after_first = fake.calls.length;
 		expect(calls_after_first).toBeGreaterThan(0);
 
 		const second = await processAccount(ctx, await loadAccount(db, "acc1"));
-		expect(second).toBeNull();
+		expect(second.ok && second.value).toEqual({ status: "skipped", reason: "interval" });
 		expect(fake.calls.length).toBe(calls_after_first);
 
 		await db
@@ -577,7 +261,71 @@ describe("github sync quota (#163)", () => {
 			.set({ last_fetched_at: new Date(Date.now() - 31 * 60 * 1000).toISOString() })
 			.where(eq(accounts.id, "acc1"));
 		const third = await processAccount(ctx, await loadAccount(db, "acc1"));
-		expect(third).not.toBeNull();
+		expect(third.ok && third.value.status).toBe("synced");
 		expect(fake.calls.length).toBeGreaterThan(calls_after_first);
+	});
+});
+
+describe("github sync store errors are surfaced, never a cold sync", () => {
+	test("meta read failure: processGitHubAccount returns store_failed and makes zero GitHub calls", async () => {
+		const inner = create_memory_backend();
+		const fake = createFakeGitHub({
+			username: "testuser",
+			repos: [repoA()],
+			rate_limit: { limit: 5000, start_remaining: 4990, reset_at: reset_at_epoch() },
+		});
+		const first = await processGitHubAccount(inner, "acc1", "token", fake.provider);
+		expect(first.ok).toBe(true);
+
+		const backend = failingBackend(inner, { get_latest: (id) => id.endsWith("/meta") });
+		fake.calls.length = 0;
+		const second = await processGitHubAccount(backend, "acc1", "token", fake.provider);
+
+		expect(second.ok).toBe(false);
+		if (!second.ok) expect(second.error.kind).toBe("store_failed");
+		expect(fake.calls.length).toBe(0);
+		expect((await storedCommits(inner, "acc1", "testuser", "repo-a"))?.total_commits).toBe(2);
+	});
+
+	test("commit store read failure: no overwrite of history, sync_state not advanced for that repo", async () => {
+		const inner = create_memory_backend();
+		const repo_a = repoA();
+		const fake = createFakeGitHub({
+			username: "testuser",
+			repos: [repo_a, repoB()],
+			rate_limit: { limit: 5000, start_remaining: 4990, reset_at: reset_at_epoch() },
+		});
+		expect((await processGitHubAccount(inner, "acc1", "token", fake.provider)).ok).toBe(true);
+		const before = await latestSyncState(inner, "acc1");
+
+		repo_a.pushed_at = "2026-02-01T00:00:00Z";
+		repo_a.commits.push(
+			make_commit("dddddddddddddddddddddddddddddddddddddddd", new Date(Date.now() + 60_000).toISOString()),
+		);
+
+		const backend = failingBackend(inner, { get_latest: (id) => id.includes("/commits/testuser/repo-a") });
+		await Bun.sleep(10);
+		const second = await processGitHubAccount(backend, "acc1", "token", fake.provider);
+		expect(second.ok).toBe(true);
+		if (second.ok) expect(second.value.stats.repos_failed).toBe(1);
+
+		// History intact (the incremental fetch was NOT written over an unread store).
+		const commits = await storedCommits(inner, "acc1", "testuser", "repo-a");
+		expect(commits?.total_commits).toBe(2);
+		// repo-a keeps its old state, so the next healthy run refetches it.
+		const after = await latestSyncState(inner, "acc1");
+		expect(after?.repos["testuser/repo-a"]).toEqual(before?.repos["testuser/repo-a"]);
+	});
+
+	test("meta put failure: the account result is an error, not a silently empty version", async () => {
+		const backend = failingBackend(create_memory_backend(), { put: (id) => id.endsWith("/meta") });
+		const fake = createFakeGitHub({
+			username: "testuser",
+			repos: [repoA()],
+			rate_limit: { limit: 5000, start_remaining: 4990, reset_at: reset_at_epoch() },
+		});
+		const result = await processGitHubAccount(backend, "acc1", "token", fake.provider);
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.error.kind).toBe("store_failed");
 	});
 });

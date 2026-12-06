@@ -5,8 +5,6 @@ import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import type { AppContext } from "../bindings.js";
 import { cookieConfig } from "../utils/cookies.js";
-import { githubOAuthConfig } from "./v1/media/auth.js";
-import { oauth as mediaOAuth } from "./v1/media/oauth-helpers.js";
 
 const ALLOWED_REDIRECT_PATTERNS = [
 	/^https:\/\/[a-z0-9.-]+\.pages\.dev$/,
@@ -48,6 +46,7 @@ app.get("/login", async (c) => {
 	};
 
 	const result = oauth.createGitHubAuthUrl(oauth_env, {
+		redirect_uri: oauth.github_redirect_uris(config.api_url).login,
 		return_to: return_to && isAllowedRedirectUrl(return_to) ? return_to : undefined,
 	});
 
@@ -74,22 +73,6 @@ app.get("/callback/github", async (c) => {
 		return c.json({ error: "Invalid OAuth parameters" }, 400);
 	}
 
-	let decoded: Record<string, unknown>;
-	try {
-		const raw_state: unknown = JSON.parse(atob(state.replace(/-/g, "+").replace(/_/g, "/")));
-		decoded = raw_state as Record<string, unknown>;
-	} catch (error) {
-		c.get("log")?.warning("oauth state decode failed, returning 400", {
-			error: error instanceof Error ? error.message : String(error),
-		});
-		return c.json({ error: "Invalid OAuth state" }, 400);
-	}
-
-	if (decoded.profile_id) {
-		const handler = mediaOAuth.callback(githubOAuthConfig);
-		return handler(c);
-	}
-
 	const config = c.get("config");
 	const oauth_secrets = c.get("oauth_secrets");
 	const db = c.get("db");
@@ -104,7 +87,14 @@ app.get("/callback/github", async (c) => {
 		GITHUB_CLIENT_SECRET: oauth_secrets.github_client_secret,
 	};
 
-	const callback_result = await oauth.handleGitHubCallback(db, oauth_env, code, state, stored_state);
+	const callback_result = await oauth.handleGitHubCallback(
+		db,
+		oauth_env,
+		code,
+		state,
+		stored_state,
+		oauth.github_redirect_uris(config.api_url).login,
+	);
 	if (!callback_result.ok) return c.json({ error: "OAuth callback failed", detail: callback_result.error }, 500);
 
 	const { sessionId, user: callback_user } = callback_result.value;

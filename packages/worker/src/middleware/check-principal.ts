@@ -18,15 +18,25 @@ import { project as project_table, user as user_table } from "@devpad/schema";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { createMiddleware } from "hono/factory";
 import type { AppContext } from "../bindings.js";
-import { check_project_allowlist } from "../env-schema.js";
+import { check_media_profile_allowlist, check_project_allowlist } from "../env-schema.js";
 
 /** Test/dev convenience: the canonical devpad project is the only allowlisted name outside production/preview. */
 const DEV_TEST_PROJECTS: readonly string[] = ["devpad"];
+
+/** Test/dev convenience: mirrors production's single media profile. */
+const DEV_TEST_MEDIA_PROFILES: readonly string[] = ["public-timeline"];
 
 export const check_project_names = (environment: string): readonly string[] => {
 	if (environment === "production") return check_project_allowlist.production;
 	if (environment === "preview") return check_project_allowlist.preview;
 	if (environment === "test" || environment === "development") return DEV_TEST_PROJECTS;
+	return [];
+};
+
+export const check_media_profile_slugs = (environment: string): readonly string[] => {
+	if (environment === "production") return check_media_profile_allowlist.production;
+	if (environment === "preview") return check_media_profile_allowlist.preview;
+	if (environment === "test" || environment === "development") return DEV_TEST_MEDIA_PROFILES;
 	return [];
 };
 
@@ -135,6 +145,25 @@ export const CHECK_ROUTE_ALLOWLIST: readonly RegExp[] = CHECK_ROUTE_PATTERNS.map
 export const is_check_route_allowed = (path: string): boolean =>
 	CHECK_ROUTE_ALLOWLIST.some((regex) => regex.test(path));
 
+/* ─── Media (one allowlisted profile timeline, nothing else) ─────── */
+
+const MEDIA_PROFILE_TIMELINE = /^\/api\/v1\/profiles\/([^/]+)\/timeline\/?$/;
+const MEDIA_ROUTE = /^\/api\/(?:v1\/(?:profiles|connections|credentials|timeline)|auth\/platforms)(?:\/|$)/;
+
+export type CheckMediaDecision = "allow" | "not_found" | "not_media";
+
+/**
+ * The check principal reads exactly the allowlisted media profiles'
+ * timelines. Any other slug, and every other media route, is a 404 — a
+ * profile's existence is never leaked to the check verb.
+ */
+export const check_media_decision = (path: string, environment: string): CheckMediaDecision => {
+	const timeline = MEDIA_PROFILE_TIMELINE.exec(path);
+	const slug = timeline?.[1];
+	if (slug !== undefined) return check_media_profile_slugs(environment).includes(slug) ? "allow" : "not_found";
+	return MEDIA_ROUTE.test(path) ? "not_found" : "not_media";
+};
+
 /* ─── Middleware ─────────────────────────────────────────────────── */
 
 /**
@@ -148,6 +177,12 @@ export const checkPrincipalMiddleware = createMiddleware<AppContext>(async (c, n
 	if (c.req.method !== "GET" && c.req.method !== "HEAD") {
 		c.get("log")?.warning("check_principal_read_only", { path: c.req.path, method: c.req.method });
 		return c.json({ error: "check_principal_read_only" }, 403);
+	}
+	const media = check_media_decision(c.req.path, c.get("config").environment);
+	if (media === "allow") return next();
+	if (media === "not_found") {
+		c.get("log")?.warning("check_principal_media_denied", { path: c.req.path });
+		return c.json({ error: "not_found" }, 404);
 	}
 	if (!is_check_route_allowed(c.req.path)) {
 		c.get("log")?.warning("check_principal_route_denied", { path: c.req.path, method: c.req.method });

@@ -2,9 +2,15 @@ import {
 	accountId,
 	accounts,
 	errors,
+	type FilterItemType,
+	type NewProfileFilter,
 	type ProfileId,
+	type ProfileRepoVisibility,
+	type ProfileVisibility,
 	profileFilters,
 	profiles,
+	type SetRepoVisibilityInput,
+	type TimelineDate,
 	type UserId,
 } from "@devpad/schema/media";
 import { ok, type Result } from "@f0rbit/corpus";
@@ -13,7 +19,13 @@ import { requireAccountOwnership, requireProfileOwnership } from "../auth-owners
 import type { AppContext } from "../context";
 import type { Database } from "../db";
 import type { ServiceError } from "../route-helpers";
-import { generateProfileTimeline, type ProfileTimelineResult } from "../timeline";
+import {
+	generateProfileTimeline,
+	type GitHubRepoSummary,
+	loadGitHubRepoSummaries,
+	type ProfileTimelineResult,
+} from "../timeline";
+import { include_rows_for, type RepoRule, repo_visibility, same_repo } from "../timeline/visibility";
 import { uuid } from "../utils";
 
 type ProfileWithRelations = {
@@ -30,6 +42,7 @@ type ProfileWithRelations = {
 		filter_type: "include" | "exclude";
 		filter_key: string;
 		filter_value: string;
+		item_type: FilterItemType | null;
 	}>;
 };
 
@@ -47,6 +60,7 @@ type AddFilterInput = {
 	filter_type: "include" | "exclude";
 	filter_key: string;
 	filter_value: string;
+	item_type?: FilterItemType;
 };
 
 type FilterWithPlatform = {
@@ -56,6 +70,7 @@ type FilterWithPlatform = {
 	filter_type: "include" | "exclude";
 	filter_key: string;
 	filter_value: string;
+	item_type: FilterItemType | null;
 	created_at: string;
 };
 
@@ -92,6 +107,7 @@ const loadProfileWithRelations = async (
 		filter_type: f.filter_type,
 		filter_key: f.filter_key,
 		filter_value: f.filter_value,
+		item_type: f.item_type,
 	}));
 
 	return {
@@ -226,7 +242,10 @@ const remove = async (
 
 type TimelineQueryOptions = {
 	limit?: number;
-	before?: string;
+	/** Exclusive YYYY-MM-DD upper bound. */
+	before?: TimelineDate;
+	/** Inclusive YYYY-MM-DD lower bound. */
+	since?: TimelineDate;
 };
 
 const timeline = async (
@@ -235,7 +254,7 @@ const timeline = async (
 	slug: string,
 	options: TimelineQueryOptions,
 ): Promise<Result<ProfileTimelineResult, ServiceError>> => {
-	const { limit = 100, before } = options;
+	const { limit = 100, before, since } = options;
 
 	const profileData = await ctx.db
 		.select({ id: profiles.id, slug: profiles.slug, name: profiles.name, user_id: profiles.user_id })
@@ -253,6 +272,7 @@ const timeline = async (
 		profileId: profileData.id,
 		limit,
 		before,
+		since,
 	});
 
 	if (!result.ok) {
@@ -282,6 +302,7 @@ const filtersList = async (
 			filter_type: profileFilters.filter_type,
 			filter_key: profileFilters.filter_key,
 			filter_value: profileFilters.filter_value,
+			item_type: profileFilters.item_type,
 			created_at: profileFilters.created_at,
 		})
 		.from(profileFilters)
@@ -324,6 +345,7 @@ const filtersAdd = async (
 		filter_type: input.filter_type,
 		filter_key: input.filter_key,
 		filter_value: input.filter_value,
+		item_type: input.item_type ?? null,
 		created_at: now,
 		updated_at: now,
 	});
@@ -335,6 +357,7 @@ const filtersAdd = async (
 		filter_type: input.filter_type,
 		filter_key: input.filter_key,
 		filter_value: input.filter_value,
+		item_type: input.item_type ?? null,
 		created_at: now,
 	});
 };
@@ -363,6 +386,154 @@ const filtersRemove = async (
 	return ok(undefined);
 };
 
+// === Repo visibility (GitHub) ===
+
+const active_github_accounts = async (ctx: AppContext, profId: ProfileId): Promise<string[]> => {
+	const rows = await ctx.db
+		.select({ id: accounts.id })
+		.from(accounts)
+		.where(and(eq(accounts.profile_id, profId), eq(accounts.platform, "github"), eq(accounts.is_active, true)));
+	return rows.map((row) => row.id);
+};
+
+const repo_rules_for = async (ctx: AppContext, profId: ProfileId, account_id: string): Promise<RepoRule[]> =>
+	ctx.db
+		.select({
+			filter_type: profileFilters.filter_type,
+			filter_value: profileFilters.filter_value,
+			item_type: profileFilters.item_type,
+		})
+		.from(profileFilters)
+		.where(
+			and(
+				eq(profileFilters.profile_id, profId),
+				eq(profileFilters.account_id, account_id),
+				eq(profileFilters.filter_key, "repo"),
+			),
+		);
+
+const repo_entry = (summary: GitHubRepoSummary, rules: readonly RepoRule[]): ProfileRepoVisibility => {
+	const commits_visible = repo_visibility(rules, summary.full_name, "commit");
+	const prs_visible = repo_visibility(rules, summary.full_name, "pull_request");
+	return {
+		full_name: summary.full_name,
+		is_private: summary.is_private,
+		pushed_at: summary.pushed_at,
+		visible: commits_visible || prs_visible,
+		commits: { total: summary.commits, visible: commits_visible ? summary.commits : 0, enabled: commits_visible },
+		pull_requests: {
+			total: summary.pull_requests,
+			visible: prs_visible ? summary.pull_requests : 0,
+			enabled: prs_visible,
+		},
+	};
+};
+
+const merge_entries = (a: ProfileRepoVisibility, b: ProfileRepoVisibility): ProfileRepoVisibility => ({
+	full_name: a.full_name,
+	is_private: a.is_private || b.is_private,
+	pushed_at: (a.pushed_at ?? "") >= (b.pushed_at ?? "") ? a.pushed_at : b.pushed_at,
+	visible: a.visible || b.visible,
+	commits: {
+		total: a.commits.total + b.commits.total,
+		visible: a.commits.visible + b.commits.visible,
+		enabled: a.commits.enabled || b.commits.enabled,
+	},
+	pull_requests: {
+		total: a.pull_requests.total + b.pull_requests.total,
+		visible: a.pull_requests.visible + b.pull_requests.visible,
+		enabled: a.pull_requests.enabled || b.pull_requests.enabled,
+	},
+});
+
+const by_recent_push = (a: ProfileRepoVisibility, b: ProfileRepoVisibility): number =>
+	(b.pushed_at ?? "").localeCompare(a.pushed_at ?? "") || a.full_name.localeCompare(b.full_name);
+
+/** Every repo of the profile's GitHub accounts with per-type totals and what currently renders. */
+const visibilityGet = async (
+	ctx: AppContext,
+	uid: UserId,
+	profId: ProfileId,
+): Promise<Result<ProfileVisibility, ServiceError>> => {
+	const ownershipResult = await requireProfileOwnership(ctx.db, uid, profId);
+	if (!ownershipResult.ok) return ownershipResult;
+
+	const repos = new Map<string, ProfileRepoVisibility>();
+	for (const account_id of await active_github_accounts(ctx, profId)) {
+		const [summaries, rules] = await Promise.all([
+			loadGitHubRepoSummaries(ctx.backend, account_id),
+			repo_rules_for(ctx, profId, account_id),
+		]);
+		if (!summaries.ok) return summaries;
+
+		for (const summary of summaries.value) {
+			const entry = repo_entry(summary, rules);
+			const key = summary.full_name.toLowerCase();
+			const existing = repos.get(key);
+			repos.set(key, existing ? merge_entries(existing, entry) : entry);
+		}
+	}
+
+	return ok({ repos: [...repos.values()].toSorted(by_recent_push) });
+};
+
+/** Replaces the repo's include rows on every active GitHub account of the profile; exclude rows are left alone. */
+const visibilitySetRepo = async (
+	ctx: AppContext,
+	uid: UserId,
+	profId: ProfileId,
+	input: SetRepoVisibilityInput,
+): Promise<Result<SetRepoVisibilityInput, ServiceError>> => {
+	const ownershipResult = await requireProfileOwnership(ctx.db, uid, profId);
+	if (!ownershipResult.ok) return ownershipResult;
+
+	const account_ids = await active_github_accounts(ctx, profId);
+	if (account_ids.length === 0) return errors.notFound("account");
+
+	const rows = include_rows_for(input);
+	const now = new Date().toISOString();
+
+	for (const account_id of account_ids) {
+		const existing = await ctx.db
+			.select({ id: profileFilters.id, filter_value: profileFilters.filter_value })
+			.from(profileFilters)
+			.where(
+				and(
+					eq(profileFilters.profile_id, profId),
+					eq(profileFilters.account_id, account_id),
+					eq(profileFilters.filter_key, "repo"),
+					eq(profileFilters.filter_type, "include"),
+				),
+			);
+
+		for (const row of existing.filter((r) => same_repo(r.filter_value, input.repo))) {
+			await ctx.db.delete(profileFilters).where(eq(profileFilters.id, row.id));
+		}
+
+		const values = rows.map(
+			({ item_type }): NewProfileFilter => ({
+				id: uuid(),
+				profile_id: profId,
+				account_id,
+				filter_type: "include",
+				filter_key: "repo",
+				filter_value: input.repo,
+				item_type,
+				created_at: now,
+				updated_at: now,
+			}),
+		);
+		if (values.length > 0) await ctx.db.insert(profileFilters).values(values);
+	}
+
+	return ok({
+		repo: input.repo,
+		visible: input.visible,
+		commits: input.commits,
+		pull_requests: input.pull_requests,
+	});
+};
+
 export const profile = {
 	list,
 	create,
@@ -374,5 +545,9 @@ export const profile = {
 		list: filtersList,
 		add: filtersAdd,
 		delete: filtersRemove,
+	},
+	visibility: {
+		get: visibilityGet,
+		set_repo: visibilitySetRepo,
 	},
 };

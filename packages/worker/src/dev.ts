@@ -2,17 +2,29 @@ import { Database } from "bun:sqlite";
 import { createContext as createBlogContext } from "@devpad/core/services/blog";
 import { InMemoryDispatcher, NoopActionExecutor, process_task_event } from "@devpad/core/services/hooks";
 import { createMediaContext, defaultProviderFactory } from "@devpad/core/services/media";
+import { GitHubProvider } from "@devpad/core/services/media/platforms";
 import { create_memory_backend } from "@devpad/schema/blog";
 import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
 import type { AppConfig, OAuthSecrets } from "./bindings.js";
 import { dev_session_introspector } from "./lib/session-introspector.js";
 import { createApi } from "./index.js";
+import type { MediaOAuthProvider } from "./routes/v1/media/oauth-provider.js";
 
 export type BunServerOptions = {
 	database_file: string;
 	port?: number;
 	migration_paths?: string[];
+	/** Tests inject the in-memory media OAuth fake here (see `ApiOptions.media_oauth`). */
+	media_oauth?: MediaOAuthProvider;
+	/** Tests inject a fake GitHub REST `fetch` for media sync (the provider's octokit `request.fetch`). */
+	github_fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 };
+
+/** Lifts a plain fetch function to `typeof fetch` (bun's carries `preconnect`) for the octokit seam. */
+const as_fetch = (impl: NonNullable<BunServerOptions["github_fetch"]>): typeof fetch =>
+	Object.assign((input: string | URL | Request, init?: RequestInit) => impl(input, init), {
+		preconnect: fetch.preconnect,
+	});
 
 const DEFAULT_MIGRATION_PATHS = [
 	"./packages/schema/src/database/drizzle",
@@ -76,12 +88,15 @@ export function createBunApp(options: BunServerOptions) {
 		environment: config.environment,
 	});
 
-	const media_context = createMediaContext({
-		db,
-		backend: create_memory_backend(),
-		providerFactory: defaultProviderFactory,
-		encryptionKey: config.encryption_key,
-	});
+	const media_context = {
+		...createMediaContext({
+			db,
+			backend: create_memory_backend(),
+			providerFactory: defaultProviderFactory,
+			encryptionKey: config.encryption_key,
+		}),
+		...(options.github_fetch ? { gitHubProvider: new GitHubProvider({}, as_fetch(options.github_fetch)) } : {}),
+	};
 
 	// v2.4 (task A3.3) — no real Cloudflare Queue in the bun runtime; the
 	// consumer runs synchronously so integration tests observe hook
@@ -105,6 +120,7 @@ export function createBunApp(options: BunServerOptions) {
 		// runtime; the in-memory introspector is the dev/test Provider. Tests
 		// register sessions via the same `dev_session_introspector()` singleton.
 		session_introspector: dev_session_introspector(),
+		media_oauth: options.media_oauth,
 	});
 
 	const fetch = (request: Request) => app.fetch(request);

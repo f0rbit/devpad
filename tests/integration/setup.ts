@@ -10,6 +10,12 @@ import { ApiClient } from "@devpad/api";
 import { z } from "zod";
 import { dev_session_introspector } from "../../packages/worker/src/lib/session-introspector.js";
 import {
+	in_memory_media_oauth,
+	type MediaOAuthPlatform,
+	type MediaOAuthUser,
+} from "../../packages/worker/src/routes/v1/media/oauth-provider.js";
+import { github_rest_fake } from "../e2e/fixtures/media-github";
+import {
 	bun_file_test_db,
 	d1_test_db,
 	integration_target,
@@ -39,6 +45,35 @@ export const PIPELINES_STUB_TOKEN = "test-pipelines-token";
 // Unconditional: a developer .env may carry real orchestrator values that tests must never hit.
 process.env.PIPELINES_API_BASE = `http://127.0.0.1:${String(PIPELINES_STUB_PORT)}`;
 process.env.PIPELINES_TOKEN = PIPELINES_STUB_TOKEN;
+
+// ─── Media OAuth fake (task 1.4) ─────────────────────────────────
+//
+// Both targets resolve the same platform users: the bun target injects the
+// in-memory provider through `createBunApp({ media_oauth })`; the workerd
+// target runs the real HTTP provider against `workerd_outbound`'s fake
+// token/user endpoints below. Module scope for the same snapshot reason as
+// the pipelines env above; unconditional so a developer .env's real OAuth
+// app ids are never used by tests.
+export const MEDIA_OAUTH_FAKE_USERS: Record<MediaOAuthPlatform, MediaOAuthUser> = {
+	github: { id: "4242", username: "fake-gh" },
+	reddit: { id: "reddit-fake-1", username: "fake-reddit" },
+	twitter: { id: "twitter-fake-1", username: "fake-twitter" },
+};
+/** The code every fake rejects at the token exchange. */
+export const MEDIA_OAUTH_FAILING_CODE = "fail";
+/** The state-signing HKDF input on both targets, so tests can mint expired/foreign states. */
+export const MEDIA_OAUTH_TEST_ENCRYPTION_KEY = "integration-test-encryption-key";
+const MEDIA_OAUTH_TEST_SECRETS = {
+	ENCRYPTION_KEY: MEDIA_OAUTH_TEST_ENCRYPTION_KEY,
+	GITHUB_CLIENT_ID: "test-github-client-id",
+	GITHUB_CLIENT_SECRET: "test-github-client-secret",
+	REDDIT_CLIENT_ID: "test-reddit-client-id",
+	REDDIT_CLIENT_SECRET: "test-reddit-client-secret",
+	TWITTER_CLIENT_ID: "test-twitter-client-id",
+	TWITTER_CLIENT_SECRET: "test-twitter-client-secret",
+};
+for (const [name, value] of Object.entries(MEDIA_OAUTH_TEST_SECRETS)) process.env[name] = value;
+const media_oauth_fake = in_memory_media_oauth(MEDIA_OAUTH_FAKE_USERS);
 
 export type PipelinesUpstreamCall = {
 	method: string;
@@ -427,7 +462,11 @@ async function startHonoServer(): Promise<TestDb> {
 	const { createBunApp, migrateBunDb } = await import("../../packages/worker/src/dev.js");
 
 	migrateBunDb({ database_file: databaseFile, migration_paths: ["./packages/schema/src/database/drizzle"] });
-	const { fetch } = createBunApp({ database_file: databaseFile });
+	const { fetch } = createBunApp({
+		database_file: databaseFile,
+		media_oauth: media_oauth_fake,
+		github_fetch: github_rest_fake.fetch,
+	});
 
 	honoServer = Bun.serve({ port: SERVER_PORT, fetch });
 	return bun_file_test_db(databaseFile);
@@ -444,8 +483,44 @@ async function startHonoServer(): Promise<TestDb> {
 const WORKERD_PULSE_ORIGIN = "http://pulse.integration.invalid";
 const PIPELINES_STUB_ORIGIN = `http://127.0.0.1:${String(PIPELINES_STUB_PORT)}`;
 
+const MEDIA_OAUTH_TOKEN_URLS: Partial<Record<string, MediaOAuthPlatform>> = {
+	"https://github.com/login/oauth/access_token": "github",
+	"https://www.reddit.com/api/v1/access_token": "reddit",
+	"https://api.twitter.com/2/oauth2/token": "twitter",
+};
+
+/** The platforms' user endpoints, in their real wire shapes (the HTTP provider Zod-parses them). */
+const MEDIA_OAUTH_USER_BODIES: Partial<Record<string, unknown>> = {
+	"https://api.github.com/user": {
+		id: Number(MEDIA_OAUTH_FAKE_USERS.github.id),
+		login: MEDIA_OAUTH_FAKE_USERS.github.username,
+	},
+	"https://oauth.reddit.com/api/v1/me": {
+		id: MEDIA_OAUTH_FAKE_USERS.reddit.id,
+		name: MEDIA_OAUTH_FAKE_USERS.reddit.username,
+	},
+	"https://api.twitter.com/2/users/me": {
+		data: { id: MEDIA_OAUTH_FAKE_USERS.twitter.id, username: MEDIA_OAUTH_FAKE_USERS.twitter.username },
+	},
+};
+
+const fake_media_oauth_token = async (request: Request, platform: MediaOAuthPlatform): Promise<Response> => {
+	const code = new URLSearchParams(await request.text()).get("code");
+	if (code === MEDIA_OAUTH_FAILING_CODE) return Response.json({ error: "bad_verification_code" }, { status: 400 });
+	return Response.json({ access_token: `fake-${platform}-token`, token_type: "bearer", scope: "fake" });
+};
+
 const workerd_outbound = (request: Request): Response | Promise<Response> => {
-	const origin = new URL(request.url).origin;
+	const url = new URL(request.url);
+	const endpoint = `${url.origin}${url.pathname}`;
+	const token_platform = MEDIA_OAUTH_TOKEN_URLS[endpoint];
+	if (token_platform !== undefined && request.method === "POST") return fake_media_oauth_token(request, token_platform);
+	// Media sync for tokens a test registered with the GitHub REST fake (before the OAuth `/user` stub).
+	const github = github_rest_fake.handle(request);
+	if (github !== null) return github;
+	const user_body = MEDIA_OAUTH_USER_BODIES[endpoint];
+	if (user_body !== undefined) return Response.json(user_body);
+	const origin = url.origin;
 	// The pipelines stub stays a real Bun.serve: forward over the network.
 	if (origin === PIPELINES_STUB_ORIGIN) return fetch(request);
 	if (origin === WORKERD_PULSE_ORIGIN) {
@@ -480,6 +555,7 @@ async function start_workerd_server(): Promise<TestDb> {
 			PIPELINES_API_BASE: PIPELINES_STUB_ORIGIN,
 			PIPELINES_TOKEN: PIPELINES_STUB_TOKEN,
 			GITHUB_WEBHOOK_SECRET: "dev-github-webhook-secret",
+			...MEDIA_OAUTH_TEST_SECRETS,
 		},
 		outbound: workerd_outbound,
 		session_introspector: bridge_introspect,

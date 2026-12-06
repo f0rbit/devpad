@@ -21,7 +21,7 @@ import type { Database } from "../db";
 import { RedditProvider } from "../platforms/reddit";
 import type { ServiceError } from "../route-helpers";
 import { store } from "../storage";
-import { combineUserTimeline, gatherLatestSnapshots, processAccount } from "../sync";
+import { processAccount, regenerateUserTimeline } from "../sync";
 import { token } from "../token";
 import { parseSettingsMap, secrets, uuid } from "../utils";
 import { credential } from "./credentials";
@@ -55,6 +55,7 @@ type RefreshAllSuccess = {
 	message?: string;
 	succeeded: number;
 	failed: number;
+	skipped: number;
 	total: number;
 	github_accounts: number;
 	reddit_accounts: number;
@@ -131,9 +132,11 @@ const accountWithUserFieldsWithFetchedAt = {
 	last_fetched_at: accounts.last_fetched_at,
 } as const;
 
+// last_fetched_at is required: without it processAccount's fetch-interval gate
+// sees "never fetched" and refresh-all bypasses the GitHub 30-minute interval.
 const fetchActiveAccountsForUser = async (db: Database, userId: string): Promise<AccountWithUser[]> =>
 	db
-		.select(accountWithUserFields)
+		.select(accountWithUserFieldsWithFetchedAt)
 		.from(accounts)
 		.innerJoin(profiles, eq(accounts.profile_id, profiles.id))
 		.where(and(eq(profiles.user_id, userId), eq(accounts.is_active, true)));
@@ -311,13 +314,25 @@ type DeleteWithRegenResult = {
 	backgroundTask: (() => Promise<void>) | null;
 };
 
-const createTimelineRegenTask = (ctx: AppContext, uid: UserId): (() => Promise<void>) => {
-	return async () => {
-		const userAccounts = await fetchActiveAccountsForUser(ctx.db, uid);
-		const snapshots = await gatherLatestSnapshots(ctx.backend, userAccounts);
-		await combineUserTimeline(ctx.backend, uid, snapshots);
-	};
+// Every regen is a full recompute over the user's remaining active accounts
+// (the deleted account's row is already gone), so other platforms are kept.
+const regenerateTimeline = async (ctx: AppContext, user_id: string, trigger: string): Promise<boolean> => {
+	const result = await regenerateUserTimeline(ctx, user_id);
+	if (!result.ok) log.error("Timeline regeneration failed", { user_id, trigger, error: result.error });
+	return result.ok;
 };
+
+const runBackground =
+	(label: string, context: Record<string, unknown>, task: () => Promise<void>): BackgroundTask =>
+	async () => {
+		const result = await try_catch_async(task, (e) => String(e));
+		if (!result.ok) log.error(`${label} background task failed`, { ...context, error: result.error });
+	};
+
+const createTimelineRegenTask = (ctx: AppContext, uid: UserId): BackgroundTask =>
+	runBackground("Connection delete regen", { user_id: uid }, async () => {
+		await regenerateTimeline(ctx, uid, "connection_delete");
+	});
 
 const deleteConnectionWithTimelineRegen = async (
 	ctx: AppContext,
@@ -611,28 +626,20 @@ const lookupAccount = async (
 	return ok({ ...row, is_active: true });
 };
 
-const regenerateTimeline = async (ctx: AppContext, userId: string, userAccounts: AccountWithUser[]): Promise<void> => {
-	const snapshots = await gatherLatestSnapshots(ctx.backend, userAccounts);
-	await combineUserTimeline(ctx.backend, userId, snapshots);
-};
-
 const processGitHubRefresh = async (
 	ctx: AppContext,
 	account: AccountWithUser,
 	userId: string,
 ): Promise<RefreshSingleResult> => {
-	const backgroundTask: BackgroundTask = async () => {
-		try {
-			// Manual refresh bypasses the fetch interval (user intent); quota gates stay active.
-			const snapshot = await processAccount(ctx, account, { force: true });
-			if (snapshot) {
-				const allUserAccounts = await fetchActiveAccountsForUser(ctx.db, userId);
-				await regenerateTimeline(ctx, userId, allUserAccounts);
-			}
-		} catch (error) {
-			log.error("GitHub background task failed", { account_id: account.id, user_id: userId, error: String(error) });
+	const backgroundTask = runBackground("GitHub refresh", { account_id: account.id, user_id: userId }, async () => {
+		// Manual refresh bypasses the fetch interval (user intent); quota gates stay active.
+		const result = await processAccount(ctx, account, { force: true });
+		if (!result.ok) {
+			log.error("GitHub refresh failed", { account_id: account.id, error: result.error });
+			return;
 		}
-	};
+		if (result.value.status === "synced") await regenerateTimeline(ctx, userId, "github_refresh");
+	});
 
 	return {
 		result: ok({ status: "processing", message: "GitHub sync started in background", platform: "github" }),
@@ -640,53 +647,46 @@ const processGitHubRefresh = async (
 	};
 };
 
+// Reddit bypasses processAccount for its token-refresh retry; the Result is
+// still the only success signal.
+const syncRedditAccount = async (ctx: AppContext, account: AccountWithUser): Promise<boolean> => {
+	const tokenResult = await secrets.decrypt(account.access_token_encrypted, ctx.encryptionKey);
+	if (!tokenResult.ok) {
+		log.error("Reddit token decryption failed", { account_id: account.id });
+		return false;
+	}
+
+	const provider = new RedditProvider();
+	const first = await processRedditAccount(ctx.backend, account.id, tokenResult.value, provider, account);
+	if (first.ok) return true;
+	if (first.error.original_kind !== "auth_expired") {
+		log.error("Reddit refresh failed", { account_id: account.id, error: first.error });
+		return false;
+	}
+
+	log.info("Reddit token expired, attempting refresh", { account_id: account.id });
+	const refreshResult = await attemptRedditTokenRefresh(ctx, account);
+	if (!refreshResult.ok) {
+		log.error("Reddit token refresh failed", { account_id: account.id, error: refreshResult.error });
+		return false;
+	}
+
+	const retry = await processRedditAccount(ctx.backend, account.id, refreshResult.value, provider, account);
+	if (!retry.ok) log.error("Reddit refresh failed after token refresh", { account_id: account.id, error: retry.error });
+	return retry.ok;
+};
+
 const processRedditRefresh = async (
 	ctx: AppContext,
 	account: AccountWithUser,
 	userId: string,
 ): Promise<RefreshSingleResult> => {
-	const tokenResult = await pipe(secrets.decrypt(account.access_token_encrypted, ctx.encryptionKey))
-		.map_err(
-			(): RefreshError => ({
-				kind: "encryption_error",
-				operation: "decrypt",
-				message: "Failed to decrypt Reddit token",
-			}),
-		)
-		.result();
+	const tokenResult = await secrets.decrypt(account.access_token_encrypted, ctx.encryptionKey);
+	if (!tokenResult.ok) return { result: errors.encryptionError("decrypt", "Failed to decrypt Reddit token") };
 
-	if (!tokenResult.ok) {
-		return { result: { ok: false, error: tokenResult.error } };
-	}
-	let accessToken = tokenResult.value;
-
-	const backgroundTask: BackgroundTask = async () => {
-		try {
-			const provider = new RedditProvider();
-			let result = await processRedditAccount(ctx.backend, account.id, accessToken, provider, account);
-
-			if (!result.ok && result.error.original_kind === "auth_expired") {
-				log.info("Reddit token expired, attempting refresh", { account_id: account.id });
-
-				const refreshResult = await attemptRedditTokenRefresh(ctx, account);
-				if (refreshResult.ok) {
-					accessToken = refreshResult.value;
-					result = await processRedditAccount(ctx.backend, account.id, accessToken, provider, account);
-				} else {
-					log.error("Reddit token refresh failed", { account_id: account.id, error: refreshResult.error });
-				}
-			}
-
-			if (result.ok) {
-				const allUserAccounts = await fetchActiveAccountsForUser(ctx.db, userId);
-				await regenerateTimeline(ctx, userId, allUserAccounts);
-			} else {
-				log.error("Reddit refresh failed", { account_id: account.id, error: result.error });
-			}
-		} catch (error) {
-			log.error("Reddit background task failed", { account_id: account.id, user_id: userId, error: String(error) });
-		}
-	};
+	const backgroundTask = runBackground("Reddit refresh", { account_id: account.id, user_id: userId }, async () => {
+		if (await syncRedditAccount(ctx, account)) await regenerateTimeline(ctx, userId, "reddit_refresh");
+	});
 
 	return {
 		result: ok({ status: "processing", message: "Reddit sync started in background", platform: "reddit" }),
@@ -699,16 +699,15 @@ const processGenericRefresh = async (
 	account: AccountWithUser,
 	userId: string,
 ): Promise<RefreshSingleResult> => {
-	const snapshot = await processAccount(ctx, account);
-
-	if (snapshot) {
-		const allUserAccounts = await fetchActiveAccountsForUser(ctx.db, userId);
-		await regenerateTimeline(ctx, userId, allUserAccounts);
-
-		return { result: ok({ status: "refreshed", account_id: account.id }) };
+	const result = await processAccount(ctx, account);
+	if (!result.ok)
+		return { result: errors.apiError(502, result.error.message ?? `Refresh failed: ${result.error.kind}`) };
+	if (result.value.status === "skipped") {
+		return { result: ok({ status: "skipped", message: `Skipped: ${result.value.reason}` }) };
 	}
 
-	return { result: ok({ status: "skipped", message: "Rate limited or no changes" }) };
+	await regenerateTimeline(ctx, userId, "generic_refresh");
+	return { result: ok({ status: "refreshed", account_id: account.id }) };
 };
 
 const refreshSingleAccount = async (
@@ -738,6 +737,24 @@ const refreshSingleAccount = async (
 	);
 };
 
+type InlineTally = { succeeded: number; failed: number; skipped: number };
+
+const syncInline = async (ctx: AppContext, account: AccountWithUser): Promise<keyof InlineTally> => {
+	const result = await try_catch_async(
+		() => processAccount(ctx, account),
+		(e) => String(e),
+	);
+	if (!result.ok) {
+		log.error("Account refresh threw", { account_id: account.id, error: result.error });
+		return "failed";
+	}
+	if (!result.value.ok) {
+		log.error("Account refresh failed", { account_id: account.id, error: result.value.error });
+		return "failed";
+	}
+	return result.value.value.status === "synced" ? "succeeded" : "skipped";
+};
+
 const refreshAllAccounts = async (ctx: AppContext, userId: string): Promise<RefreshAllResult> => {
 	log.info("Refreshing all accounts", { user_id: userId });
 
@@ -745,106 +762,56 @@ const refreshAllAccounts = async (ctx: AppContext, userId: string): Promise<Refr
 
 	if (userAccounts.length === 0) {
 		return {
-			result: ok({ status: "completed", succeeded: 0, failed: 0, total: 0, github_accounts: 0, reddit_accounts: 0 }),
+			result: ok({
+				status: "completed",
+				succeeded: 0,
+				failed: 0,
+				skipped: 0,
+				total: 0,
+				github_accounts: 0,
+				reddit_accounts: 0,
+			}),
 			backgroundTasks: [],
 		};
 	}
 
 	const categorized = categorizeAccountsByPlatform(userAccounts);
-	const { github: githubAccounts, reddit: redditAccounts, other: otherAccounts } = categorized;
+	const { github: githubAccounts, reddit: redditAccounts } = categorized;
+	const inlineAccounts = [...categorized.twitter, ...categorized.other];
 
 	const backgroundTasks: BackgroundTask[] = [];
 
 	if (githubAccounts.length > 0) {
-		const githubTask: BackgroundTask = async () => {
-			let bgSucceeded = 0;
-
-			for (const account of githubAccounts) {
-				try {
-					const snapshot = await processAccount(ctx, account);
-					if (snapshot) bgSucceeded++;
-				} catch (e) {
-					log.error("GitHub account refresh failed", { account_id: account.id, error: String(e) });
+		backgroundTasks.push(
+			runBackground("GitHub refresh-all", { user_id: userId }, async () => {
+				let synced = 0;
+				for (const account of githubAccounts) {
+					if ((await syncInline(ctx, account)) === "succeeded") synced++;
 				}
-			}
-
-			if (shouldRegenerateTimeline(bgSucceeded)) {
-				await regenerateTimeline(ctx, userId, userAccounts);
-			}
-		};
-		backgroundTasks.push(githubTask);
+				if (shouldRegenerateTimeline(synced)) await regenerateTimeline(ctx, userId, "refresh_all_github");
+			}),
+		);
 	}
 
 	if (redditAccounts.length > 0) {
-		const redditTask: BackgroundTask = async () => {
-			let bgSucceeded = 0;
-
-			for (const account of redditAccounts) {
-				try {
-					const tokenResult = await pipe(secrets.decrypt(account.access_token_encrypted, ctx.encryptionKey))
-						.map_err(
-							(): RefreshError => ({
-								kind: "encryption_error",
-								operation: "decrypt",
-								message: "Failed to decrypt Reddit token",
-							}),
-						)
-						.result();
-
-					if (!tokenResult.ok) {
-						log.error("Reddit token decryption failed", { account_id: account.id });
-						continue;
-					}
-					let accessToken = tokenResult.value;
-
-					const provider = new RedditProvider();
-					let result = await processRedditAccount(ctx.backend, account.id, accessToken, provider, account);
-
-					if (!result.ok && result.error.original_kind === "auth_expired") {
-						log.info("Reddit token expired, attempting refresh", { account_id: account.id });
-
-						const refreshResult = await attemptRedditTokenRefresh(ctx, account);
-						if (refreshResult.ok) {
-							accessToken = refreshResult.value;
-							result = await processRedditAccount(ctx.backend, account.id, accessToken, provider, account);
-						} else {
-							log.error("Reddit token refresh failed", { account_id: account.id, error: refreshResult.error });
-						}
-					}
-
-					if (result.ok) bgSucceeded++;
-				} catch (e) {
-					log.error("Reddit account refresh failed", { account_id: account.id, error: String(e) });
+		backgroundTasks.push(
+			runBackground("Reddit refresh-all", { user_id: userId }, async () => {
+				let synced = 0;
+				for (const account of redditAccounts) {
+					if (await syncRedditAccount(ctx, account)) synced++;
 				}
-			}
-
-			if (shouldRegenerateTimeline(bgSucceeded)) {
-				await regenerateTimeline(ctx, userId, userAccounts);
-			}
-		};
-		backgroundTasks.push(redditTask);
-	}
-
-	let succeeded = 0;
-	let failed = 0;
-
-	for (const account of otherAccounts) {
-		const result = await try_catch_async(
-			() => processAccount(ctx, account),
-			(e) => {
-				log.error("Account refresh failed", { account_id: account.id, error: String(e) });
-				return e;
-			},
+				if (shouldRegenerateTimeline(synced)) await regenerateTimeline(ctx, userId, "refresh_all_reddit");
+			}),
 		);
-		if (result.ok && result.value) {
-			succeeded++;
-		} else if (!result.ok) {
-			failed++;
-		}
 	}
 
-	if (shouldRegenerateTimeline(succeeded)) {
-		await regenerateTimeline(ctx, userId, otherAccounts);
+	const tally: InlineTally = { succeeded: 0, failed: 0, skipped: 0 };
+	for (const account of inlineAccounts) {
+		tally[await syncInline(ctx, account)]++;
+	}
+
+	if (shouldRegenerateTimeline(tally.succeeded)) {
+		await regenerateTimeline(ctx, userId, "refresh_all_inline");
 	}
 
 	const hasBackgroundTasks = backgroundTasks.length > 0;
@@ -853,8 +820,9 @@ const refreshAllAccounts = async (ctx: AppContext, userId: string): Promise<Refr
 		result: ok({
 			status: hasBackgroundTasks ? "processing" : "completed",
 			message: hasBackgroundTasks ? "GitHub/Reddit accounts syncing in background" : undefined,
-			succeeded,
-			failed,
+			succeeded: tally.succeeded,
+			failed: tally.failed,
+			skipped: tally.skipped,
 			total: userAccounts.length,
 			github_accounts: githubAccounts.length,
 			reddit_accounts: redditAccounts.length,

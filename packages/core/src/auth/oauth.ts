@@ -45,8 +45,45 @@ export type OAuthState = {
 };
 
 export type OAuthParams = {
+	redirect_uri: string;
 	return_to?: string;
 };
+
+export type GitHubRedirectUris = { login: string; media: string };
+
+/**
+ * The ONE source of the GitHub `redirect_uri`s, for both login and media
+ * connect. Both always sit under `${api_url}/api/auth/` (the registered
+ * callback is widened to that prefix) and the host always comes from
+ * `api_url` — every environment uses its own host's OAuth App.
+ */
+export const github_redirect_uris = (api_url: string): GitHubRedirectUris => {
+	const base = api_url.replace(/\/+$/, "");
+	return {
+		login: `${base}/api/auth/callback/github`,
+		media: `${base}/api/auth/platforms/github/callback`,
+	};
+};
+
+export type GitHubTokenRequest = { url: string; init: RequestInit };
+
+/** The exact login token-exchange request; `redirect_uri` must equal the authorize URL's. */
+export const github_token_request = (env: OAuthEnv, code: string, redirect_uri: string): GitHubTokenRequest => ({
+	url: "https://github.com/login/oauth/access_token",
+	init: {
+		method: "POST",
+		headers: {
+			"Content-Type": "application/json",
+			Accept: "application/json",
+		},
+		body: JSON.stringify({
+			client_id: env.GITHUB_CLIENT_ID,
+			client_secret: env.GITHUB_CLIENT_SECRET,
+			code,
+			redirect_uri,
+		}),
+	},
+});
 
 const DecodedOAuthStateSchema = z.object({
 	csrf: z.string(),
@@ -68,12 +105,12 @@ export type OAuthCallbackResult = {
 	sessionId: string;
 };
 
-export function createGitHubAuthUrl(env: OAuthEnv, params?: OAuthParams): Result<OAuthState, OAuthError> {
+export function createGitHubAuthUrl(env: OAuthEnv, params: OAuthParams): Result<OAuthState, OAuthError> {
 	const csrf_state = crypto.randomUUID();
 
 	const state_data: DecodedOAuthState = {
 		csrf: csrf_state,
-		return_to: params?.return_to,
+		return_to: params.return_to,
 	};
 
 	const encoded_state = btoa(JSON.stringify(state_data)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -82,6 +119,7 @@ export function createGitHubAuthUrl(env: OAuthEnv, params?: OAuthParams): Result
 		client_id: env.GITHUB_CLIENT_ID,
 		scope: "user:email repo",
 		state: encoded_state,
+		redirect_uri: params.redirect_uri,
 	});
 
 	const url = `https://github.com/login/oauth/authorize?${url_params.toString()}`;
@@ -95,21 +133,14 @@ export async function handleGitHubCallback(
 	code: string,
 	state: string,
 	stored_state: string,
+	redirect_uri: string,
 ): Promise<Result<OAuthCallbackResult, OAuthError>> {
 	if (state !== stored_state) return err({ kind: "invalid_state" });
 
-	const token_response = await fetch("https://github.com/login/oauth/access_token", {
-		method: "POST",
-		headers: {
-			"Content-Type": "application/json",
-			Accept: "application/json",
-		},
-		body: JSON.stringify({
-			client_id: env.GITHUB_CLIENT_ID,
-			client_secret: env.GITHUB_CLIENT_SECRET,
-			code,
-		}),
-	}).catch((e: unknown) => (e instanceof Error ? e : new Error(String(e))));
+	const token_request = github_token_request(env, code, redirect_uri);
+	const token_response = await fetch(token_request.url, token_request.init).catch((e: unknown) =>
+		e instanceof Error ? e : new Error(String(e)),
+	);
 
 	if (token_response instanceof Error) return err({ kind: "github_error", message: token_response.message });
 

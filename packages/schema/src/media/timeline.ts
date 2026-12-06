@@ -124,6 +124,22 @@ export const TimelineSchema = z.object({
 	groups: z.array(DateGroupSchema),
 });
 
+export const TimelineDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Expected a YYYY-MM-DD date");
+
+export const ProfileTimelineMetaSchema = z.object({
+	profile_id: z.string(),
+	profile_slug: z.string(),
+	profile_name: z.string(),
+	generated_at: z.string().datetime(),
+	has_more: z.boolean(),
+	next_before: TimelineDateSchema.nullable(),
+});
+
+export const ProfileTimelineResponseSchema = z.object({
+	meta: ProfileTimelineMetaSchema,
+	data: z.object({ groups: z.array(DateGroupSchema) }),
+});
+
 export type TimelineType = z.infer<typeof TimelineTypeSchema>;
 export type CommitPayload = z.infer<typeof CommitPayloadSchema>;
 export type PostPayload = z.infer<typeof PostPayloadSchema>;
@@ -137,3 +153,6 @@ export type TimelineItem = z.infer<typeof TimelineItemSchema>;
 export type CommitGroup = z.infer<typeof CommitGroupSchema>;
 export type DateGroup = z.infer<typeof DateGroupSchema>;
 export type Timeline = z.infer<typeof TimelineSchema>;
+export type TimelineDate = z.infer<typeof TimelineDateSchema>;
+export type ProfileTimelineMeta = z.infer<typeof ProfileTimelineMetaSchema>;
+export type ProfileTimelineResponse = z.infer<typeof ProfileTimelineResponseSchema>;

@@ -20,6 +20,7 @@ const mapState = (s: ConnectionState): "active" | "inactive" | "error" => (s ===
 type Props = {
 	platform: Platform;
 	profileId: string;
+	profileSlug: string;
 	connection: ConnectionWithSettings | null;
 	onConnectionChange: () => void;
 };
@@ -71,6 +72,8 @@ function GitHubOAuthButton(props: { profileId: string }) {
 
 type ActiveConnectionSettingsProps = {
 	platform: Platform;
+	profileId: string;
+	profileSlug: string;
 	connection: ConnectionWithSettings;
 	onUpdate: () => void;
 };
@@ -79,11 +82,7 @@ function ActiveConnectionSettings(props: ActiveConnectionSettingsProps) {
 	return (
 		<Switch>
 			<Match when={props.platform === "github"}>
-				<GitHubSettings
-					accountId={props.connection.id}
-					settings={props.connection.settings as { hidden_repos?: string[] } | null}
-					onUpdate={props.onUpdate}
-				/>
+				<GitHubSettings profileId={props.profileId} profileSlug={props.profileSlug} />
 			</Match>
 			<Match when={props.platform === "bluesky"}>
 				<BlueskySettings
@@ -215,6 +214,8 @@ export default function PlatformCard(props: Props) {
 						<div class="platform-settings">
 							<ActiveConnectionSettings
 								platform={props.platform}
+								profileId={props.profileId}
+								profileSlug={props.profileSlug}
 								connection={connection}
 								onUpdate={props.onConnectionChange}
 							/>
