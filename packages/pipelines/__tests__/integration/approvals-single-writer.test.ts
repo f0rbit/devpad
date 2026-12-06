@@ -29,7 +29,6 @@ import { make_d1_approval_store } from "../../src/providers/approval-store";
 import {
 	build_test_auth_gate,
 	create_test_db,
-	make_async_faithful_do_router,
 	make_run_deps,
 	post_json,
 	seed_package,
@@ -43,6 +42,7 @@ import {
 	type RoutesDeps,
 	type TemplateResolver,
 } from "../../src/routes";
+import type { DoRouter } from "../../src/do-router";
 import { make_run_handler } from "../../src/run-do";
 
 const COMMIT_A = "a".repeat(40);
@@ -92,13 +92,13 @@ async function build_harness(): Promise<Harness> {
 		return { fetch: handler.handle, alarm: handler.fire_alarm };
 	});
 
-	const do_router = make_async_faithful_do_router({
+	const do_router: DoRouter = {
 		get(run_id: string) {
 			return {
 				fetch: (req: Request) => namespace.get(namespace.idFromName(run_id)).fetch(req),
 			};
 		},
-	});
+	};
 
 	const routes_deps: RoutesDeps = {
 		db,

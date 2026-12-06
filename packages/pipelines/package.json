@@ -13,7 +13,7 @@
 		"./run-do": "./src/run-do.ts"
 	},
 	"scripts": {
-		"test": "bun test",
+		"test": "bun test --path-ignore-patterns=\"**/__tests__/workerd/**\"",
 		"typecheck": "tsc --noEmit",
 		"clean": "rm -rf dist"
 	},

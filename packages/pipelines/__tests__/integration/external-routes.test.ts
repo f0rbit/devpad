@@ -22,7 +22,6 @@ import { eq } from "drizzle-orm";
 import {
 	build_test_auth_gate,
 	create_test_db,
-	make_async_faithful_do_router,
 	make_run_deps,
 	post_json,
 	seed_package,
@@ -30,7 +29,6 @@ import {
 	test_admin_headers,
 	test_human_headers,
 	TEST_SESSION_TOKEN,
-	type AsyncFaithfulDoRouter,
 	type TestSessionClaims,
 } from "./helpers";
 import {
@@ -40,6 +38,7 @@ import {
 	type ManifestProvider,
 	type LineageProvider,
 } from "../../src/routes";
+import type { DoRouter } from "../../src/do-router";
 import { make_run_handler } from "../../src/run-do";
 
 const COMMIT_A = "a".repeat(40);
@@ -55,13 +54,15 @@ const EXTERNAL_TARGET = {
 
 const EXTERNAL_PACKAGE_ID = "pipeline-package_ext";
 
+type CountingDoRouter = DoRouter & { readonly do_calls: { count: number } };
+
 type Harness = {
 	db: Database;
 	dispatcher: InMemoryDispatcher;
 	deps: ReturnType<typeof make_run_deps> & { dispatcher: InMemoryDispatcher };
 	app: ReturnType<typeof make_routes>;
 	namespace: InMemoryDurableObjectNamespace<{ deps: RunDeps }>;
-	do_router: AsyncFaithfulDoRouter;
+	do_router: CountingDoRouter;
 	fire_alarm: (run_id: string) => Promise<void>;
 };
 
@@ -99,17 +100,21 @@ async function build_harness(): Promise<Harness> {
 		return { fetch: handler.handle, alarm: handler.fire_alarm };
 	});
 
-	// Async-faithful DO router (#155): each DO fetch resolves on a later
-	// macrotask, so a fire-and-forget tick in `ingest_event` would return
-	// from the route before the DO ever ran — `do_stats.resolved <
-	// do_stats.started` and `tick` could not be "applied".
-	const do_router = make_async_faithful_do_router({
+	// Counts DO calls so tests can assert a tick was (or wasn't) attempted.
+	// Whether the tick is AWAITED is proven on the real runtime instead:
+	// packages/pipelines/__tests__/workerd/external-lifecycle.test.ts.
+	const do_calls = { count: 0 };
+	const do_router: CountingDoRouter = {
+		do_calls,
 		get(run_id: string) {
 			return {
-				fetch: (req: Request) => namespace.get(namespace.idFromName(run_id)).fetch(req),
+				fetch: (req: Request) => {
+					do_calls.count += 1;
+					return namespace.get(namespace.idFromName(run_id)).fetch(req);
+				},
 			};
 		},
-	});
+	};
 
 	const routes_deps: RoutesDeps = {
 		db,
@@ -303,11 +308,14 @@ describe("external mode — full CI acceptance flow over the routes", () => {
 });
 
 // #155 tick regression: `ingest_event` must AWAIT the DO tick and surface
-// its outcome in the response's `tick` field. With the async-faithful
-// router above, a fire-and-forget tick would resolve AFTER the route
-// responded — these assertions (immediate run-status reads, resolved ===
-// started, `tick: "applied"`) can only pass if the tick completed inside
-// the request.
+// its outcome in the response's `tick` field. The in-memory DO resolves
+// synchronously (and workerd's in-process DO still completes an un-awaited
+// call), so no test observes a stranded run directly; what IS asserted —
+// here and on the real runtime
+// (packages/pipelines/__tests__/workerd/external-lifecycle.test.ts) — is
+// that the response carries the DO's own outcome, which only an awaited
+// tick can produce, plus an immediate run-status read and whether a DO
+// call was attempted at all.
 describe("POST /runs/:id/events — tick is awaited and its outcome surfaced", () => {
 	let h: Harness;
 	beforeEach(async () => {
@@ -324,13 +332,13 @@ describe("POST /runs/:id/events — tick is awaited and its outcome surfaced", (
 
 	test("matching sha → tick applied; run is awaiting_approval BEFORE any polling", async () => {
 		const run_id = await create_run();
-		const started = h.do_router.do_stats.started;
+		const started = h.do_router.do_calls.count;
 
 		const staged = await post_event(h.app, run_id, valid_event());
 		expect(staged.status).toBe(201);
 		const value = staged.body.value as { event_id: string; duplicated: boolean; tick: string };
 		expect(value.tick).toBe("applied");
-		expect(h.do_router.do_stats.resolved).toBe(started + 1);
+		expect(h.do_router.do_calls.count).toBe(started + 1);
 
 		// No wait loop — the tick completed inside the request, so the run
 		// has already advanced by the time the response arrived.
@@ -340,7 +348,7 @@ describe("POST /runs/:id/events — tick is awaited and its outcome surfaced", (
 
 	test("wrong sha → tick noop:sha_mismatch; run still deploying, no extra DO call", async () => {
 		const run_id = await create_run();
-		const started = h.do_router.do_stats.started;
+		const started = h.do_router.do_calls.count;
 
 		const wrong = await post_event(
 			h.app,
@@ -349,7 +357,7 @@ describe("POST /runs/:id/events — tick is awaited and its outcome surfaced", (
 		);
 		expect(wrong.status).toBe(201);
 		expect((wrong.body.value as { tick: string }).tick).toBe("noop:sha_mismatch");
-		expect(h.do_router.do_stats.resolved).toBe(started + 1);
+		expect(h.do_router.do_calls.count).toBe(started + 1);
 
 		const row = await run_of(h.db, run_id);
 		expect(row.status).toBe("deploying");
@@ -357,7 +365,7 @@ describe("POST /runs/:id/events — tick is awaited and its outcome surfaced", (
 
 	test("informational kind → tick skipped:informational, zero DO calls", async () => {
 		const run_id = await create_run();
-		const started = h.do_router.do_stats.started;
+		const started = h.do_router.do_calls.count;
 
 		const res = await post_event(
 			h.app,
@@ -366,21 +374,21 @@ describe("POST /runs/:id/events — tick is awaited and its outcome surfaced", (
 		);
 		expect(res.status).toBe(201);
 		expect((res.body.value as { tick: string }).tick).toBe("skipped:informational");
-		expect(h.do_router.do_stats.started).toBe(started);
+		expect(h.do_router.do_calls.count).toBe(started);
 	});
 
 	test("idempotent replay → tick skipped:duplicated, no extra DO call", async () => {
 		const run_id = await create_run();
 		const first = await post_event(h.app, run_id, valid_event());
 		expect(first.status).toBe(201);
-		const started = h.do_router.do_stats.started;
+		const started = h.do_router.do_calls.count;
 
 		const replay = await post_event(h.app, run_id, valid_event());
 		expect(replay.status).toBe(200);
 		const value = replay.body.value as { duplicated: boolean; tick: string };
 		expect(value.duplicated).toBe(true);
 		expect(value.tick).toBe("skipped:duplicated");
-		expect(h.do_router.do_stats.started).toBe(started);
+		expect(h.do_router.do_calls.count).toBe(started);
 	});
 });
 

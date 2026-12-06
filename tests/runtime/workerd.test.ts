@@ -10,6 +10,11 @@ import { dispose_runtime_cache, HARNESS_TMP_PREFIXES, ROOT, start_fixture, start
 
 const harness_tmp_dirs = (prefix: string): string[] => readdirSync(tmpdir()).filter((name) => name.startsWith(prefix));
 
+// The system tmp dir is shared with every other harness run on the machine
+// (other worktrees, other agents), so leak checks compare against what was
+// here before — the same before/after shape the `run-` check already uses.
+const cache_dirs_before = harness_tmp_dirs(HARNESS_TMP_PREFIXES.cache);
+
 const workerd_pids = (): string[] => {
 	const proc = Bun.spawnSync(["pgrep", "-f", "workerd serve"]);
 	return proc.stdout
@@ -31,7 +36,7 @@ const health_schema_ok = (body: unknown): boolean =>
 
 afterAll(async () => {
 	await dispose_runtime_cache();
-	expect(harness_tmp_dirs(HARNESS_TMP_PREFIXES.cache)).toEqual([]);
+	expect(harness_tmp_dirs(HARNESS_TMP_PREFIXES.cache)).toEqual(cache_dirs_before);
 });
 
 describe("workerd harness", () => {

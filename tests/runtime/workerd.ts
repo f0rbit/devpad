@@ -56,6 +56,7 @@ export type HarnessError =
 	| { kind: "profile_incomplete"; worker: WorkerName; missing: string[]; mismatched: string[] }
 	| { kind: "override_unknown"; worker: WorkerName; names: string[] }
 	| { kind: "start_failed"; message: string }
+	| { kind: "fixture_build_failed"; script: string; message: string }
 	| { kind: "secret_seed_failed"; name: string; message: string };
 
 export type RecordedRequest = { method: string; url: string; body: string };
@@ -78,6 +79,8 @@ export type WorkerdHandle = {
 	outbound: () => readonly RecordedRequest[];
 	/** The persist directory backing D1/R2/DO/queues — gone after `dispose`. */
 	persist_dir: string;
+	/** Fetch a fixture Worker bound via `services` (by script file name) directly from bun. */
+	fetch_fixture: (script: string, path: string, init?: { method?: string; body?: string }) => Promise<FixtureResponse>;
 	dispose: () => Promise<void>;
 };
 
@@ -100,7 +103,16 @@ export type StartOptions = {
 	 * consumer side effects within seconds shorten it here.
 	 */
 	queue_batch_timeout_s?: number;
+	/**
+	 * Bind service bindings to a fixture Worker (`tests/runtime/fixtures/<script>`,
+	 * `.js` or bundled `.ts`) instead of `stub-upstreams.js`. Keyed by binding
+	 * name; the schema's entrypoint is kept. Drive the fixture with `fetch_fixture`.
+	 */
+	services?: Readonly<Partial<Record<string, string>>>;
 };
+
+/** Plain-data response from a fixture Worker (crosses the undici boundary as text). */
+export type FixtureResponse = { status: number; body: string };
 
 // ─── test profile ────────────────────────────────────────────────────
 
@@ -226,8 +238,12 @@ const run_wrangler = async (args: string[]): Promise<WranglerRun> => {
 const cached_dirs = new Map<string, Promise<Result<string, HarnessError>>>();
 
 /**
- * Run a wrangler step once per test process into a fresh tmp dir (removed on
- * `dispose_runtime_cache()` and, as a backstop, at process exit).
+ * Run a wrangler step once per test process into a fresh tmp dir. Removed by
+ * `dispose_runtime_cache()` — call it from every suite file's `afterAll`.
+ * The `process.once("exit")` registration below is a backstop for plain `bun`
+ * scripts ONLY: `bun test` exits without running `exit`/`beforeExit` handlers
+ * (verified on bun 1.4.4), so under the test runner an explicit dispose is the
+ * sole thing that frees these dirs.
  */
 const cached_wrangler_dir = (
 	key: string,
@@ -279,7 +295,74 @@ const main_upload_bundle = (): Promise<Result<string, HarnessError>> =>
 		(run) => ({ kind: "bundle_failed", worker: "main", exit_code: run.exit_code, output: run.output }),
 	);
 
-/** Remove the per-process cached dirs now (they are also removed on exit). */
+// ─── fixture Workers bound in place of stub-upstreams ───────────────
+
+type FixtureWorker = { name: string; script_path: string };
+
+export const fixture_worker_name = (script: string): string => `fixture-${script.replace(/\.[jt]s$/, "")}`;
+
+/**
+ * A `.ts` fixture is bundled once per process (Bun.build, `cloudflare:*`
+ * external, `source` condition so workspace imports resolve to src) into a
+ * cached dir; a `.js` fixture is loaded as-is.
+ */
+const fixture_script_path = (script: string): Promise<Result<string, HarnessError>> => {
+	const source = join(FIXTURES, script);
+	if (!existsSync(source)) {
+		return Promise.resolve(
+			err({ kind: "bundle_missing", worker: "fixture", path: source, hint: "fixture script not found" }),
+		);
+	}
+	if (!script.endsWith(".ts")) return Promise.resolve(ok(source));
+	const key = `fixture:${script}`;
+	const existing = cached_dirs.get(key);
+	if (existing !== undefined) return existing.then((dir) => (dir.ok ? ok(join(dir.value, "index.js")) : dir));
+	const created = (async (): Promise<Result<string, HarnessError>> => {
+		const dir = mkdtempSync(join(tmpdir(), CACHE_PREFIX));
+		process.once("exit", () => {
+			rmSync(dir, { recursive: true, force: true });
+		});
+		const built = await try_catch_async(
+			() =>
+				Bun.build({
+					entrypoints: [source],
+					outdir: dir,
+					naming: "index.js",
+					target: "browser",
+					format: "esm",
+					conditions: ["source"],
+					external: ["cloudflare:*"],
+				}),
+			describe_error,
+		);
+		const failure = !built.ok ? built.error : built.value.success ? null : built.value.logs.map(String).join("\n");
+		if (failure !== null) {
+			rmSync(dir, { recursive: true, force: true });
+			return err({ kind: "fixture_build_failed", script, message: failure });
+		}
+		return ok(dir);
+	})();
+	cached_dirs.set(key, created);
+	return created.then((dir) => (dir.ok ? ok(join(dir.value, "index.js")) : dir));
+};
+
+const resolve_fixture_workers = async (
+	services: Readonly<Partial<Record<string, string>>>,
+): Promise<Result<FixtureWorker[], HarnessError>> => {
+	const scripts = [...new Set(Object.values(services).filter((s): s is string => s !== undefined))];
+	const workers: FixtureWorker[] = [];
+	for (const script of scripts) {
+		const path = await fixture_script_path(script);
+		if (!path.ok) return path;
+		workers.push({ name: fixture_worker_name(script), script_path: path.value });
+	}
+	return ok(workers);
+};
+
+/**
+ * Remove the per-process cached dirs now. Under `bun test` this is the ONLY
+ * removal that runs (the at-exit registration is for plain `bun` scripts).
+ */
 export const dispose_runtime_cache = async (): Promise<void> => {
 	const entries = [...cached_dirs.values()];
 	cached_dirs.clear();
@@ -360,7 +443,11 @@ type BindingOptions = Pick<
 
 const SECRETS_STORE_ID = "workerd-harness-store";
 
-const to_worker_options = (entries: [string, ProfileBinding][], database_id: string): BindingOptions => {
+const to_worker_options = (
+	entries: [string, ProfileBinding][],
+	database_id: string,
+	service_workers: Readonly<Partial<Record<string, string>>> = {},
+): BindingOptions => {
 	const bindings: Record<string, string> = {};
 	const d1: Record<string, string> = {};
 	const r2: Record<string, string> = {};
@@ -374,7 +461,8 @@ const to_worker_options = (entries: [string, ProfileBinding][], database_id: str
 		if (binding.kind === "r2") r2[name] = binding.bucket;
 		if (binding.kind === "queue") queues[name] = binding.queue;
 		if (binding.kind === "do") durable_objects[name] = { className: binding.class_name, useSQLite: true };
-		if (binding.kind === "service") services[name] = { name: STUB_WORKER, entrypoint: binding.entrypoint };
+		if (binding.kind === "service")
+			services[name] = { name: service_workers[name] ?? STUB_WORKER, entrypoint: binding.entrypoint };
 		if (binding.kind === "secrets_store") secrets[name] = { store_id: SECRETS_STORE_ID, secret_name: name };
 	}
 	return {
@@ -492,6 +580,7 @@ type BootInput = {
 	secrets: [string, string][];
 	port?: number;
 	session_introspector?: (input: unknown) => Promise<unknown>;
+	fixtures?: FixtureWorker[];
 };
 
 type Booted = { mf: Miniflare; url: string; persist_dir: string };
@@ -567,10 +656,23 @@ const boot = async (input: BootInput): Promise<Result<Booted, HarnessError>> => 
 				{
 					name: STUB_WORKER,
 					modules: true,
+					// Module names are relative to modulesRoot (default: cwd) — pin
+					// it so the harness works from any cwd (e.g. packages/pipelines).
+					modulesRoot: FIXTURES,
 					scriptPath: join(FIXTURES, "stub-upstreams.js"),
 					compatibilityDate: input.target.compatibility_date,
 				},
 				...session_bridge_workers(input),
+				...(input.fixtures ?? []).map((fixture) => ({
+					name: fixture.name,
+					modulesRoot: dirname(fixture.script_path),
+					modules: [{ type: "ESModule" as const, path: fixture.script_path }],
+					compatibilityDate: input.target.compatibility_date,
+					compatibilityFlags: input.target.compatibility_flags,
+					// Fixtures get no network either: their outbound fetches are
+					// recorded and answered exactly like the Worker's own.
+					outboundService: input.recorder.handler,
+				})),
 			],
 		});
 		return mf;
@@ -619,7 +721,14 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 	}
 
 	const profile = options.worker === "main" ? main_profile(toml.value) : orchestrator_profile;
+	const services = options.services ?? {};
 	const resolved = resolve_bindings(specs_for(options.worker), profile);
+	// A `services` entry must name a service binding — a typo'd binding name
+	// would otherwise silently leave the stub in place.
+	for (const binding of Object.keys(services)) {
+		if (!resolved.entries.some(([name, entry]) => name === binding && entry.kind === "service"))
+			resolved.mismatched.push(`${binding} (services option: not a service binding)`);
+	}
 	if (resolved.missing.length > 0 || resolved.mismatched.length > 0) {
 		return err({
 			kind: "profile_incomplete",
@@ -652,11 +761,19 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 	if (!upload.ok) return upload;
 	const loaded = upload.value === null ? target : { ...target, script_path: join(upload.value, "_worker.js") };
 
+	const fixtures = await resolve_fixture_workers(services);
+	if (!fixtures.ok) return fixtures;
+	const service_workers = Object.fromEntries(
+		Object.entries(services).flatMap(([binding, script]) =>
+			script === undefined ? [] : [[binding, fixture_worker_name(script)]],
+		),
+	);
+
 	const recorder = make_recorder(options.outbound);
 	const booted = await boot({
 		target: loaded,
 		binding_options: with_session_bridge(
-			to_worker_options(entries, db.value.database_id),
+			to_worker_options(entries, db.value.database_id, service_workers),
 			options.session_introspector !== undefined,
 		),
 		template_dir: template.value,
@@ -664,6 +781,7 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 		secrets,
 		port: options.port,
 		session_introspector: options.session_introspector,
+		fixtures: fixtures.value,
 	});
 	if (!booted.ok) return booted;
 	const { mf, url, persist_dir } = booted.value;
@@ -680,11 +798,19 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 		drizzle: createD1Database(d1.value),
 		outbound: () => recorder.requests,
 		persist_dir,
+		fetch_fixture: async (script, path, init = {}) => {
+			const worker = await mf.getWorker(fixture_worker_name(script));
+			const res = await worker.fetch(new URL(path, harness_host("fixture")).href, {
+				method: init.method ?? "GET",
+				body: init.body,
+			});
+			return { status: res.status, body: await res.text() };
+		},
 		dispose: () => cleanup(mf, persist_dir),
 	});
 };
 
-export type FixtureHandle = Omit<WorkerdHandle, "d1" | "drizzle">;
+export type FixtureHandle = Omit<WorkerdHandle, "d1" | "drizzle" | "fetch_fixture">;
 
 /**
  * Boot a tiny fixture Worker script (tests/runtime/fixtures/) in the SAME
