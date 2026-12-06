@@ -1,116 +1,264 @@
+import { oauth as core_oauth } from "@devpad/core/auth";
 import type { Database, AppContext as MediaAppContext } from "@devpad/core/services/media";
 import { secrets, uuid } from "@devpad/core/services/media";
-import { createLogger } from "@devpad/core/utils/logger";
-import {
-	accounts,
-	apiKeys,
-	type BadRequestError,
-	errors,
-	type ParseError,
-	type Platform,
-	profiles,
-} from "@devpad/schema/media";
-import { err, type FetchError, ok, pipe, type Result, to_nullable, try_catch, try_catch_async } from "@f0rbit/corpus";
+import { accounts, profiles } from "@devpad/schema/media";
+import { err, ok, type Result, try_catch, try_catch_async } from "@f0rbit/corpus";
 import { and, eq, or } from "drizzle-orm";
 import type { Context } from "hono";
-import type { AppContext, OAuthSecrets } from "../../../bindings.js";
-import { getContext } from "./auth-context.js";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { z } from "zod";
+import type { AppContext, AuthUser, OAuthSecrets } from "../../../bindings.js";
+import {
+	http_media_oauth,
+	MEDIA_OAUTH_PLATFORMS,
+	type MediaOAuthPlatform,
+	type MediaOAuthProvider,
+	type MediaOAuthTokens,
+	type MediaOAuthUser,
+} from "./oauth-provider.js";
 
 type HonoContext = Context<AppContext>;
 
-export type OAuthStateBase = { user_id: string; profile_id: string; nonce: string };
-export type OAuthState<T extends Record<string, unknown> = Record<string, never>> = OAuthStateBase & T;
+/* ─── Signed state ───────────────────────────────────────────────── */
 
-export type TokenResponse = {
-	access_token: string;
-	refresh_token?: string;
-	expires_in?: number;
-	token_type: string;
-	scope: string;
+export const OAUTH_STATE_TTL_SECONDS = 60 * 10;
+export const OAUTH_NONCE_COOKIE = "media_oauth_nonce";
+export const OAUTH_NONCE_COOKIE_PATH = "/api/auth/platforms";
+const STATE_KEY_INFO = "media-oauth-state";
+
+const media_oauth_state_schema = z.object({
+	user_id: z.string().min(1),
+	profile_id: z.string().min(1),
+	platform: z.enum(MEDIA_OAUTH_PLATFORMS),
+	nonce: z.string().min(1),
+	exp: z.number().int(),
+	byo: z.boolean().optional(),
+	code_verifier: z.string().optional(),
+});
+
+export type MediaOAuthState = z.infer<typeof media_oauth_state_schema>;
+
+export type OAuthStateError =
+	| { kind: "missing_state" }
+	| { kind: "malformed_state" }
+	| { kind: "bad_signature" }
+	| { kind: "expired" }
+	| { kind: "platform_mismatch" }
+	| { kind: "missing_nonce" }
+	| { kind: "nonce_mismatch" }
+	| { kind: "key_unavailable"; message: string };
+
+const encoder = new TextEncoder();
+
+const base64url_encode = (bytes: Uint8Array): string =>
+	btoa(String.fromCharCode(...bytes))
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "");
+
+const base64url_decode = (text: string): Result<Uint8Array<ArrayBuffer>, OAuthStateError> =>
+	try_catch(
+		() => {
+			const padded = text.replace(/-/g, "+").replace(/_/g, "/");
+			const binary = atob(padded + "=".repeat((4 - (padded.length % 4)) % 4));
+			const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+			for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+			return bytes;
+		},
+		(): OAuthStateError => ({ kind: "malformed_state" }),
+	);
+
+/** HMAC-SHA256 key derived via HKDF from the existing ENCRYPTION_KEY — no new secret. */
+const derive_state_key = (encryption_key: string): Promise<Result<CryptoKey, OAuthStateError>> =>
+	try_catch_async(
+		async () => {
+			const base = await crypto.subtle.importKey("raw", encoder.encode(encryption_key), "HKDF", false, ["deriveKey"]);
+			return crypto.subtle.deriveKey(
+				{ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: encoder.encode(STATE_KEY_INFO) },
+				base,
+				{ name: "HMAC", hash: "SHA-256", length: 256 },
+				false,
+				["sign", "verify"],
+			);
+		},
+		(e: unknown): OAuthStateError => ({ kind: "key_unavailable", message: String(e) }),
+	);
+
+export const sign_oauth_state = async (
+	encryption_key: string,
+	payload: MediaOAuthState,
+): Promise<Result<string, OAuthStateError>> => {
+	const key = await derive_state_key(encryption_key);
+	if (!key.ok) return key;
+	const body = base64url_encode(encoder.encode(JSON.stringify(payload)));
+	const signature = await try_catch_async(
+		() => crypto.subtle.sign("HMAC", key.value, encoder.encode(body)),
+		(e: unknown): OAuthStateError => ({ kind: "key_unavailable", message: String(e) }),
+	);
+	if (!signature.ok) return signature;
+	return ok(`${body}.${base64url_encode(new Uint8Array(signature.value))}`);
 };
 
-export type DecodeStateError = BadRequestError | ParseError;
-export type TokenValidationError = BadRequestError;
-
-export type ValidatedTokens = {
-	access_token: string;
-	refresh_token?: string;
-	expires_in?: number;
-	token_type: string;
-	scope?: string;
+const constant_time_equal = (a: string, b: string): boolean => {
+	if (a.length !== b.length) return false;
+	let diff = 0;
+	for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+	return diff === 0;
 };
 
-export const decodeOAuthStateData = <T extends Record<string, unknown>>(
+const parse_state_body = (body: string): Result<MediaOAuthState, OAuthStateError> => {
+	const bytes = base64url_decode(body);
+	if (!bytes.ok) return bytes;
+	const parsed = try_catch(
+		() => media_oauth_state_schema.safeParse(JSON.parse(new TextDecoder().decode(bytes.value))),
+		(): OAuthStateError => ({ kind: "malformed_state" }),
+	);
+	if (!parsed.ok) return parsed;
+	if (!parsed.value.success) return err({ kind: "malformed_state" });
+	return ok(parsed.value.data);
+};
+
+export type VerifyStateInput = {
+	platform: MediaOAuthPlatform;
+	/** The nonce cookie's value — the state is only valid in the browser that started the connect. */
+	nonce: string | undefined;
+	now_ms: number;
+};
+
+export const verify_oauth_state = async (
+	encryption_key: string,
 	state: string | undefined,
-	requiredKeys: (keyof T)[] = [],
-): Result<OAuthState<T>, DecodeStateError> => {
-	if (!state) return errors.badRequest("Missing state parameter");
-
-	const base64Result = try_catch(
-		() => atob(state),
-		(): ParseError => ({ kind: "parse_error", message: "Invalid base64 in OAuth state" }),
+	input: VerifyStateInput,
+): Promise<Result<MediaOAuthState, OAuthStateError>> => {
+	if (!state) return err({ kind: "missing_state" });
+	const parts = state.split(".");
+	if (parts.length !== 2) return err({ kind: "malformed_state" });
+	const [body, signature_text] = parts;
+	const signature = base64url_decode(signature_text);
+	if (!signature.ok) return signature;
+	const key = await derive_state_key(encryption_key);
+	if (!key.ok) return key;
+	const valid = await try_catch_async(
+		() => crypto.subtle.verify("HMAC", key.value, signature.value, encoder.encode(body)),
+		(e: unknown): OAuthStateError => ({ kind: "key_unavailable", message: String(e) }),
 	);
-	if (!base64Result.ok) return base64Result;
+	if (!valid.ok) return valid;
+	if (!valid.value) return err({ kind: "bad_signature" });
 
-	const jsonResult = try_catch(
-		() => JSON.parse(base64Result.value) as unknown,
-		(): ParseError => ({ kind: "parse_error", message: "Invalid JSON in OAuth state" }),
-	);
-	if (!jsonResult.ok) return jsonResult;
-
-	const stateData = jsonResult.value as OAuthState<T>;
-
-	if (!stateData.user_id) return errors.badRequest("Missing user_id in OAuth state");
-	if (!stateData.profile_id) return errors.badRequest("Missing profile_id in OAuth state");
-
-	for (const key of requiredKeys) {
-		if (!stateData[key]) return errors.badRequest(`Missing required OAuth key: ${String(key)}`);
-	}
-
-	return ok(stateData);
+	const payload = parse_state_body(body);
+	if (!payload.ok) return payload;
+	if (payload.value.exp * 1000 <= input.now_ms) return err({ kind: "expired" });
+	if (payload.value.platform !== input.platform) return err({ kind: "platform_mismatch" });
+	if (!input.nonce) return err({ kind: "missing_nonce" });
+	if (!constant_time_equal(payload.value.nonce, input.nonce)) return err({ kind: "nonce_mismatch" });
+	return ok(payload.value);
 };
 
-export const calculateTokenExpiry = (expiresIn: number | undefined, now: Date = new Date()): string | null =>
-	expiresIn ? new Date(now.getTime() + expiresIn * 1000).toISOString() : null;
+const state_error_status = (error: OAuthStateError): 400 | 500 => (error.kind === "key_unavailable" ? 500 : 400);
 
-export const validateTokenResponse = (response: unknown): Result<ValidatedTokens, TokenValidationError> => {
-	if (typeof response !== "object" || response === null) {
-		return errors.badRequest("Missing access_token in OAuth response");
+/* ─── Redirects + URIs ───────────────────────────────────────────── */
+
+export const getFrontendUrl = (c: HonoContext): string => c.get("config").frontend_url || "http://localhost:4321";
+
+export const redirectWithError = (c: HonoContext, platform: MediaOAuthPlatform, error_code: string): Response =>
+	c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_${error_code}`);
+
+export const redirectWithSuccess = (c: HonoContext, platform: MediaOAuthPlatform): Response =>
+	c.redirect(`${getFrontendUrl(c)}/connections?success=${platform}`);
+
+/** The platform's callback on the api_url host; GitHub's comes from the shared `github_redirect_uris`. */
+export const media_redirect_uri = (api_url: string, platform: MediaOAuthPlatform): string =>
+	platform === "github"
+		? core_oauth.github_redirect_uris(api_url).media
+		: `${api_url.replace(/\/+$/, "")}/api/auth/platforms/${platform}/callback`;
+
+/* ─── Session + profile ──────────────────────────────────────────── */
+
+/** A live browser session only — API keys and check principals can never connect accounts. */
+const live_session_user = (c: HonoContext): AuthUser | null => {
+	const user = c.get("user");
+	if (!user || c.get("auth_channel") !== "user" || c.get("session") === null) return null;
+	return user;
+};
+
+const owned_profile_id = (db: Database, user_id: string, id_or_slug: string): Promise<Result<string | null, string>> =>
+	try_catch_async(
+		async () => {
+			const row = await db
+				.select({ id: profiles.id })
+				.from(profiles)
+				.where(and(eq(profiles.user_id, user_id), or(eq(profiles.id, id_or_slug), eq(profiles.slug, id_or_slug))))
+				.get();
+			return row?.id ?? null;
+		},
+		(e: unknown) => String(e),
+	);
+
+export type ConnectStart = { user_id: string; profile_id: string; ctx: MediaAppContext };
+
+const media_unavailable = (c: HonoContext): Response => c.json({ error: "media_unavailable" }, 503);
+
+/**
+ * Entry guard for every `/api/auth/platforms/<platform>` connect route:
+ * 401 without a live browser session (there is no `?key=` path any more),
+ * then the requested profile must belong to that session's user.
+ */
+export const begin_connect = async (
+	c: HonoContext,
+	platform: MediaOAuthPlatform,
+): Promise<Result<ConnectStart, Response>> => {
+	const user = live_session_user(c);
+	if (!user)
+		return err(c.json({ error: "unauthorized", message: "Connecting an account needs a browser session" }, 401));
+
+	const id_or_slug = c.req.query("profile_id") ?? c.req.query("profile");
+	if (!id_or_slug) return err(redirectWithError(c, platform, "no_profile"));
+
+	const ctx = c.get("mediaContext");
+	if (!ctx) return err(media_unavailable(c));
+	const profile = await owned_profile_id(ctx.db, user.id, id_or_slug);
+	if (!profile.ok) {
+		c.get("log")?.error("media_oauth_profile_lookup_failed", undefined, { platform, error: profile.error });
+		return err(redirectWithError(c, platform, "invalid_profile"));
 	}
+	if (profile.value === null) return err(redirectWithError(c, platform, "invalid_profile"));
+	return ok({ user_id: user.id, profile_id: profile.value, ctx });
+};
 
-	const obj = response as Record<string, unknown>;
+export type StateExtras = Pick<MediaOAuthState, "byo" | "code_verifier">;
 
-	if (typeof obj.access_token !== "string" || obj.access_token === "") {
-		return errors.badRequest("Missing access_token in OAuth response");
-	}
-
-	if (obj.token_type !== undefined && typeof obj.token_type !== "string") {
-		const token_type_display =
-			typeof obj.token_type === "number" || typeof obj.token_type === "boolean"
-				? String(obj.token_type)
-				: JSON.stringify(obj.token_type);
-		return errors.badRequest(`Invalid token_type: expected Bearer, got ${token_type_display}`);
-	}
-
-	const tokenType = (obj.token_type as string) || "Bearer";
-	const normalizedTokenType = tokenType.toLowerCase();
-	if (normalizedTokenType !== "bearer" && normalizedTokenType !== "mac") {
-		return errors.badRequest(`Invalid token_type: expected Bearer, got ${tokenType}`);
-	}
-
-	return ok({
-		access_token: obj.access_token,
-		refresh_token: typeof obj.refresh_token === "string" ? obj.refresh_token : undefined,
-		expires_in: typeof obj.expires_in === "number" ? obj.expires_in : undefined,
-		token_type: tokenType,
-		scope: typeof obj.scope === "string" ? obj.scope : undefined,
+/** Signs the state and sets its nonce cookie (HttpOnly, SameSite=Lax, host-only on api_url, 10 minutes). */
+export const issue_oauth_state = async (
+	c: HonoContext,
+	platform: MediaOAuthPlatform,
+	start: ConnectStart,
+	extras: StateExtras = {},
+): Promise<Result<string, Response>> => {
+	const nonce = crypto.randomUUID();
+	const config = c.get("config");
+	const signed = await sign_oauth_state(config.encryption_key, {
+		...extras,
+		user_id: start.user_id,
+		profile_id: start.profile_id,
+		platform,
+		nonce,
+		exp: Math.floor(Date.now() / 1000) + OAUTH_STATE_TTL_SECONDS,
 	});
+	if (!signed.ok) {
+		c.get("log")?.error("media_oauth_state_sign_failed", undefined, { platform, reason: signed.error.kind });
+		return err(c.json({ error: "oauth_state_unavailable" }, 500));
+	}
+	setCookie(c, OAUTH_NONCE_COOKIE, nonce, {
+		path: OAUTH_NONCE_COOKIE_PATH,
+		secure: config.environment !== "development",
+		httpOnly: true,
+		sameSite: "Lax",
+		maxAge: OAUTH_STATE_TTL_SECONDS,
+	});
+	return ok(signed.value);
 };
 
-export type OAuthUser = {
-	id: string;
-	username: string;
-};
+/* ─── Account upsert ─────────────────────────────────────────────── */
 
 export type OAuthError =
 	| { kind: "token_exchange_failed"; message: string }
@@ -118,436 +266,184 @@ export type OAuthError =
 	| { kind: "encryption_failed"; message: string }
 	| { kind: "db_error"; message: string };
 
-export type PlatformSecrets = { clientId: string | undefined; clientSecret: string | undefined };
+export const calculateTokenExpiry = (expires_in: number | undefined, now: Date = new Date()): string | null =>
+	expires_in ? new Date(now.getTime() + expires_in * 1000).toISOString() : null;
 
-export type OAuthCallbackConfig<TState extends Record<string, unknown> = Record<string, never>> = {
-	platform: Platform;
-	tokenUrl: string;
-	tokenAuthHeader: (clientId: string, clientSecret: string) => string;
-	tokenHeaders?: Record<string, string>;
-	tokenBody: (
-		code: string,
-		redirectUri: string,
-		state: OAuthState<TState>,
-		secrets: { clientId: string; clientSecret: string },
-	) => URLSearchParams;
-	fetchUser: (accessToken: string) => Promise<OAuthUser>;
-	getSecrets: (secrets: OAuthSecrets) => PlatformSecrets;
-	stateKeys?: (keyof TState)[];
-	resolveSecrets?: (
-		ctx: MediaAppContext,
-		state: OAuthState<TState>,
-		envSecrets: PlatformSecrets,
-	) => Promise<PlatformSecrets>;
-	onSuccess?: (ctx: MediaAppContext, state: OAuthState<TState>) => Promise<void>;
+type EncryptedTokens = { access: string; refresh: string | null };
+
+const encrypt_tokens = async (
+	tokens: MediaOAuthTokens,
+	encryption_key: string,
+): Promise<Result<EncryptedTokens, OAuthError>> => {
+	const access = await secrets.encrypt(tokens.access_token, encryption_key);
+	if (!access.ok) return err({ kind: "encryption_failed", message: "Failed to encrypt access token" });
+	if (!tokens.refresh_token) return ok({ access: access.value, refresh: null });
+	const refresh = await secrets.encrypt(tokens.refresh_token, encryption_key);
+	if (!refresh.ok) return err({ kind: "encryption_failed", message: "Failed to encrypt refresh token" });
+	return ok({ access: access.value, refresh: refresh.value });
 };
 
-export const getFrontendUrl = (c: HonoContext): string => c.get("config").frontend_url || "http://localhost:4321";
-
-export const validateOAuthQueryKey = async (
-	c: HonoContext,
-	ctx: MediaAppContext,
-	platform: string,
-): Promise<Result<string, Response>> => {
-	const apiKey = c.req.query("key");
-	if (!apiKey) {
-		return err(c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_no_auth`));
-	}
-
-	const keyHash = await secrets.key(apiKey);
-	const keyResult = await ctx.db
-		.select({ user_id: apiKeys.user_id })
-		.from(apiKeys)
-		.where(eq(apiKeys.key_hash, keyHash))
-		.get();
-
-	if (!keyResult) {
-		return err(c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_invalid_auth`));
-	}
-
-	return ok(keyResult.user_id);
-};
-
-export type OAuthKeyAndProfileResult = { user_id: string; profile_id: string };
-
-export const validateOAuthQueryKeyAndProfile = async (
-	c: HonoContext,
-	ctx: MediaAppContext,
-	platform: string,
-): Promise<Result<OAuthKeyAndProfileResult, Response>> => {
-	const profileIdOrSlug = c.req.query("profile_id") || c.req.query("profile");
-
-	const apiKey = c.req.query("key");
-	if (apiKey) {
-		if (!profileIdOrSlug) {
-			return err(c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_no_profile`));
-		}
-
-		const keyHash = await secrets.key(apiKey);
-		const keyResult = await ctx.db
-			.select({ user_id: apiKeys.user_id })
-			.from(apiKeys)
-			.where(eq(apiKeys.key_hash, keyHash))
-			.get();
-
-		if (!keyResult) {
-			return err(c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_invalid_auth`));
-		}
-
-		const profile = await ctx.db
-			.select({ id: profiles.id, user_id: profiles.user_id })
-			.from(profiles)
-			.where(
-				and(
-					eq(profiles.user_id, keyResult.user_id),
-					or(eq(profiles.id, profileIdOrSlug), eq(profiles.slug, profileIdOrSlug)),
-				),
-			)
-			.get();
-
-		if (!profile) {
-			return err(c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_invalid_profile`));
-		}
-
-		return ok({ user_id: keyResult.user_id, profile_id: profile.id });
-	}
-
-	const user = c.get("user");
-	const auth = user ? { user_id: user.id, name: user.name, email: null, image_url: null } : null;
-	if (auth?.user_id) {
-		if (!profileIdOrSlug) {
-			return err(c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_no_profile`));
-		}
-
-		const profile = await ctx.db
-			.select({ id: profiles.id, user_id: profiles.user_id })
-			.from(profiles)
-			.where(
-				and(
-					eq(profiles.user_id, auth.user_id),
-					or(eq(profiles.id, profileIdOrSlug), eq(profiles.slug, profileIdOrSlug)),
-				),
-			)
-			.get();
-
-		if (profile) {
-			return ok({ user_id: auth.user_id, profile_id: profile.id });
-		}
-
-		return err(c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_invalid_profile`));
-	}
-
-	return err(c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_no_auth`));
-};
-
-export const redirectWithError = (c: HonoContext, platform: Platform, errorCode: string): Response =>
-	c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_${errorCode}`);
-
-export const redirectWithSuccess = (c: HonoContext, platform: Platform): Response =>
-	c.redirect(`${getFrontendUrl(c)}/connections?success=${platform}`);
-
-export const encodeOAuthState = (userId: string, profileId: string, extra?: Record<string, unknown>): string => {
-	const stateData: OAuthState<Record<string, unknown>> = {
-		user_id: userId,
-		profile_id: profileId,
-		nonce: uuid(),
-		...extra,
-	};
-	return btoa(JSON.stringify(stateData));
-};
-
-export const decodeOAuthState = <T extends Record<string, unknown> = Record<string, never>>(
-	c: HonoContext,
-	state: string | undefined,
-	platform: Platform,
-	requiredKeys: (keyof T)[] = [],
-): Result<OAuthState<T>, Response> => {
-	const result = decodeOAuthStateData<T>(state, requiredKeys);
-
-	if (!result.ok) {
-		const isNoState = result.error.kind === "bad_request" && result.error.message === "Missing state parameter";
-		const errorCode = isNoState ? "no_state" : "invalid_state";
-		if (!isNoState) {
-			const log = createLogger(`oauth:${platform}`);
-			log.error("Invalid state parameter");
-		}
-		return err(redirectWithError(c, platform, errorCode));
-	}
-
-	return ok(result.value);
-};
-
-export type ValidatedOAuthRequest<TState extends Record<string, unknown>> = {
-	code: string;
-	stateData: OAuthState<TState>;
-	redirectUri: string;
-	clientId: string;
-	clientSecret: string;
-};
-
-export const validateOAuthRequest = async <TState extends Record<string, unknown>>(
-	c: HonoContext,
-	ctx: MediaAppContext,
-	config: OAuthCallbackConfig<TState>,
-): Promise<Result<ValidatedOAuthRequest<TState>, Response>> => {
-	const log = createLogger(`oauth:${config.platform}`);
-	const code = c.req.query("code");
-	const error = c.req.query("error");
-
-	if (error) {
-		log.error("Authorization denied:", error);
-		return err(redirectWithError(c, config.platform, "auth_denied"));
-	}
-
-	if (!code) {
-		return err(redirectWithError(c, config.platform, "no_code"));
-	}
-
-	const stateResult = decodeOAuthState<TState>(c, c.req.query("state"), config.platform, config.stateKeys);
-	if (!stateResult.ok) return err(stateResult.error);
-
-	const envSecrets = config.getSecrets(c.get("oauth_secrets"));
-	const { clientId, clientSecret } = config.resolveSecrets
-		? await config.resolveSecrets(ctx, stateResult.value, envSecrets)
-		: envSecrets;
-
-	const redirectUri = `${c.get("config").api_url || "http://localhost:8787"}/api/auth/platforms/${config.platform}/callback`;
-
-	if (!clientId || !clientSecret) {
-		return err(redirectWithError(c, config.platform, "not_configured"));
-	}
-
-	return ok({ code, stateData: stateResult.value, redirectUri, clientId, clientSecret });
-};
-
-const mapTokenExchangeError = (e: FetchError): OAuthError => ({
-	kind: "token_exchange_failed",
-	message: e.type === "http" ? `Token exchange failed: HTTP ${String(e.status)}` : String(e.cause),
-});
-
-export const exchangeCodeForTokens = <TState extends Record<string, unknown>>(
-	code: string,
-	redirectUri: string,
-	clientId: string,
-	clientSecret: string,
-	config: OAuthCallbackConfig<TState>,
-	stateData: OAuthState<TState>,
-): Promise<Result<TokenResponse, OAuthError>> =>
-	pipe
-		.fetch<TokenResponse, OAuthError>(
-			config.tokenUrl,
-			{
-				method: "POST",
-				headers: {
-					"Content-Type": "application/x-www-form-urlencoded",
-					Authorization: config.tokenAuthHeader(clientId, clientSecret),
-					...config.tokenHeaders,
-				},
-				body: config.tokenBody(code, redirectUri, stateData, { clientId, clientSecret }),
-			},
-			mapTokenExchangeError,
-		)
-		.result();
-
-export const fetchOAuthUserProfile = async <TState extends Record<string, unknown>>(
-	accessToken: string,
-	config: OAuthCallbackConfig<TState>,
-): Promise<Result<OAuthUser, OAuthError>> =>
-	try_catch_async(
-		() => config.fetchUser(accessToken),
-		(e): OAuthError => ({ kind: "user_fetch_failed", message: String(e) }),
-	);
-
-type EncryptedTokens = {
-	encryptedAccessToken: string;
-	encryptedRefreshToken: string | null;
-};
-
-export const encryptTokens = (
-	tokens: TokenResponse,
-	encryptionKey: string,
-): Promise<Result<EncryptedTokens, OAuthError>> =>
-	pipe(secrets.encrypt(tokens.access_token, encryptionKey))
-		.map_err((): OAuthError => ({ kind: "encryption_failed", message: "Failed to encrypt access token" }))
-		.flat_map(async (encryptedAccessToken) => {
-			const encryptedRefreshToken = tokens.refresh_token
-				? to_nullable(await secrets.encrypt(tokens.refresh_token, encryptionKey))
-				: null;
-			return ok({ encryptedAccessToken, encryptedRefreshToken });
-		})
-		.result();
-
-export const upsertOAuthAccount = (
+export const upsertOAuthAccount = async (
 	db: Database,
-	encryptionKey: string,
-	profileId: string,
-	platform: Platform,
-	user: OAuthUser,
-	tokens: TokenResponse,
-): Promise<Result<string, OAuthError>> =>
-	pipe(encryptTokens(tokens, encryptionKey))
-		.flat_map(async ({ encryptedAccessToken, encryptedRefreshToken }) => {
-			const nowDate = new Date();
-			const now = nowDate.toISOString();
-			const tokenExpiresAt = calculateTokenExpiry(tokens.expires_in, nowDate);
-
+	encryption_key: string,
+	profile_id: string,
+	platform: MediaOAuthPlatform,
+	user: MediaOAuthUser,
+	tokens: MediaOAuthTokens,
+): Promise<Result<string, OAuthError>> => {
+	const encrypted = await encrypt_tokens(tokens, encryption_key);
+	if (!encrypted.ok) return encrypted;
+	const now_date = new Date();
+	const now = now_date.toISOString();
+	const token_fields = {
+		access_token_encrypted: encrypted.value.access,
+		refresh_token_encrypted: encrypted.value.refresh,
+		token_expires_at: calculateTokenExpiry(tokens.expires_in, now_date),
+		is_active: true,
+		updated_at: now,
+	};
+	return try_catch_async(
+		async () => {
 			const existing = await db
-				.select()
+				.select({ id: accounts.id })
 				.from(accounts)
 				.where(
 					and(
-						eq(accounts.profile_id, profileId),
+						eq(accounts.profile_id, profile_id),
 						eq(accounts.platform, platform),
 						eq(accounts.platform_user_id, user.id),
 					),
 				)
 				.get();
-
 			if (existing) {
-				return updateExistingAccount(db, existing.id, encryptedAccessToken, encryptedRefreshToken, tokenExpiresAt, now);
+				await db.update(accounts).set(token_fields).where(eq(accounts.id, existing.id));
+				return existing.id;
 			}
-
-			return createNewAccount(
-				db,
-				profileId,
+			const account_id = uuid();
+			await db.insert(accounts).values({
+				...token_fields,
+				id: account_id,
+				profile_id,
 				platform,
-				user,
-				encryptedAccessToken,
-				encryptedRefreshToken,
-				tokenExpiresAt,
-				now,
-			);
-		})
-		.result();
-
-const updateExistingAccount = async (
-	db: Database,
-	accountId: string,
-	encryptedAccessToken: string,
-	encryptedRefreshToken: string | null,
-	tokenExpiresAt: string | null,
-	now: string,
-): Promise<Result<string, OAuthError>> => {
-	await db
-		.update(accounts)
-		.set({
-			access_token_encrypted: encryptedAccessToken,
-			refresh_token_encrypted: encryptedRefreshToken,
-			token_expires_at: tokenExpiresAt,
-			is_active: true,
-			updated_at: now,
-		})
-		.where(eq(accounts.id, accountId));
-
-	return ok(accountId);
+				platform_user_id: user.id,
+				platform_username: user.username,
+				created_at: now,
+			});
+			return account_id;
+		},
+		(e: unknown): OAuthError => ({ kind: "db_error", message: String(e) }),
+	);
 };
 
-const createNewAccount = async (
-	db: Database,
-	profileId: string,
-	platform: Platform,
-	user: OAuthUser,
-	encryptedAccessToken: string,
-	encryptedRefreshToken: string | null,
-	tokenExpiresAt: string | null,
-	now: string,
-): Promise<Result<string, OAuthError>> => {
-	const accountId = uuid();
+/* ─── Callback ───────────────────────────────────────────────────── */
 
-	await db.insert(accounts).values({
-		id: accountId,
-		profile_id: profileId,
+export type PlatformSecrets = { clientId: string | undefined; clientSecret: string | undefined };
+
+export type OAuthCallbackConfig = {
+	platform: MediaOAuthPlatform;
+	getSecrets: (secrets: OAuthSecrets) => PlatformSecrets;
+	resolveSecrets?: (
+		ctx: MediaAppContext,
+		state: MediaOAuthState,
+		env_secrets: PlatformSecrets,
+	) => Promise<PlatformSecrets>;
+	onSuccess?: (ctx: MediaAppContext, state: MediaOAuthState) => Promise<void>;
+	requires_code_verifier?: boolean;
+};
+
+const media_oauth_provider = (c: HonoContext): MediaOAuthProvider => c.get("media_oauth") ?? http_media_oauth();
+
+/**
+ * Rejects (400) unless signature, expiry, platform and nonce cookie all
+ * match, then (403) unless the LIVE session's user is the state's user and
+ * still owns the state's profile. Only then is the code exchanged.
+ */
+export const createOAuthCallback = (config: OAuthCallbackConfig) => async (c: HonoContext) => {
+	const { platform } = config;
+	const log = c.get("log");
+	const nonce = getCookie(c, OAUTH_NONCE_COOKIE);
+	deleteCookie(c, OAUTH_NONCE_COOKIE, { path: OAUTH_NONCE_COOKIE_PATH });
+
+	const denied = c.req.query("error");
+	if (denied) {
+		log?.warning("media_oauth_denied", { platform, error: denied });
+		return redirectWithError(c, platform, "auth_denied");
+	}
+	const code = c.req.query("code");
+	if (!code) return redirectWithError(c, platform, "no_code");
+
+	const app_config = c.get("config");
+	const state = await verify_oauth_state(app_config.encryption_key, c.req.query("state"), {
 		platform,
-		platform_user_id: user.id,
-		platform_username: user.username,
-		access_token_encrypted: encryptedAccessToken,
-		refresh_token_encrypted: encryptedRefreshToken,
-		token_expires_at: tokenExpiresAt,
-		is_active: true,
-		created_at: now,
-		updated_at: now,
+		nonce,
+		now_ms: Date.now(),
 	});
+	if (!state.ok) {
+		log?.warning("media_oauth_state_rejected", { platform, reason: state.error.kind });
+		return c.json({ error: `${platform}_invalid_state`, reason: state.error.kind }, state_error_status(state.error));
+	}
+	if (config.requires_code_verifier && !state.value.code_verifier) {
+		log?.warning("media_oauth_state_rejected", { platform, reason: "missing_code_verifier" });
+		return c.json({ error: `${platform}_invalid_state`, reason: "missing_code_verifier" }, 400);
+	}
 
-	return ok(accountId);
-};
+	const user = live_session_user(c);
+	if (!user || user.id !== state.value.user_id) {
+		log?.warning("media_oauth_session_mismatch", { platform, has_session: user !== null });
+		return c.json({ error: `${platform}_session_mismatch` }, 403);
+	}
 
-type OAuthCallbackError = OAuthError & { errorCode: string };
+	const ctx = c.get("mediaContext");
+	if (!ctx) return media_unavailable(c);
+	const profile = await owned_profile_id(ctx.db, user.id, state.value.profile_id);
+	if (!profile.ok) {
+		log?.error("media_oauth_profile_lookup_failed", undefined, { platform, error: profile.error });
+		return redirectWithError(c, platform, "save_failed");
+	}
+	if (profile.value !== state.value.profile_id) {
+		log?.warning("media_oauth_profile_not_owned", { platform });
+		return c.json({ error: `${platform}_profile_forbidden` }, 403);
+	}
 
-const toCallbackError = (error: OAuthError, errorCode: string): OAuthCallbackError => ({ ...error, errorCode });
+	const env_secrets = config.getSecrets(c.get("oauth_secrets"));
+	const { clientId, clientSecret } = config.resolveSecrets
+		? await config.resolveSecrets(ctx, state.value, env_secrets)
+		: env_secrets;
+	if (!clientId || !clientSecret) return redirectWithError(c, platform, "not_configured");
 
-export const createOAuthCallback = <TState extends Record<string, unknown> = Record<string, never>>(
-	config: OAuthCallbackConfig<TState>,
-) => {
-	return async (c: HonoContext) => {
-		const ctx = getContext(c);
+	const provider = media_oauth_provider(c);
+	const tokens = await provider.exchange_code({
+		platform,
+		code,
+		redirect_uri: media_redirect_uri(app_config.api_url, platform),
+		client_id: clientId,
+		client_secret: clientSecret,
+		code_verifier: state.value.code_verifier,
+	});
+	if (!tokens.ok) {
+		log?.error("media_oauth_token_exchange_failed", undefined, { platform, message: tokens.error.message });
+		return redirectWithError(c, platform, "token_failed");
+	}
 
-		const log = createLogger(`oauth:${config.platform}`);
-		const validation = await validateOAuthRequest(c, ctx, config);
-		if (!validation.ok) return validation.error;
+	const platform_user = await provider.fetch_user(platform, tokens.value.access_token);
+	if (!platform_user.ok) {
+		log?.error("media_oauth_user_fetch_failed", undefined, { platform, message: platform_user.error.message });
+		return redirectWithError(c, platform, "user_failed");
+	}
 
-		const { code, stateData, redirectUri, clientId, clientSecret } = validation.value;
+	const saved = await upsertOAuthAccount(
+		ctx.db,
+		ctx.encryptionKey,
+		state.value.profile_id,
+		platform,
+		platform_user.value,
+		tokens.value,
+	);
+	if (!saved.ok) {
+		log?.error("media_oauth_save_failed", undefined, { platform, kind: saved.error.kind });
+		return redirectWithError(c, platform, "save_failed");
+	}
 
-		const result = await pipe(exchangeCodeForTokens(code, redirectUri, clientId, clientSecret, config, stateData))
-			.map_err((e) => toCallbackError(e, "token_failed"))
-			.tap_err((e) => {
-				log.error("Token exchange failed:", e.message);
-			})
-			.flat_map((tokens) =>
-				pipe(fetchOAuthUserProfile(tokens.access_token, config))
-					.map_err((e) => toCallbackError(e, "user_failed"))
-					.map((user) => ({ tokens, user }))
-					.result(),
-			)
-			.tap_err((e) => {
-				log.error("Failed to get user info:", e.message);
-			})
-			.flat_map(({ tokens, user }) =>
-				pipe(upsertOAuthAccount(ctx.db, ctx.encryptionKey, stateData.profile_id, config.platform, user, tokens))
-					.map_err((e) => toCallbackError(e, "save_failed"))
-					.result(),
-			)
-			.tap_err((e) => {
-				log.error("Failed to save account:", e.message);
-			})
-			.result();
-
-		if (!result.ok) {
-			return redirectWithError(c, config.platform, result.error.errorCode);
-		}
-
-		if (config.onSuccess) {
-			await config.onSuccess(ctx, stateData);
-		}
-
-		return redirectWithSuccess(c, config.platform);
-	};
-};
-
-export const oauth = {
-	encode: encodeOAuthState,
-	decode: decodeOAuthState,
-	validate: validateOAuthRequest,
-	exchange: exchangeCodeForTokens,
-	callback: createOAuthCallback,
-	upsert: upsertOAuthAccount,
-	url: getFrontendUrl,
-	redirect: {
-		error: redirectWithError,
-		success: redirectWithSuccess,
-	},
-	state: {
-		decode: decodeOAuthStateData,
-	},
-	token: {
-		validate: validateTokenResponse,
-		expiry: calculateTokenExpiry,
-		encrypt: encryptTokens,
-	},
-	user: {
-		fetch: fetchOAuthUserProfile,
-	},
-	query: {
-		key: validateOAuthQueryKey,
-		profile: validateOAuthQueryKeyAndProfile,
-	},
+	if (config.onSuccess) await config.onSuccess(ctx, state.value);
+	return redirectWithSuccess(c, platform);
 };

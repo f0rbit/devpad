@@ -6,6 +6,7 @@ import type { Backend } from "@f0rbit/corpus";
 import type { Pulse } from "@f0rbit/pulse-client";
 import type { PulseLog } from "./lib/log.js";
 import type { ProjectScope } from "./middleware/scope-guard.js";
+import type { MediaOAuthProvider } from "./routes/v1/media/oauth-provider.js";
 import type { AuthUser, Bindings } from "@devpad/schema/bindings";
 import type { Database } from "@devpad/schema/database/types";
 import type { z } from "zod";
@@ -67,6 +68,10 @@ export type AppVariables = {
 	// dev/test path (`dev.ts`), which never has real `c.env` bindings. The
 	// real Workers runtime falls through to `c.env.DOCS_CORPUS_BUCKET`.
 	docsBackend?: Backend;
+	// media OAuth token-exchange seam — set only when `ApiOptions.media_oauth`
+	// is injected (bun dev/test); the callback falls back to the HTTP
+	// implementation (`http_media_oauth()`) when undefined.
+	media_oauth?: MediaOAuthProvider;
 };
 
 export type AppContext = {

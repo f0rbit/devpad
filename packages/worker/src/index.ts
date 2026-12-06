@@ -41,6 +41,7 @@ import blogRoutes from "./routes/v1/blog/index.js";
 import v1Routes from "./routes/v1/index.js";
 import { authRoutes as mediaAuthRoutes } from "./routes/v1/media/auth.js";
 import mediaRoutes from "./routes/v1/media/index.js";
+import type { MediaOAuthProvider } from "./routes/v1/media/oauth-provider.js";
 import { cookieConfig } from "./utils/cookies.js";
 
 export type ApiOptions = {
@@ -66,6 +67,12 @@ export type ApiOptions = {
 	 * binding is resolved per request instead.
 	 */
 	session_introspector?: SessionIntrospector;
+	/**
+	 * Media OAuth token exchange + user fetch, injected the same way as
+	 * `dispatch` (an in-memory fake in tests, so the network guard holds).
+	 * Undefined in the real Workers runtime → the HTTP implementation.
+	 */
+	media_oauth?: MediaOAuthProvider;
 };
 
 type AstroHandler = {
@@ -227,6 +234,14 @@ export const createApi = (options?: ApiOptions) => {
 		if (backend) c.set("docsBackend", backend);
 		await next();
 	});
+
+	if (options?.media_oauth) {
+		const injected_media_oauth = options.media_oauth;
+		app.use("*", async (c, next) => {
+			c.set("media_oauth", injected_media_oauth);
+			await next();
+		});
+	}
 
 	app.use("*", createAuthMiddleware({ session_introspector: options?.session_introspector }));
 	// phase 3 (task 3.4a) — deny-by-default enforcement for the check

@@ -7,11 +7,14 @@ import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/b
 import type { AppConfig, OAuthSecrets } from "./bindings.js";
 import { dev_session_introspector } from "./lib/session-introspector.js";
 import { createApi } from "./index.js";
+import type { MediaOAuthProvider } from "./routes/v1/media/oauth-provider.js";
 
 export type BunServerOptions = {
 	database_file: string;
 	port?: number;
 	migration_paths?: string[];
+	/** Tests inject the in-memory media OAuth fake here (see `ApiOptions.media_oauth`). */
+	media_oauth?: MediaOAuthProvider;
 };
 
 const DEFAULT_MIGRATION_PATHS = [
@@ -105,6 +108,7 @@ export function createBunApp(options: BunServerOptions) {
 		// runtime; the in-memory introspector is the dev/test Provider. Tests
 		// register sessions via the same `dev_session_introspector()` singleton.
 		session_introspector: dev_session_introspector(),
+		media_oauth: options.media_oauth,
 	});
 
 	const fetch = (request: Request) => app.fetch(request);
