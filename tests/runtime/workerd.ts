@@ -150,12 +150,15 @@ const harness_host = (name: string) => `http://${name}.harness.invalid`;
  */
 export const HARNESS_ORIGINS = { pulse: harness_host("pulse"), pipelines: harness_host("pipelines") } as const;
 
+/** The main profile's `API_URL` var — what `serverApiOrigin` yields inside the booted Worker. */
+export const HARNESS_API_URL = "http://127.0.0.1";
+
 /** Test-only constants (plan: "Miniflare test profile"). Not secrets. */
 const STUB_SECRET = "workerd-harness-test-secret";
 
 const main_profile = (toml: WranglerConfig): Profile => ({
 	ENVIRONMENT: { kind: "var", value: "production" },
-	API_URL: { kind: "var", value: "http://127.0.0.1" },
+	API_URL: { kind: "var", value: HARNESS_API_URL },
 	FRONTEND_URL: { kind: "var", value: "http://127.0.0.1" },
 	PULSE_API_BASE: { kind: "var", value: harness_host("pulse") },
 	DEVPAD_PROJECT_ID: { kind: "var", value: "project_workerd_harness" },

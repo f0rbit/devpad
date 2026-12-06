@@ -49,7 +49,14 @@ import {
 	E2E_USER_ID,
 } from "../e2e/fixtures/pipeline-ids";
 import { seed_pipeline_fixtures } from "../e2e/fixtures/pipelines";
-import { dispose_runtime_cache, HARNESS_ORIGINS, ROOT, start_workerd, type WorkerdHandle } from "../runtime/workerd";
+import {
+	dispose_runtime_cache,
+	HARNESS_API_URL,
+	HARNESS_ORIGINS,
+	ROOT,
+	start_workerd,
+	type WorkerdHandle,
+} from "../runtime/workerd";
 import { d1_test_db, set_test_db, with_test_db } from "../shared/test-db";
 
 const SETUP_TIMEOUT_MS = 180_000;
@@ -107,6 +114,8 @@ type Context = {
 	only?: readonly string[];
 	/** testids that MUST appear on the rendered page, per template. */
 	require?: Readonly<Partial<Record<string, readonly string[]>>>;
+	/** Literal substrings that MUST appear in the rendered HTML, per template. */
+	contains?: Readonly<Partial<Record<string, readonly string[]>>>;
 	/** testids that must NOT appear on any page rendered from this context. */
 	forbid?: readonly string[];
 };
@@ -214,6 +223,10 @@ const contexts_for = (seeded: Seeded): Context[] => {
 				"/connections": ["media-visibility-panel"],
 				"/timeline": ["media-timeline-group", "media-timeline-load-older"],
 			},
+			// The connect buttons start OAuth on the API host's mounted route (the nonce cookie + GitHub callback live there), never the media host.
+			contains: {
+				"/connections": [`data-connect-url="${HARNESS_API_URL}/api/auth/platforms/twitter?profile_id=`],
+			},
 		},
 	];
 };
@@ -292,7 +305,12 @@ const render = async (url: string): Promise<Result<Rendered, string>> => {
 const has_testid = (body: string, testid: string): boolean => body.includes(`data-testid="${testid}"`);
 
 /** Every problem with one rendered document (empty = pass). */
-const document_problems = (page: Rendered, required: readonly string[], forbidden: readonly string[]): string[] => {
+const document_problems = (
+	page: Rendered,
+	required: readonly string[],
+	forbidden: readonly string[],
+	contained: readonly string[],
+): string[] => {
 	const problems: string[] = [];
 	if (!page.body.includes("</html>"))
 		problems.push(
@@ -301,6 +319,7 @@ const document_problems = (page: Rendered, required: readonly string[], forbidde
 	for (const testid of ["island-error", "render-error", ...forbidden])
 		if (has_testid(page.body, testid)) problems.push(`renders data-testid="${testid}"`);
 	for (const testid of required) if (!has_testid(page.body, testid)) problems.push(`missing data-testid="${testid}"`);
+	for (const text of contained) if (!page.body.includes(text)) problems.push(`missing ${JSON.stringify(text)}`);
 	return problems;
 };
 
@@ -322,6 +341,7 @@ const check_page = async (
 	const expected_status = EXPECTED_STATUS[`${app}:${template.template}`] ?? 200;
 	const required = planned.context.require?.[template.template] ?? [];
 	const forbidden = planned.context.forbid ?? [];
+	const contained = planned.context.contains?.[template.template] ?? [];
 	let url = `${origin}${planned.path}`;
 	for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
 		rendered_urls[app].push(url);
@@ -341,7 +361,7 @@ const check_page = async (
 		}
 		const want = hop === 0 ? expected_status : 200;
 		const problems = page.status === want ? [] : [`status ${String(page.status)}, expected ${String(want)}`];
-		problems.push(...document_problems(page, hop === 0 ? required : [], forbidden));
+		problems.push(...document_problems(page, hop === 0 ? required : [], forbidden, hop === 0 ? contained : []));
 		return problems.map((problem) => `${label}: ${problem}`);
 	}
 	return [`${url}: more than ${String(MAX_REDIRECT_HOPS)} redirect hops`];
