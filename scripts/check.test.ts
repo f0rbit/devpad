@@ -8,7 +8,8 @@
  */
 import { describe, expect, test } from "bun:test";
 import { CHECK_SESSION_SCOPE, type cloudflare_observability_output } from "@devpad/schema/contracts";
-import { run_checks, resolve_since, type CheckRow } from "./check";
+import type { ProfileTimelineResponse } from "@devpad/schema/media";
+import { assess_media_timeline, run_checks, resolve_since, type CheckRow } from "./check";
 import type { RouteFile } from "./page-routes";
 import type { FetchFn } from "./smoke";
 
@@ -40,6 +41,37 @@ const healthy_pages = {
 /** Two tasks the API reports — matching the two SSR-rendered canvas nodes above. */
 const TWO_TASKS = [{ id: "task_1" }, { id: "task_2" }];
 
+const timeline_meta = {
+	profile_id: "profile_1",
+	profile_slug: "public-timeline",
+	profile_name: "Public timeline",
+	generated_at: "2026-12-05T00:00:00.000Z",
+	has_more: false,
+	next_before: null,
+};
+
+/** No account connected yet (prod before Phase 2): valid, zero groups. */
+const empty_timeline = { meta: timeline_meta, data: { groups: [] } } satisfies ProfileTimelineResponse;
+
+const commit = (id: string, timestamp: string) => ({
+	id,
+	platform: "github" as const,
+	type: "commit" as const,
+	timestamp,
+	title: `commit ${id}`,
+	url: `https://github.com/f0rbit/devpad/commit/${id}`,
+	payload: {
+		type: "commit" as const,
+		sha: id,
+		message: `commit ${id}`,
+		repo: "f0rbit/devpad",
+		branch: "main",
+		additions: 1,
+		deletions: 0,
+		files_changed: 1,
+	},
+});
+
 type Call = { method: string; url: string; headers: Headers; init?: RequestInit };
 
 const respond = (status: number, body: unknown, type = "application/json"): Response =>
@@ -56,6 +88,7 @@ const build_fetch = (options: {
 	packages_status?: number;
 	blog?: number;
 	media?: number;
+	media_timeline?: { status: number; body: unknown };
 }) => {
 	const calls: Call[] = [];
 	const do_fetch: FetchFn = (input, init) => {
@@ -71,6 +104,14 @@ const build_fetch = (options: {
 		if (method === "GET" && url.host === "main.example" && url.pathname === "/api/v1/tasks") {
 			const status = options.tasks_status ?? 200;
 			return Promise.resolve(respond(status, status === 200 ? (options.tasks ?? TWO_TASKS) : { error: "not_found" }));
+		}
+		if (
+			method === "GET" &&
+			url.host === "main.example" &&
+			url.pathname === "/api/v1/profiles/public-timeline/timeline"
+		) {
+			const result = options.media_timeline ?? { status: 200, body: empty_timeline };
+			return Promise.resolve(respond(result.status, result.body));
 		}
 		if (
 			method === "GET" &&
@@ -126,8 +167,10 @@ const base_input = {
 	environment: "production" as const,
 	since: "2026-12-05T00:00:00.000Z",
 	allowlist: ["devpad"],
+	media_profile_allowlist: ["public-timeline"],
 	page_files: base_page_files,
 	session_token: SESSION,
+	now: new Date("2026-12-05T12:00:00.000Z"),
 };
 
 const rows_of = async (
@@ -325,6 +368,85 @@ describe("run_checks", () => {
 		const failed = failures(rows);
 		expect(failed.some((row) => row.probe.includes("unauth cancel"))).toBe(true);
 		expect(failed.some((row) => row.probe.includes("check-session write"))).toBe(true);
+	});
+});
+
+describe("media profile timeline probe", () => {
+	const now = new Date("2026-12-05T12:00:00.000Z");
+	const probe = "media profile public-timeline timeline";
+	const assess = (status: number, body: unknown): CheckRow[] =>
+		assess_media_timeline({ slug: "public-timeline", status, body, now });
+
+	test("passes on an empty-but-valid timeline (no account connected yet)", () => {
+		const rows = assess(200, empty_timeline);
+		expect(failures(rows)).toStrictEqual([]);
+		expect(rows.find((row) => row.info === true)?.detail).toBe("0 group(s), no items yet");
+	});
+
+	test("reports group count and newest item age (across commit groups) as info", () => {
+		const body = {
+			meta: timeline_meta,
+			data: {
+				groups: [
+					{
+						date: "2026-12-05",
+						items: [
+							{
+								type: "commit_group",
+								repo: "f0rbit/devpad",
+								branch: "main",
+								date: "2026-12-05",
+								commits: [commit("a", "2026-12-05T09:00:00.000Z"), commit("b", "2026-12-05T06:00:00.000Z")],
+							},
+						],
+					},
+					{ date: "2026-12-01", items: [commit("c", "2026-12-01T00:00:00.000Z")] },
+				],
+			},
+		};
+		const rows = assess(200, body);
+		expect(failures(rows)).toStrictEqual([]);
+		expect(rows.find((row) => row.info === true)?.detail).toBe("2 group(s), newest item 3h old");
+	});
+
+	test("fails on the legacy { groups } Timeline shape", () => {
+		const legacy = { user_id: "user_1", generated_at: "2026-12-05T00:00:00.000Z", groups: [] };
+		const rows = assess(200, legacy);
+		expect(failures(rows)[0]?.detail).toContain("does not match ProfileTimelineResponse");
+	});
+
+	test.each([500, 404, 403, 401])("HTTP %d is fatal", (status) => {
+		const rows = assess(status, { error: "x" });
+		expect(failures(rows)).toStrictEqual([{ probe, ok: false, detail: `expected 200, got HTTP ${String(status)}` }]);
+	});
+
+	test("run_checks reads the allowlisted slug with the Session header and limit=5", async () => {
+		const { calls, do_fetch } = build_fetch({ pages: healthy_pages });
+		const rows = await run_checks({ ...base_input, fetch: do_fetch });
+		expect(failures(rows)).toStrictEqual([]);
+		const call = calls.find((entry) => entry.url.includes("/api/v1/profiles/public-timeline/timeline"));
+		expect(call?.url).toBe(`${BASE}/api/v1/profiles/public-timeline/timeline?limit=5`);
+		expect(call?.headers.get("Authorization")).toBe(`Session ${SESSION}`);
+	});
+
+	test("run_checks fails when the deployed route denies the check principal", async () => {
+		const rows = await rows_of({}, { pages: healthy_pages, media_timeline: { status: 404, body: { error: "x" } } });
+		expect(failures(rows).find((row) => row.probe === probe)?.detail).toContain("HTTP 404");
+	});
+
+	test("an empty media allowlist (preview) is skipped with a printed reason, never fetched", async () => {
+		const { calls, do_fetch } = build_fetch({ pages: healthy_pages });
+		const rows = await run_checks({
+			...base_input,
+			target: "preview",
+			environment: "preview",
+			media_profile_allowlist: [],
+			fetch: do_fetch,
+		});
+		const skipped = rows.find((row) => row.probe === "media profile timeline");
+		expect(skipped).toMatchObject({ ok: true, info: true });
+		expect(skipped?.detail).toContain("skipped");
+		expect(calls.some((entry) => entry.url.includes("/profiles/"))).toBe(false);
 	});
 });
 

@@ -17,7 +17,9 @@
  *   design — skipped with a printed reason); the canvas home renders at least
  *   one `data-canvas-node` whenever the API reports tasks for the project
  *   (task count read via the check session's allowlisted GET /tasks); public
- *   blog + media landings render unauthenticated.
+ *   blog + media landings render unauthenticated; every slug in
+ *   `check_media_profile_allowlist` serves a 200 `ProfileTimelineResponse`
+ *   (empty is fine; an empty allowlist is skipped with a printed reason).
  * - all targets: the orchestrator 401s an unauthenticated cancel, 403s a
  *   mutating `POST /packages` under the check session (denied BEFORE any
  *   write — the session scope is exactly `check:read`), and
@@ -34,7 +36,8 @@ import { Glob } from "bun";
 import { z } from "zod";
 import { ApiClient } from "@devpad/api";
 import { cloudflare_observability_output, observability_since_window_ms, wire_error } from "@devpad/schema/contracts";
-import { check_project_allowlist } from "../packages/worker/src/env-schema";
+import { ProfileTimelineResponseSchema, type ProfileTimelineResponse } from "@devpad/schema/media";
+import { check_media_profile_allowlist, check_project_allowlist } from "../packages/worker/src/env-schema";
 import { acquire_check_identity } from "./check-identity";
 import { discover_page_routes, render_path, type RouteFile } from "./page-routes";
 import { TARGETS, target_defaults, type FetchFn, type ScriptName, type Target } from "./smoke";
@@ -49,10 +52,12 @@ const CANVAS_DEGRADED = 'data-testid="canvas-degraded"';
 const CANVAS_NODE_MARKER = "data-canvas-node";
 const CLOSING_HTML = "</html>";
 
-export type CheckRow = { probe: string; ok: boolean; detail: string };
+/** `info` rows are non-fatal passes the CLI prints (counts, skips) rather than hiding. */
+export type CheckRow = { probe: string; ok: boolean; detail: string; info?: true };
 
 const pass = (probe: string, detail: string): CheckRow => ({ probe, ok: true, detail });
 const fail = (probe: string, detail: string): CheckRow => ({ probe, ok: false, detail });
+const info = (probe: string, detail: string): CheckRow => ({ probe, ok: true, detail, info: true });
 
 /* ─── since resolution ───────────────────────────────────────────── */
 
@@ -214,6 +219,82 @@ const probe_exceptions = async (input: {
 	return pass(probe, `0 exceptions since ${input.since}`);
 };
 
+/* ─── media profile timeline probe ───────────────────────────────── */
+
+const MEDIA_TIMELINE_LIMIT = 5;
+
+const item_timestamps = (response: ProfileTimelineResponse): string[] =>
+	response.data.groups.flatMap((group) =>
+		group.items.flatMap((item) =>
+			"commits" in item ? item.commits.map((commit) => commit.timestamp) : [item.timestamp],
+		),
+	);
+
+const age_of = (newest_ms: number, now: Date): string => {
+	const hours = Math.max(0, Math.floor((now.getTime() - newest_ms) / (60 * 60 * 1000)));
+	return hours < 48 ? `${String(hours)}h` : `${String(Math.floor(hours / 24))}d`;
+};
+
+/**
+ * Pure assertion over one profile-timeline response. Anything but 200 is
+ * fatal — including 403/404: the check-principal allowlist change ships in
+ * the SAME release as this probe, so a deny means the deploy is wrong, not
+ * that the probe is early. A body that isn't `ProfileTimelineResponse` (e.g.
+ * the legacy `{ groups }` `Timeline` shape) is fatal. An empty-but-valid
+ * timeline passes; group count and newest-item age are info only.
+ */
+export const assess_media_timeline = (input: {
+	slug: string;
+	status: number;
+	body: unknown;
+	now: Date;
+}): CheckRow[] => {
+	const probe = `media profile ${input.slug} timeline`;
+	if (input.status !== 200) return [fail(probe, `expected 200, got HTTP ${String(input.status)}`)];
+	const parsed = ProfileTimelineResponseSchema.safeParse(input.body);
+	if (!parsed.success) {
+		const paths = parsed.error.issues.map((issue) => issue.path.join(".") || "<root>").join(", ");
+		return [fail(probe, `body does not match ProfileTimelineResponse (issues at: ${paths})`)];
+	}
+	const groups = parsed.data.data.groups.length;
+	const newest = Math.max(...item_timestamps(parsed.data).map((ts) => new Date(ts).getTime()));
+	const age = Number.isFinite(newest) ? `newest item ${age_of(newest, input.now)} old` : "no items yet";
+	return [
+		pass(probe, "matches ProfileTimelineResponse"),
+		info(`${probe} contents`, `${String(groups)} group(s), ${age}`),
+	];
+};
+
+const probe_media_timeline = async (input: {
+	do_fetch: FetchFn;
+	base: string;
+	slug: string;
+	session_token: string;
+	now: Date;
+}): Promise<CheckRow[]> => {
+	const probe = `media profile ${input.slug} timeline`;
+	const url = `${input.base}/api/v1/profiles/${encodeURIComponent(input.slug)}/timeline?limit=${String(MEDIA_TIMELINE_LIMIT)}`;
+	const fetched = await try_catch_async(
+		() =>
+			input.do_fetch(url, {
+				headers: { Authorization: `Session ${input.session_token}`, accept: "application/json" },
+			}),
+		(): Response | null => null,
+	);
+	if (!fetched.ok) return [fail(probe, "no response (network error)")];
+	if (fetched.value.status !== 200)
+		return assess_media_timeline({ slug: input.slug, status: fetched.value.status, body: null, now: input.now });
+	const body = await try_catch_async(
+		async (): Promise<unknown> => {
+			const parsed: unknown = await fetched.value.json();
+			return parsed;
+		},
+		(): unknown => null,
+	);
+	if (!body.ok) return [fail(probe, "returned a non-JSON body")];
+	return assess_media_timeline({ slug: input.slug, status: 200, body: body.value, now: input.now });
+};
+
 /* ─── main/preview surface ───────────────────────────────────────── */
 
 const client_for = (base: string, session_token: string, do_fetch: FetchFn): ApiClient =>
@@ -307,9 +388,11 @@ export const run_checks = async (input: {
 	environment: "production" | "preview";
 	since: string;
 	allowlist: readonly string[];
+	media_profile_allowlist: readonly string[];
 	page_files: readonly RouteFile[];
 	session_token: string;
 	fetch?: FetchFn;
+	now: Date;
 }): Promise<CheckRow[]> => {
 	const do_fetch = input.fetch ?? fetch;
 	const rows: CheckRow[] = [];
@@ -368,6 +451,23 @@ export const run_checks = async (input: {
 					"pipeline-degraded",
 					"skipped on preview BY DESIGN: the pipelines proxy is unconfigured there (no admin bearer), so the degraded banner is expected",
 				),
+			);
+		if (input.media_profile_allowlist.length === 0)
+			rows.push(
+				info(
+					"media profile timeline",
+					`skipped: the media profile allowlist for ${input.environment} is empty BY DESIGN (no media profile is check-readable there)`,
+				),
+			);
+		for (const slug of input.media_profile_allowlist)
+			rows.push(
+				...(await probe_media_timeline({
+					do_fetch,
+					base: input.base,
+					slug,
+					session_token: input.session_token,
+					now: input.now,
+				})),
 			);
 		rows.push(await public_page_probe(do_fetch, input.blog_base, "blog landing"));
 		rows.push(await public_page_probe(do_fetch, input.media_base, "media landing"));
@@ -504,7 +604,8 @@ const run_cli = async (argv: readonly string[]): Promise<number> => {
 		`identity: ${identity.value.source} session, scope [${identity.value.scope.join(", ")}], expires ${identity.value.expires_at}`,
 	);
 
-	const since = resolve_since(new Date(), command.value.since);
+	const now = new Date();
+	const since = resolve_since(now, command.value.since);
 	if (!since.ok) {
 		process.stderr.write(`check: ${since.error.message}\n`);
 		return 2;
@@ -523,10 +624,13 @@ const run_cli = async (argv: readonly string[]): Promise<number> => {
 		environment,
 		since: since.value,
 		allowlist: check_project_allowlist[environment],
+		media_profile_allowlist: check_media_profile_allowlist[environment],
 		page_files: read_page_files(),
 		session_token: identity.value.session_token,
+		now,
 	});
 
+	for (const row of rows.filter((entry) => entry.info === true)) write_line(`INFO ${row.probe}: ${row.detail}`);
 	const failures = rows.filter((row) => !row.ok);
 	for (const row of failures) write_line(`FAIL ${row.probe}: ${row.detail}`);
 	write_line(`— check ${target}: ${String(rows.length - failures.length)} ok / ${String(failures.length)} failed —`);
