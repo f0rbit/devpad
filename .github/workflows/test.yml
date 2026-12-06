@@ -9,7 +9,8 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Phase 4's workerd suites add ~1.5 min locally; headroom for a slower runner.
+    timeout-minutes: 25
 
     steps:
       - name: Checkout code
@@ -37,7 +38,9 @@ jobs:
       # Mirrors scripts/gate.sh order: manifest check -> typecheck -> package builds
       # -> unified worker build -> migration lint/check -> config preflight ->
       # unit -> island-boundary check -> script tests -> integration ->
-      # lint -> lint:sh -> lint:actions -> fmt:check -> blocking build.
+      # workerd runtime suites (orchestrator build -> harness -> integration on
+      # workerd -> orchestrator lifecycle -> render crawl) -> lint -> lint:sh ->
+      # lint:actions -> fmt:check -> blocking build.
       - name: Lint config drift check
         run: bunx f0rbit-lint check
 
@@ -89,6 +92,24 @@ jobs:
         env:
           DATABASE_FILE: ./test.db
           NODE_ENV: test
+
+      # Runtime suites: the BUILT bundles in workerd (Miniflare). The unified
+      # worker was built above; the `:run` runners never rebuild and the
+      # harness refuses a bundle older than its sources.
+      - name: Build orchestrator bundle
+        run: bun run build:orchestrator
+
+      - name: Workerd harness self-checks
+        run: bun run test:runtime:run
+
+      - name: Integration tests on workerd
+        run: bun run test:integration:workerd:run
+
+      - name: Orchestrator lifecycle on workerd
+        run: bun run test:pipelines:workerd:run
+
+      - name: Render crawl
+        run: bun run test:render:run
 
       - name: Install actionlint
         run: |

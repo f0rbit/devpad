@@ -6,6 +6,7 @@
  * orchestration (avoids a module cycle through the same file).
  */
 
+import { error_message_with_causes } from "../../utils/error-message.js";
 import type { PipelineStageEvent, StageEventKind } from "@devpad/schema";
 import type { StageEventPayload } from "@devpad/schema/validation";
 import { pipeline_stage_event } from "@devpad/schema/database/schema";
@@ -38,6 +39,10 @@ export const record_stage_event_row = async (
 			});
 		return ok(row);
 	} catch (e) {
-		return err({ kind: "store_error", operation: "insert_pipeline_stage_event", message: String(e) });
+		return err({
+			kind: "store_error",
+			operation: "insert_pipeline_stage_event",
+			message: error_message_with_causes(e),
+		});
 	}
 };

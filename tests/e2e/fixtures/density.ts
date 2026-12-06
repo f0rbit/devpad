@@ -24,6 +24,7 @@ import {
 	E2E_DENSITY_PROJECT_ID,
 	E2E_USER_ID,
 } from "./density-ids";
+import { in_chunks, rows_per_insert } from "./d1-batch";
 
 export {
 	density_depth1_id,
@@ -97,44 +98,41 @@ export async function seed_density_fixtures(db: DrizzleDatabase): Promise<void> 
 		rank: "z-focus",
 	} as never);
 
-	await db.insert(task).values(
-		depth1_ids.map((id, i) => ({
-			...base_task,
-			id,
-			title: `Depth-1 neighbor ${String(i)}`,
-			kind: "task",
-			completion_policy: "manual",
-			progress: PROGRESS[i % PROGRESS.length],
-			priority: PRIORITY[i % PRIORITY.length],
-			rank: `z-d1-${String(i)}`,
-		})) as never[],
-	);
+	const depth1_rows = depth1_ids.map((id, i) => ({
+		...base_task,
+		id,
+		title: `Depth-1 neighbor ${String(i)}`,
+		kind: "task",
+		completion_policy: "manual",
+		progress: PROGRESS[i % PROGRESS.length],
+		priority: PRIORITY[i % PRIORITY.length],
+		rank: `z-d1-${String(i)}`,
+	}));
+	for (const chunk of in_chunks(depth1_rows, rows_per_insert(task))) await db.insert(task).values(chunk as never[]);
 
-	await db.insert(task).values(
-		depth2_ids.map((id, i) => ({
-			...base_task,
-			id,
-			title: `Depth-2 neighbor ${String(i)}`,
-			kind: "task",
-			completion_policy: "manual",
-			progress: PROGRESS[i % PROGRESS.length],
-			priority: PRIORITY[i % PRIORITY.length],
-			rank: `z-d2-${String(i)}`,
-		})) as never[],
-	);
+	const depth2_rows = depth2_ids.map((id, i) => ({
+		...base_task,
+		id,
+		title: `Depth-2 neighbor ${String(i)}`,
+		kind: "task",
+		completion_policy: "manual",
+		progress: PROGRESS[i % PROGRESS.length],
+		priority: PRIORITY[i % PRIORITY.length],
+		rank: `z-d2-${String(i)}`,
+	}));
+	for (const chunk of in_chunks(depth2_rows, rows_per_insert(task))) await db.insert(task).values(chunk as never[]);
 
-	await db.insert(task).values(
-		depth3_ids.map((id, i) => ({
-			...base_task,
-			id,
-			title: `Depth-3 neighbor ${String(i)}`,
-			kind: "task",
-			completion_policy: "manual",
-			progress: PROGRESS[i % PROGRESS.length],
-			priority: PRIORITY[i % PRIORITY.length],
-			rank: `z-d3-${String(i)}`,
-		})) as never[],
-	);
+	const depth3_rows = depth3_ids.map((id, i) => ({
+		...base_task,
+		id,
+		title: `Depth-3 neighbor ${String(i)}`,
+		kind: "task",
+		completion_policy: "manual",
+		progress: PROGRESS[i % PROGRESS.length],
+		priority: PRIORITY[i % PRIORITY.length],
+		rank: `z-d3-${String(i)}`,
+	}));
+	for (const chunk of in_chunks(depth3_rows, rows_per_insert(task))) await db.insert(task).values(chunk as never[]);
 
 	// focus -> depth-1 (6 edges, cycling every kind)
 	const focus_links = depth1_ids.map((dst_id, i) => ({
@@ -169,7 +167,8 @@ export async function seed_density_fixtures(db: DrizzleDatabase): Promise<void> 
 		kind: kindAt(i),
 	}));
 
-	await db.insert(task_link).values([...focus_links, ...d1_links, ...d2_links] as never[]);
+	for (const chunk of in_chunks([...focus_links, ...d1_links, ...d2_links], rows_per_insert(task_link)))
+		await db.insert(task_link).values(chunk as never[]);
 }
 
 async function delete_density_fixtures(db: DrizzleDatabase): Promise<void> {

@@ -330,6 +330,18 @@ export default define_lint_config({
 			},
 		},
 		{
+			// The workerd harness's fake vault (verification-hardening 4.3) mirrors
+			// vault's GitHubVault/CloudflareVault WorkerEntrypoint classes (same
+			// platform-mandated exception as above) and reports contract
+			// violations on stderr, the only channel a fixture Worker has.
+			files: ["tests/runtime/fixtures/fake-vault.ts"],
+			rules: {
+				"functional/no-classes": "off",
+				"functional/no-this-expressions": "off",
+				"no-console": "off",
+			},
+		},
+		{
 			// ApiError extends Error so callers get correct `instanceof Error`
 			// semantics -- same precedent as corpus's CoverageError (testing/cover.ts).
 			files: ["packages/api/src/errors.ts"],

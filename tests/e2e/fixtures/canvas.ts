@@ -16,6 +16,7 @@ import { project, task, task_link } from "@devpad/schema/database/schema";
 import type { Database as DrizzleDatabase } from "@devpad/schema/database/types";
 import { eq, like } from "drizzle-orm";
 import { E2E_CANVAS_PROJECT_ID, E2E_CANVAS_TASK_COUNT, E2E_USER_ID } from "./canvas-ids";
+import { in_chunks, rows_per_insert } from "./d1-batch";
 
 export { E2E_CANVAS_PROJECT_ID, E2E_CANVAS_TASK_COUNT } from "./canvas-ids";
 
@@ -54,31 +55,26 @@ export async function seed_canvas_fixtures(db: DrizzleDatabase): Promise<void> {
 		deleted: false,
 	};
 
-	// bun:sqlite chokes on a single 500-row INSERT — batch in chunks (same
-	// concern the outline/density fixtures don't hit at their smaller scale).
-	const BATCH = 100;
-	for (let i = 0; i < graph.tasks.length; i += BATCH) {
-		const chunk = graph.tasks.slice(i, i + BATCH).map((t) => ({
-			...t,
-			...audit,
-			id: t.id,
-			parent_id: t.parent_id,
-		}));
-		await db.insert(task).values(chunk as never[]);
-	}
+	// Batched under D1's 100-bound-parameter limit (`./d1-batch`) — the
+	// render crawl seeds this same fixture into the built Worker's D1.
+	const tasks = graph.tasks.map((t) => ({
+		...t,
+		...audit,
+		id: t.id,
+		parent_id: t.parent_id,
+	}));
+	for (const chunk of in_chunks(tasks, rows_per_insert(task))) await db.insert(task).values(chunk as never[]);
 
-	for (let i = 0; i < graph.links.length; i += BATCH) {
-		const chunk = graph.links.slice(i, i + BATCH).map((link) => ({
-			...link,
-			created_at: SEED_NOW,
-			updated_at: SEED_NOW,
-			created_by: "user" as const,
-			modified_by: "user" as const,
-			protected: false,
-			deleted: false,
-		}));
-		await db.insert(task_link).values(chunk as never[]);
-	}
+	const links = graph.links.map((link) => ({
+		...link,
+		created_at: SEED_NOW,
+		updated_at: SEED_NOW,
+		created_by: "user" as const,
+		modified_by: "user" as const,
+		protected: false,
+		deleted: false,
+	}));
+	for (const chunk of in_chunks(links, rows_per_insert(task_link))) await db.insert(task_link).values(chunk as never[]);
 }
 
 async function delete_canvas_fixtures(db: DrizzleDatabase): Promise<void> {

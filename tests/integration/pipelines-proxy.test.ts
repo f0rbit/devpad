@@ -1,9 +1,9 @@
-import { Database as BunSqlite } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
-import { pipeline_grant, pipeline_package, pipeline_run, project, session, user as user_table } from "@devpad/schema";
+import { pipeline_grant, pipeline_package, pipeline_run, project, user as user_table } from "@devpad/schema";
 import { pipelines_dashboard_wire } from "@devpad/schema/pipelines";
-import { createBunDatabase } from "@devpad/schema/database/bun";
+import { has_test_db, open_test_db } from "../shared/test-db";
+import { createUserSessionCookie } from "../shared/test-utils";
 import { setupIntegration } from "../shared/base-integration-test";
 import {
 	getPipelinesUpstreamCalls,
@@ -36,29 +36,6 @@ const DASHBOARD_PROJECT_ID = "project_pipelines_dashboard";
 let owned_run_id = "";
 let unowned_run_id = "";
 let user_cookie = "";
-
-const open_test_db = () => {
-	const db_path = process.env.DATABASE_FILE;
-	if (!db_path) throw new Error("DATABASE_FILE not set — integration setup must run first");
-	const sqlite = new BunSqlite(db_path);
-	return {
-		db: createBunDatabase(sqlite),
-		close: () => {
-			sqlite.close();
-		},
-	};
-};
-
-async function create_user_session_cookie(): Promise<string> {
-	const { db, close } = open_test_db();
-	const session_id = crypto.randomUUID();
-	const expires_at = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30;
-	await db
-		.insert(session)
-		.values({ id: session_id, userId: TEST_USER_ID, expiresAt: expires_at, access_token: "test-access-token" });
-	close();
-	return `auth_session=${session_id}`;
-}
 
 const upstream_calls_for = (path_fragment: string) =>
 	getPipelinesUpstreamCalls().filter((call) => call.path.includes(path_fragment));
@@ -113,11 +90,11 @@ describe("Pipelines proxy (issue #156)", () => {
 		unowned_run_id = inserted_runs.find((r) => r.package_id === OTHER_PACKAGE_ID)?.id ?? "";
 		if (owned_run_id === "" || unowned_run_id === "") throw new Error("run fixtures missing");
 
-		user_cookie = await create_user_session_cookie();
+		user_cookie = await createUserSessionCookie();
 	});
 
 	afterAll(async () => {
-		if (!process.env.DATABASE_FILE) return;
+		if (!has_test_db()) return;
 		const { db, close } = open_test_db();
 		await db.delete(pipeline_grant).where(inArray(pipeline_grant.package_id, [OWNED_PACKAGE_ID, OTHER_PACKAGE_ID]));
 		await db.delete(pipeline_run).where(inArray(pipeline_run.package_id, [OWNED_PACKAGE_ID, OTHER_PACKAGE_ID]));

@@ -28,6 +28,7 @@
  *   integration tests and the DO wrapper.
  */
 
+import { error_message_with_causes } from "../../utils/error-message.js";
 import type { CloudflareProvider } from "@devpad/pipeline-fakes";
 import type { PulseSummaryProvider } from "@devpad/pipeline-fakes/pulse-summary";
 import type { Gate, PipelineTemplate, Stage, TransitionKey } from "@devpad/pipeline-templates";
@@ -294,7 +295,7 @@ export const create_run = async (
 
 		return ok({ run: row, plan });
 	} catch (e) {
-		return err({ kind: "store_error", operation: "insert_pipeline_run", message: String(e) });
+		return err({ kind: "store_error", operation: "insert_pipeline_run", message: error_message_with_causes(e) });
 	}
 };
 
@@ -366,7 +367,7 @@ export const create_external_run = async (
 		}
 		return ok({ run: row, plan });
 	} catch (e) {
-		return err({ kind: "store_error", operation: "insert_pipeline_run", message: String(e) });
+		return err({ kind: "store_error", operation: "insert_pipeline_run", message: error_message_with_causes(e) });
 	}
 };
 

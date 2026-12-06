@@ -26,6 +26,7 @@ import type { Database } from "@devpad/schema/database/types";
 const first_row = <T>(rows: T[]): T | undefined => rows[0];
 import type { ApprovalStore, Decision, StoreError } from "@devpad/core/services/pipelines/gates";
 import { and, desc, eq } from "drizzle-orm";
+import { error_message_with_causes } from "@devpad/core/utils/error-message";
 
 const make_approval_id = (): string => `pipeline-approval_${crypto.randomUUID()}`;
 
@@ -58,7 +59,7 @@ export const make_d1_approval_store = (db: Database): ApprovalStore => ({
 			if (!row) return ok(null);
 			return ok(db_to_decision(row.decision));
 		} catch (e) {
-			return err({ kind: "store_error", operation: "read_decision", message: String(e) });
+			return err({ kind: "store_error", operation: "read_decision", message: error_message_with_causes(e) });
 		}
 	},
 
@@ -84,7 +85,7 @@ export const make_d1_approval_store = (db: Database): ApprovalStore => ({
 			});
 			return ok(undefined);
 		} catch (e) {
-			return err({ kind: "store_error", operation: "write_decision", message: String(e) });
+			return err({ kind: "store_error", operation: "write_decision", message: error_message_with_causes(e) });
 		}
 	},
 });

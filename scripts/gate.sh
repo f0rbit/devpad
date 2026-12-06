@@ -42,6 +42,24 @@ bun run test:scripts
 echo "Running integration tests..."
 DATABASE_FILE=./test.db NODE_ENV=test bun run test:integration
 
+# Runtime suites (verification-hardening phase 4): the BUILT bundles in
+# workerd. The unified worker was built above; the `:run` runners never
+# rebuild, and the harness refuses a bundle older than its sources.
+echo "Building orchestrator bundle..."
+bun run build:orchestrator
+
+echo "Running workerd harness self-checks..."
+bun run test:runtime:run
+
+echo "Running integration tests on workerd (built bundle, real D1)..."
+bun run test:integration:workerd:run
+
+echo "Running orchestrator lifecycle tests on workerd..."
+bun run test:pipelines:workerd:run
+
+echo "Running render crawl (built bundle, every page)..."
+bun run test:render:run
+
 echo "Running lint..."
 bun run lint
 bun run lint:sh

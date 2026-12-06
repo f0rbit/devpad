@@ -1,3 +1,4 @@
+import { error_message_with_causes } from "../../../utils/error-message.js";
 import type { PulseSummaryProvider } from "@devpad/pipeline-fakes/pulse-summary";
 import type { GateVerdict, StageContext } from "@devpad/pipeline-templates";
 import { analysis_threshold_dsl } from "@devpad/schema/validation";
@@ -61,7 +62,7 @@ const read_analysis_template = async (
 			window_ms: row.window_ms,
 		});
 	} catch (e) {
-		return err({ kind: "store_error", operation: "read_analysis_template", message: String(e) });
+		return err({ kind: "store_error", operation: "read_analysis_template", message: error_message_with_causes(e) });
 	}
 };
 
@@ -127,7 +128,7 @@ const read_run_coordinates = async (
 			deploy_completed_at_ms: Date.parse(deploy_row.ts),
 		});
 	} catch (e) {
-		return err({ kind: "store_error", operation: "read_run_coordinates", message: String(e) });
+		return err({ kind: "store_error", operation: "read_run_coordinates", message: error_message_with_causes(e) });
 	}
 };
 

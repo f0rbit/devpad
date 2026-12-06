@@ -72,6 +72,7 @@ import {
 	WorkerRef,
 } from "alchemy/cloudflare";
 import { REQUIRED_DEPLOY_SECRETS } from "./src/env-schema";
+import { ORCHESTRATOR_WORKER } from "./worker-config";
 
 /**
  * Deploy guard (#155 follow-up): refuse to deploy unless ALL required
@@ -105,7 +106,7 @@ const app = await alchemy("devpad-pipelines");
 // `devpad-unified-db` D1 + `devpad-corpus` R2. Stage scoping for upstream
 // services is on `caller.environment` (vault grants) and on pulse event
 // tags; the workload Workers themselves retain their per-stage names.
-const worker_name = "devpad-pipelines";
+const worker_name = ORCHESTRATOR_WORKER.name;
 
 const db = await D1Database("DB", {
 	name: "devpad-unified-db",
@@ -118,7 +119,7 @@ const corpus = await R2Bucket("CORPUS_BUCKET", {
 });
 
 const pipeline_runs = DurableObjectNamespace<unknown>("PIPELINE_RUNS", {
-	className: "PipelineRunDO",
+	className: ORCHESTRATOR_WORKER.durable_object_class,
 	sqlite: true,
 });
 
@@ -234,9 +235,9 @@ if (
 
 export const worker = await Worker("pipelines", {
 	name: worker_name,
-	entrypoint: "./packages/pipelines/src/index.ts",
-	compatibilityDate: "2026-05-01",
-	compatibilityFlags: ["nodejs_compat"],
+	entrypoint: ORCHESTRATOR_WORKER.entrypoint,
+	compatibilityDate: ORCHESTRATOR_WORKER.compatibilityDate,
+	compatibilityFlags: [...ORCHESTRATOR_WORKER.compatibilityFlags],
 	observability: { enabled: true },
 	url: true,
 	adopt: true,

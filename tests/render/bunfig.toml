@@ -1,0 +1,5 @@
+# The render crawl runs from this directory so the root bunfig's integration
+# preload (which binds :3001 and boots a Hono server) never loads — bun reads
+# only the cwd's bunfig. Hermetic: the network guard still wraps fetch.
+[test]
+preload = ["../shared/network-guard.ts"]

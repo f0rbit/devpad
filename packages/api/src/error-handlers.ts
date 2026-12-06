@@ -239,16 +239,16 @@ export function getUserFriendlyErrorMessage(error: unknown): string {
 	}
 
 	if (isApiError(error)) {
+		// Zod details first: a ValidationError carries status 400 too, and its
+		// field-level message beats the generic bad-request copy below.
+		if (error.code === "VALIDATION_ERROR" && error.message) {
+			return parseZodErrors(error.message);
+		}
 		if (error.statusCode === HTTP_STATUS.NOT_FOUND) {
 			return "The requested resource was not found";
 		}
 		if (error.statusCode === HTTP_STATUS.BAD_REQUEST) {
 			return "Invalid request. Please check your data";
-		}
-
-		// Enhanced: Parse Zod validation errors for ValidationError types
-		if (error.code === "VALIDATION_ERROR" && error.message) {
-			return parseZodErrors(error.message);
 		}
 
 		return error.message || "An error occurred";
