@@ -18,13 +18,17 @@ const noop_ctx: ExecutionContext = {
 
 const health_request = () => new Request("http://localhost/health");
 
+// These envs are fed to the real `worker.fetch`, which builds a real pulse
+// client from `PULSE_API_BASE` + `PULSE_DEVPAD_INGEST_KEY` and flushes to it.
+// Every host is therefore on the reserved `.invalid` TLD: with the production
+// pulse host here, each run posted a 4-event burst to production pulse.
 const production_env = {
 	ENVIRONMENT: "production",
-	API_URL: "https://devpad.tools",
-	FRONTEND_URL: "https://devpad.tools",
-	PULSE_API_BASE: "https://pulse.devpad.tools",
+	API_URL: "https://devpad.test.invalid",
+	FRONTEND_URL: "https://devpad.test.invalid",
+	PULSE_API_BASE: "https://pulse.test.invalid",
 	DEVPAD_PROJECT_ID: "project_devpad",
-	PIPELINES_API_BASE: "https://devpad-pipelines.dev-818.workers.dev",
+	PIPELINES_API_BASE: "https://pipelines.test.invalid",
 	GITHUB_CLIENT_ID: "gh-id",
 	GITHUB_CLIENT_SECRET: "gh-secret-value",
 	JWT_SECRET: "jwt-secret-value",
@@ -46,9 +50,9 @@ const production_env = {
 
 const preview_env = {
 	ENVIRONMENT: "preview",
-	API_URL: "https://staging.devpad.tools",
-	FRONTEND_URL: "https://staging.devpad.tools",
-	PULSE_API_BASE: "https://pulse.devpad.tools",
+	API_URL: "https://staging.devpad.test.invalid",
+	FRONTEND_URL: "https://staging.devpad.test.invalid",
+	PULSE_API_BASE: "https://pulse.test.invalid",
 	DEVPAD_PROJECT_ID: "project_devpad",
 	GITHUB_CLIENT_ID: "gh-id",
 	GITHUB_CLIENT_SECRET: "gh-secret-value",

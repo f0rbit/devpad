@@ -4,3 +4,7 @@
 # The package `test` script in package.json scopes discovery to tests/unit and
 # tests/integration; prefer `bun run test` over bare `bun test` in this package.
 # For ad-hoc runs, use `bun test --path-ignore-patterns="tests/golden/**"`.
+
+# Hermetic tests: `bun test` run from a package dir reads only this bunfig, not the root one.
+[test]
+preload = ["../../tests/shared/network-guard.ts"]
