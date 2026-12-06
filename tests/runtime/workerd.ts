@@ -33,6 +33,8 @@ import {
 } from "miniflare";
 import { parse as parse_toml } from "smol-toml";
 import { z } from "zod";
+import { createD1Database } from "../../packages/schema/src/database/d1.js";
+import type { Database } from "../../packages/schema/src/database/types.js";
 import { ORCHESTRATOR_WORKER } from "../../packages/pipelines/worker-config";
 import { pipeline_binding_specs } from "../../packages/pipelines/src/env-schema";
 import { worker_binding_specs } from "../../packages/worker/src/env-schema";
@@ -40,6 +42,7 @@ import { worker_binding_specs } from "../../packages/worker/src/env-schema";
 export const ROOT = resolve(import.meta.dir, "../..");
 const FIXTURES = join(import.meta.dir, "fixtures");
 const STUB_WORKER = "stub-upstreams";
+const SESSION_BRIDGE_WORKER = "session-bridge";
 const PERSIST_PREFIX = "devpad-workerd-run-";
 const CACHE_PREFIX = "devpad-workerd-cache-";
 
@@ -51,6 +54,7 @@ export type HarnessError =
 	| { kind: "migrations_failed"; exit_code: number; output: string }
 	| { kind: "bundle_failed"; worker: WorkerName; exit_code: number; output: string }
 	| { kind: "profile_incomplete"; worker: WorkerName; missing: string[]; mismatched: string[] }
+	| { kind: "override_unknown"; worker: WorkerName; names: string[] }
 	| { kind: "start_failed"; message: string }
 	| { kind: "secret_seed_failed"; name: string; message: string };
 
@@ -65,6 +69,11 @@ export type WorkerdHandle = {
 	url: string;
 	/** The Worker's `DB` binding, driven from bun (real local D1, FKs on). */
 	d1: MiniflareD1;
+	/**
+	 * The same binding as the unified drizzle `Database` — typed seeding and
+	 * cleanup for callers whose tsconfig does not carry the Cloudflare types.
+	 */
+	drizzle: Database;
 	/** Every outbound `fetch` the Worker made, in order. */
 	outbound: () => readonly RecordedRequest[];
 	/** The persist directory backing D1/R2/DO/queues — gone after `dispose`. */
@@ -78,6 +87,19 @@ export type StartOptions = {
 	overrides?: Readonly<Record<string, string>>;
 	/** Answer the Worker's outbound fetches; requests are recorded either way. */
 	outbound?: OutboundHandler;
+	/** Listen on this port instead of a random one (the integration suite keeps its fixed `:3001`). */
+	port?: number;
+	/**
+	 * Answer the main Worker's `PIPELINES_SESSIONS.introspect(input)` RPC from
+	 * bun (via `fixtures/session-bridge.js`) instead of the always-inactive stub.
+	 */
+	session_introspector?: (input: unknown) => Promise<unknown>;
+	/**
+	 * Override every queue consumer's `max_batch_timeout` (seconds). The
+	 * wrangler.toml value (30s) is kept by default; suites asserting on
+	 * consumer side effects within seconds shorten it here.
+	 */
+	queue_batch_timeout_s?: number;
 };
 
 // ─── test profile ────────────────────────────────────────────────────
@@ -294,6 +316,30 @@ const resolve_bindings = (specs: Spec[], profile: Profile): ResolvedBindings => 
 	return resolved;
 };
 
+/**
+ * Overrides for OPTIONAL var/secret bindings the profile leaves unset (e.g.
+ * `GITHUB_WEBHOOK_SECRET`) become bindings; any other unknown override is
+ * a typed error rather than silently ignored.
+ */
+const unprofiled_overrides = (
+	specs: Spec[],
+	profile: Profile,
+	overrides: Readonly<Record<string, string>>,
+): Result<[string, ProfileBinding][], string[]> => {
+	const entries: [string, ProfileBinding][] = [];
+	const rejected: string[] = [];
+	for (const [name, value] of Object.entries(overrides)) {
+		if (profile[name] !== undefined) continue;
+		const spec = specs.find((s) => s.name === name);
+		if (spec?.requirement !== "optional" || (spec.kind !== "var" && spec.kind !== "secret")) {
+			rejected.push(name);
+			continue;
+		}
+		entries.push([name, { kind: spec.kind, value }]);
+	}
+	return rejected.length > 0 ? err(rejected) : ok(entries);
+};
+
 const apply_overrides = (binding: ProfileBinding, override: string | undefined): ProfileBinding => {
 	if (override === undefined) return binding;
 	if (binding.kind === "var" || binding.kind === "secret" || binding.kind === "secrets_store")
@@ -355,7 +401,11 @@ type WorkerTarget = {
 const bundle_path = (worker: WorkerName, toml: WranglerConfig): string =>
 	worker === "main" ? join(ROOT, toml.main) : join(ROOT, ORCHESTRATOR_WORKER.bundle_dir, "index.js");
 
-const target_for = (worker: WorkerName, toml: WranglerConfig): WorkerTarget => {
+const target_for = (
+	worker: WorkerName,
+	toml: WranglerConfig,
+	queue_batch_timeout_s: number | undefined,
+): WorkerTarget => {
 	if (worker === "orchestrator") {
 		return {
 			name: ORCHESTRATOR_WORKER.name,
@@ -374,7 +424,11 @@ const target_for = (worker: WorkerName, toml: WranglerConfig): WorkerTarget => {
 			queueConsumers: Object.fromEntries(
 				toml.queues.consumers.map((c) => [
 					c.queue,
-					{ maxBatchSize: c.max_batch_size, maxBatchTimeout: c.max_batch_timeout, maxRetries: c.max_retries },
+					{
+						maxBatchSize: c.max_batch_size,
+						maxBatchTimeout: queue_batch_timeout_s ?? c.max_batch_timeout,
+						maxRetries: c.max_retries,
+					},
 				]),
 			),
 		},
@@ -436,9 +490,47 @@ type BootInput = {
 	template_dir: string | null;
 	recorder: Recorder;
 	secrets: [string, string][];
+	port?: number;
+	session_introspector?: (input: unknown) => Promise<unknown>;
 };
 
 type Booted = { mf: Miniflare; url: string; persist_dir: string };
+
+/**
+ * `fixtures/session-bridge.js` implements `PipelinesSessionEndpoint.introspect`
+ * by POSTing its input to a bun-side `HOST` service binding — the caller's
+ * introspector answers, so tests register sessions in-process exactly as on
+ * the bun target.
+ */
+const session_bridge_workers = (input: BootInput): WorkerOptions[] => {
+	const introspect = input.session_introspector;
+	if (introspect === undefined) return [];
+	return [
+		{
+			name: SESSION_BRIDGE_WORKER,
+			modules: true,
+			scriptPath: join(FIXTURES, "session-bridge.js"),
+			compatibilityDate: input.target.compatibility_date,
+			serviceBindings: {
+				HOST: async (request: MiniflareRequest) => {
+					const body: unknown = await request.json();
+					return MiniflareResponse.json(await introspect(body));
+				},
+			},
+		},
+	];
+};
+
+const with_session_bridge = (options: BindingOptions, enabled: boolean): BindingOptions => {
+	if (!enabled || options.serviceBindings?.PIPELINES_SESSIONS === undefined) return options;
+	return {
+		...options,
+		serviceBindings: {
+			...options.serviceBindings,
+			PIPELINES_SESSIONS: { name: SESSION_BRIDGE_WORKER, entrypoint: "PipelinesSessionEndpoint" },
+		},
+	};
+};
 
 const cleanup = async (mf: Miniflare | null, persist_dir: string): Promise<void> => {
 	if (mf !== null) {
@@ -454,7 +546,7 @@ const boot = async (input: BootInput): Promise<Result<Booted, HarnessError>> => 
 	const mf_result = await try_catch_async(async () => {
 		const mf = new Miniflare({
 			host: "127.0.0.1",
-			port: 0,
+			port: input.port ?? 0,
 			defaultPersistRoot: join(persist_dir, "v3"),
 			d1Persist: join(persist_dir, "v3", "d1"),
 			workers: [
@@ -478,6 +570,7 @@ const boot = async (input: BootInput): Promise<Result<Booted, HarnessError>> => 
 					scriptPath: join(FIXTURES, "stub-upstreams.js"),
 					compatibilityDate: input.target.compatibility_date,
 				},
+				...session_bridge_workers(input),
 			],
 		});
 		return mf;
@@ -515,7 +608,7 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 	const db = db_config(toml.value);
 	if (!db.ok) return db;
 
-	const target = target_for(options.worker, toml.value);
+	const target = target_for(options.worker, toml.value, options.queue_batch_timeout_s);
 	if (!existsSync(target.script_path)) {
 		return err({
 			kind: "bundle_missing",
@@ -536,10 +629,17 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 		});
 	}
 	const overrides = options.overrides ?? {};
-	const entries = resolved.entries.map(([name, binding]): [string, ProfileBinding] => [
-		name,
-		apply_overrides(binding, overrides[name]),
-	]);
+	const extra = unprofiled_overrides(specs_for(options.worker), profile, overrides);
+	if (!extra.ok) {
+		return err({ kind: "override_unknown", worker: options.worker, names: extra.error });
+	}
+	const entries = [
+		...resolved.entries.map(([name, binding]): [string, ProfileBinding] => [
+			name,
+			apply_overrides(binding, overrides[name]),
+		]),
+		...extra.value,
+	];
 	const secrets = entries.flatMap(([name, binding]): [string, string][] =>
 		binding.kind === "secrets_store" ? [[name, binding.value]] : [],
 	);
@@ -555,10 +655,15 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 	const recorder = make_recorder(options.outbound);
 	const booted = await boot({
 		target: loaded,
-		binding_options: to_worker_options(entries, db.value.database_id),
+		binding_options: with_session_bridge(
+			to_worker_options(entries, db.value.database_id),
+			options.session_introspector !== undefined,
+		),
 		template_dir: template.value,
 		recorder,
 		secrets,
+		port: options.port,
+		session_introspector: options.session_introspector,
 	});
 	if (!booted.ok) return booted;
 	const { mf, url, persist_dir } = booted.value;
@@ -572,13 +677,14 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 	return ok({
 		url,
 		d1: d1.value,
+		drizzle: createD1Database(d1.value),
 		outbound: () => recorder.requests,
 		persist_dir,
 		dispose: () => cleanup(mf, persist_dir),
 	});
 };
 
-export type FixtureHandle = Omit<WorkerdHandle, "d1">;
+export type FixtureHandle = Omit<WorkerdHandle, "d1" | "drizzle">;
 
 /**
  * Boot a tiny fixture Worker script (tests/runtime/fixtures/) in the SAME

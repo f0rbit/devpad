@@ -30,9 +30,7 @@ describe("Stage — SDLC transitions gated by checkpoints (task A4.5)", () => {
 		t.cleanup.registerProject(created.value);
 		project = created.value;
 
-		const db_path = process.env.DATABASE_FILE;
-		if (!db_path) throw new Error("DATABASE_FILE not set — integration setup must run first");
-		user_cookie = await createUserSessionCookie(db_path);
+		user_cookie = await createUserSessionCookie();
 	});
 
 	async function create_task(): Promise<TaskWithDetails> {

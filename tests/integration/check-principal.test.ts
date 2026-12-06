@@ -199,7 +199,7 @@ describe("check principal (task 3.4a)", () => {
 	});
 
 	test("Session scheme outranks cookie; cookie-only auth still works", async () => {
-		const cookie_header = await createUserSessionCookie(`${process.cwd()}/database/test.db`);
+		const cookie_header = await createUserSessionCookie();
 
 		const cookie_only = await fetch(`${BASE}/keys`, { headers: { Cookie: cookie_header } });
 		expect(cookie_only.status).toBe(200);

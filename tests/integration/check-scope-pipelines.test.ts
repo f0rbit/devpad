@@ -1,10 +1,9 @@
-import { Database as BunSqlite } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { inArray } from "drizzle-orm";
 import type { Project } from "@devpad/schema";
 import { api_keys, pipeline_package, pipeline_run, project as project_table } from "@devpad/schema";
 import type { SessionIntrospectionResult } from "@devpad/schema/contracts";
-import { createBunDatabase } from "@devpad/schema/database/bun";
+import { has_test_db, open_test_db } from "../shared/test-db";
 import { setupIntegration } from "../shared/base-integration-test";
 import { TestDataFactory } from "./factories";
 import { dev_session_introspector } from "../../packages/worker/src/lib/session-introspector.js";
@@ -58,18 +57,6 @@ const with_key = (key: string): RequestInit => ({ headers: { Authorization: `Bea
 
 const upstream_calls_for = (path_fragment: string) =>
 	getPipelinesUpstreamCalls().filter((call) => call.path.includes(path_fragment));
-
-const open_test_db = () => {
-	const db_path = process.env.DATABASE_FILE;
-	if (!db_path) throw new Error("DATABASE_FILE not set — integration setup must run first");
-	const sqlite = new BunSqlite(db_path);
-	return {
-		db: createBunDatabase(sqlite),
-		close: () => {
-			sqlite.close();
-		},
-	};
-};
 
 const stub_grant = (package_id: string): Record<string, unknown> => ({
 	id: `pipeline-grant_scope_${package_id}`,
@@ -168,7 +155,7 @@ describe("project scope on pipelines/pulse/tags (task 3.4b)", () => {
 	});
 
 	afterAll(async () => {
-		if (!process.env.DATABASE_FILE) return;
+		if (!has_test_db()) return;
 		const { db, close } = open_test_db();
 		const package_ids = [ALLOWED_PACKAGE_ID, OTHER_PACKAGE_ID, UNLINKED_PACKAGE_ID];
 		await db.delete(pipeline_run).where(inArray(pipeline_run.package_id, package_ids));

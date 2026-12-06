@@ -19,6 +19,7 @@
 		"test": "bun run --filter=@devpad/* test",
 		"test:unit": "bun test packages/ apps/ --path-ignore-patterns=\"**/tests/golden/**\" --path-ignore-patterns=\"**/node_modules/**\"",
 		"test:integration": "bun test integration/ --max-concurrency 1",
+		"test:integration:workerd": "bun run build:worker && INTEGRATION_TARGET=workerd bun test integration/ --max-concurrency 1",
 		"test:all": "bun run test:unit && bun run test:integration",
 		"typecheck": "bun run --filter '@devpad/*' typecheck && tsc -p tests/runtime/tsconfig.json",
 		"e2e": "playwright test",
