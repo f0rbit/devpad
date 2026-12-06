@@ -1,9 +1,7 @@
-import { Database as BunSqlite } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
-import path from "node:path";
 import type { Project } from "@devpad/schema";
 import { project } from "@devpad/schema/database/schema";
-import { createBunDatabase } from "@devpad/schema/database/bun";
+import { with_test_db } from "../shared/test-db";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { setupIntegration } from "../shared/base-integration-test";
@@ -52,11 +50,7 @@ async function postWebhook(
 }
 
 async function setGithubAutoclose(project_id: string, enabled: boolean): Promise<void> {
-	const dbPath = path.join(process.cwd(), "database", "test.db");
-	const sqlite = new BunSqlite(dbPath);
-	const db = createBunDatabase(sqlite);
-	await db.update(project).set({ github_autoclose: enabled }).where(eq(project.id, project_id));
-	sqlite.close();
+	await with_test_db((db) => db.update(project).set({ github_autoclose: enabled }).where(eq(project.id, project_id)));
 }
 
 function mergedPrPayload(html_url: string) {

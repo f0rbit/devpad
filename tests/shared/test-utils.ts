@@ -1,8 +1,6 @@
-import { Database } from "bun:sqlite";
 import crypto from "node:crypto";
-import fs from "node:fs";
 import { api_keys, session, user } from "@devpad/schema";
-import { createBunDatabase } from "@devpad/schema/database/bun";
+import { with_test_db } from "./test-db";
 
 export const TEST_USER_ID = "test-user-12345";
 export const DEBUG_LOGGING = Bun.env.DEBUG_LOGGING === "true";
@@ -20,13 +18,10 @@ export function omit<T extends Record<string, unknown>, K extends keyof T>(obj: 
 	return result;
 }
 
-export async function createTestUser(dbPath: string): Promise<string> {
+export async function createTestUser(): Promise<string> {
 	log("👤 Creating test user and API key...");
 
-	const sqlite = new Database(dbPath);
-	const db = createBunDatabase(sqlite);
-
-	try {
+	const apiKeyValue = await with_test_db(async (db) => {
 		const [testUser] = await db
 			.insert(user)
 			.values({
@@ -42,10 +37,8 @@ export async function createTestUser(dbPath: string): Promise<string> {
 			})
 			.returning();
 
-		const apiKeyValue = `devpad_${crypto.randomUUID()}`;
-		const encoder = new TextEncoder();
-		const data = encoder.encode(apiKeyValue);
-		const hashBuffer = await globalThis.crypto.subtle.digest("SHA-256", data);
+		const value = `devpad_${crypto.randomUUID()}`;
+		const hashBuffer = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
 		const keyHash = Array.from(new Uint8Array(hashBuffer))
 			.map((b) => b.toString(16).padStart(2, "0"))
 			.join("");
@@ -55,20 +48,11 @@ export async function createTestUser(dbPath: string): Promise<string> {
 			key_hash: keyHash,
 			scope: "devpad",
 		});
+		return value;
+	});
 
-		sqlite.close();
-		log("✅ Test user and API key created");
-		return apiKeyValue;
-	} catch (error) {
-		sqlite.close();
-		throw error;
-	}
-}
-
-export function cleanupTestDatabase(dbPath: string): void {
-	if (fs.existsSync(dbPath)) {
-		fs.unlinkSync(dbPath);
-	}
+	log("✅ Test user and API key created");
+	return apiKeyValue;
 }
 
 export async function waitForServer(url: string, maxAttempts = 30): Promise<void> {
@@ -123,14 +107,13 @@ export async function waitForServer(url: string, maxAttempts = 30): Promise<void
  * `createSession`'s own logic) for the shared `TEST_USER_ID` fixture user —
  * callers drive it with a raw `fetch` + `Cookie` header.
  */
-export async function createUserSessionCookie(dbPath: string): Promise<string> {
-	const sqlite = new Database(dbPath);
-	const db = createBunDatabase(sqlite);
+export async function createUserSessionCookie(): Promise<string> {
 	const session_id = crypto.randomUUID();
 	const expires_at = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30;
-	await db
-		.insert(session)
-		.values({ id: session_id, userId: TEST_USER_ID, expiresAt: expires_at, access_token: "test-access-token" });
-	sqlite.close();
+	await with_test_db((db) =>
+		db
+			.insert(session)
+			.values({ id: session_id, userId: TEST_USER_ID, expiresAt: expires_at, access_token: "test-access-token" }),
+	);
 	return `auth_session=${session_id}`;
 }

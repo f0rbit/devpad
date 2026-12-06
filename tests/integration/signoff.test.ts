@@ -1,7 +1,5 @@
-import { Database as BunSqlite } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
-import { createBunDatabase } from "@devpad/schema/database/bun";
-import { session } from "@devpad/schema/database/schema";
+import { createUserSessionCookie } from "../shared/test-utils";
 import type { Project, TaskWithDetails } from "@devpad/schema";
 import { setupIntegration } from "../shared/base-integration-test";
 import { TestDataFactory } from "./factories";
@@ -16,24 +14,10 @@ const DOC_HTML = `<p>${BASE_TEXT}</p>`;
  * Every other integration test drives the API via `t.client`'s Bearer-token
  * (api-channel) auth. This suite specifically needs the human (`user`-channel,
  * session-cookie) path — `decide_checkpoint` is human-only per task A4.3 — so
- * it inserts a session row directly (mirroring `createSession`'s own logic;
- * no existing test client here supports cookie auth) and drives those calls
+ * it inserts a session row directly via `createUserSessionCookie` (the TestDb
+ * provider) and drives those calls
  * with a raw `fetch` + `Cookie` header instead of `t.client`.
  */
-async function create_user_session_cookie(): Promise<string> {
-	const db_path = process.env.DATABASE_FILE;
-	if (!db_path) throw new Error("DATABASE_FILE not set — integration setup must run first");
-	const sqlite = new BunSqlite(db_path);
-	const db = createBunDatabase(sqlite);
-	const session_id = crypto.randomUUID();
-	const expires_at = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30;
-	await db
-		.insert(session)
-		.values({ id: session_id, userId: TEST_USER_ID, expiresAt: expires_at, access_token: "test-access-token" });
-	sqlite.close();
-	return `auth_session=${session_id}`;
-}
-
 async function decide_as_user(
 	cookie: string,
 	signoff_id: string,
@@ -56,7 +40,7 @@ describe("Signoff — human-approval checkpoint (task A4.3)", () => {
 		if (!created.ok) throw new Error(`Failed to create project: ${created.error.message}`);
 		t.cleanup.registerProject(created.value);
 		project = created.value;
-		user_cookie = await create_user_session_cookie();
+		user_cookie = await createUserSessionCookie();
 	});
 
 	async function create_downstream_task(): Promise<TaskWithDetails> {

@@ -7,16 +7,21 @@ import { afterAll, beforeAll } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { ApiClient } from "@devpad/api";
+import { z } from "zod";
+import { dev_session_introspector } from "../../packages/worker/src/lib/session-introspector.js";
 import {
-	cleanupTestDatabase,
-	createTestUser,
-	DEBUG_LOGGING,
-	log,
-	TEST_USER_ID,
-	waitForServer,
-} from "../shared/test-utils";
+	bun_file_test_db,
+	d1_test_db,
+	integration_target,
+	type IntegrationTarget,
+	set_test_db,
+	type TestDb,
+} from "../shared/test-db";
+import { createTestUser, DEBUG_LOGGING, log, TEST_USER_ID, waitForServer } from "../shared/test-utils";
 
-export const TEST_BASE_URL = "http://localhost:3001/api/v1";
+const SERVER_PORT = 3001;
+const SERVER_ORIGIN = `http://localhost:${String(SERVER_PORT)}`;
+export const TEST_BASE_URL = `${SERVER_ORIGIN}/api/v1`;
 export { TEST_USER_ID, DEBUG_LOGGING };
 
 // ─── Pipelines upstream stub (issue #156 proxy tests) ──────────────
@@ -234,6 +239,8 @@ let pipelinesStubServer: ReturnType<typeof Bun.serve> | null = null;
 
 // Global shared server state
 let honoServer: ReturnType<typeof Bun.serve> | null = null;
+let workerd_server: { dispose: () => Promise<void> } | null = null;
+let test_db: TestDb | null = null;
 let testApiKey: string | null = null;
 let testClient: ApiClient | null = null;
 let setupPromise: Promise<void> | null = null;
@@ -245,28 +252,21 @@ let isSetupComplete = false;
 async function performSetup(): Promise<void> {
 	if (isSetupComplete) return;
 
-	log("🌍 Starting integration test setup...");
+	const target = integration_target();
+	if (!target.ok) throw new Error(target.error);
+	log(`🌍 Starting integration test setup (target: ${target.value})...`);
 
-	// Set environment variables early
-	const baseDir = path.resolve(process.cwd());
-	const dbPath = path.join(baseDir, "database", "test.db");
 	process.env.NODE_ENV = "test";
-	process.env.DATABASE_URL = `sqlite://${dbPath}`;
-	process.env.DATABASE_FILE = dbPath;
 
-	const dbDir = path.dirname(dbPath);
-	if (!fs.existsSync(dbDir)) {
-		fs.mkdirSync(dbDir, { recursive: true });
-	}
-	if (fs.existsSync(dbPath)) {
-		fs.unlinkSync(dbPath);
-	}
+	pipelinesStubServer = Bun.serve({ port: PIPELINES_STUB_PORT, fetch: handlePipelinesStubFetch });
 
-	await startHonoServer();
-	log("Hono server started and ready");
+	test_db = await start_server(target.value);
+	set_test_db(test_db);
+	await waitForServer(`${SERVER_ORIGIN}/health`);
+	log("Server started and ready");
 
 	// Create test user and API key
-	testApiKey = await createTestUser(dbPath);
+	testApiKey = await createTestUser();
 	log("✅ Test user and API key created");
 
 	// Create shared test client
@@ -294,22 +294,63 @@ async function ensureSetup(): Promise<void> {
  */
 export async function getSharedApiClient(): Promise<ApiClient> {
 	await ensureSetup();
-	return testClient!;
+	if (testClient === null) throw new Error("integration setup finished without a client");
+	return testClient;
 }
 
+// Generous timeout: the workerd target migrates a fresh local D1 and runs
+// wrangler's bundle pass before the first request (~4-5s unloaded, longer
+// under load — bun's default hook timeout of 5s is not enough).
+const SETUP_TIMEOUT_MS = 120_000;
+
 /**
- * Perform cleanup of server and database
+ * Wait for a setup that is still in flight (e.g. the first `beforeAll` hit its
+ * timeout while wrangler was still migrating) so the resources it goes on to
+ * create are disposed by `performCleanup` instead of leaking.
+ */
+const settle_setup = async (): Promise<void> => {
+	const pending = setupPromise;
+	if (pending === null) return;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const expiry = new Promise<"expired">((resolve) => {
+		timer = setTimeout(() => {
+			resolve("expired");
+		}, SETUP_TIMEOUT_MS);
+	});
+	// A rejected setup was already reported through `beforeAll`; here only its settling matters.
+	const outcome = await Promise.race([
+		pending.then(
+			() => "settled",
+			() => "settled",
+		),
+		expiry,
+	]);
+	clearTimeout(timer);
+	if (outcome === "expired") log("⚠️ Integration setup did not settle before cleanup — its resources may leak");
+};
+
+/**
+ * Perform cleanup of server and database. Disposes whatever is held, even
+ * when setup failed part-way (a started stub, a booted workerd, a TestDb).
  */
 export async function performCleanup(): Promise<void> {
-	if (!isSetupComplete) return; // Nothing to clean up
+	await settle_setup();
+	const held = honoServer !== null || workerd_server !== null || pipelinesStubServer !== null || test_db !== null;
+	if (!isSetupComplete && !held) return; // Nothing to clean up
+	isSetupComplete = false;
 
 	log("🌍 Starting integration test cleanup...");
 
-	// Stop Hono server
 	if (honoServer) {
 		await honoServer.stop();
 		honoServer = null;
 		log("✅ Hono server stopped");
+	}
+
+	if (workerd_server) {
+		await workerd_server.dispose();
+		workerd_server = null;
+		log("✅ workerd stopped");
 	}
 
 	// Stop pipelines upstream stub
@@ -318,16 +359,17 @@ export async function performCleanup(): Promise<void> {
 		pipelinesStubServer = null;
 	}
 
-	// Clean up test database
-	const dbPath = path.join(process.cwd(), "database", "test.db");
-	cleanupTestDatabase(dbPath);
+	if (test_db) {
+		test_db.dispose();
+		test_db = null;
+	}
+	set_test_db(null);
 	log("✅ Test database cleaned up");
 
 	// Reset global state
 	testApiKey = null;
 	testClient = null;
 	setupPromise = null;
-	isSetupComplete = false;
 
 	log("🌍 Integration test cleanup completed");
 }
@@ -339,7 +381,7 @@ beforeAll(async () => {
 	log("🌍 Global beforeAll detected - using shared server setup");
 	// Just ensure setup is done, lazy initialization will handle it
 	await ensureSetup();
-});
+}, SETUP_TIMEOUT_MS);
 
 /**
  * Global teardown - runs once after all test files complete (when running `make integration`)
@@ -370,23 +412,87 @@ process.on("SIGTERM", run_cleanup);
 process.on("uncaughtException", run_cleanup);
 process.on("unhandledRejection", run_cleanup);
 
-async function startHonoServer(): Promise<void> {
+const start_server = (target: IntegrationTarget): Promise<TestDb> =>
+	target === "workerd" ? start_workerd_server() : startHonoServer();
+
+async function startHonoServer(): Promise<TestDb> {
 	log("Starting shared Hono server in-process...");
 
-	const databaseFile = process.env.DATABASE_FILE;
-	if (!databaseFile) {
-		throw new Error("DATABASE_FILE environment variable is required");
-	}
+	const databaseFile = path.join(process.cwd(), "database", "test.db");
+	process.env.DATABASE_URL = `sqlite://${databaseFile}`;
+	process.env.DATABASE_FILE = databaseFile;
+	fs.mkdirSync(path.dirname(databaseFile), { recursive: true });
+	if (fs.existsSync(databaseFile)) fs.unlinkSync(databaseFile);
 
 	const { createBunApp, migrateBunDb } = await import("../../packages/worker/src/dev.js");
 
 	migrateBunDb({ database_file: databaseFile, migration_paths: ["./packages/schema/src/database/drizzle"] });
 	const { fetch } = createBunApp({ database_file: databaseFile });
 
-	honoServer = Bun.serve({ port: 3001, fetch });
+	honoServer = Bun.serve({ port: SERVER_PORT, fetch });
+	return bun_file_test_db(databaseFile);
+}
 
-	pipelinesStubServer = Bun.serve({ port: PIPELINES_STUB_PORT, fetch: handlePipelinesStubFetch });
+/* ─── workerd target (verification-hardening 4.2) ────────────────── */
 
-	await waitForServer("http://localhost:3001/health");
-	log("Hono server started and responding");
+/**
+ * Harness-owned pulse origin: request telemetry from the built Worker
+ * (`POST /e`) is answered 204 like pulse's ingest. Every other pulse call (the
+ * read proxy) gets 503, which the proxy maps to `pulse_unreachable` 503 — the
+ * same status the bun target's unconfigured pulse answers.
+ */
+const WORKERD_PULSE_ORIGIN = "http://pulse.integration.invalid";
+const PIPELINES_STUB_ORIGIN = `http://127.0.0.1:${String(PIPELINES_STUB_PORT)}`;
+
+const workerd_outbound = (request: Request): Response | Promise<Response> => {
+	const origin = new URL(request.url).origin;
+	// The pipelines stub stays a real Bun.serve: forward over the network.
+	if (origin === PIPELINES_STUB_ORIGIN) return fetch(request);
+	if (origin === WORKERD_PULSE_ORIGIN) {
+		if (request.method === "POST" && new URL(request.url).pathname === "/e") return new Response(null, { status: 204 });
+		return Response.json({ error: "pulse reads are unavailable in the integration harness" }, { status: 503 });
+	}
+	return Response.json({ error: "outbound fetch blocked by the integration harness" }, { status: 503 });
+};
+
+const introspect_input = z.object({ token: z.string() });
+
+/** The built Worker's PIPELINES_SESSIONS RPC lands here — the same in-memory introspector the bun target injects. */
+const bridge_introspect = async (input: unknown): Promise<unknown> => {
+	const parsed = introspect_input.safeParse(input);
+	if (!parsed.success) return { active: false, reason: "introspector_invalid_request" };
+	return dev_session_introspector().introspect(parsed.data.token);
+};
+
+async function start_workerd_server(): Promise<TestDb> {
+	log("Starting the built main Worker in workerd...");
+	const { dispose_runtime_cache, start_workerd } = await import("../runtime/workerd");
+	const handle = await start_workerd({
+		worker: "main",
+		port: SERVER_PORT,
+		overrides: {
+			// dev/test semantics, matching the bun target's `dev.ts` default
+			// (permissive /health, dev check-principal allowlist).
+			ENVIRONMENT: "development",
+			API_URL: SERVER_ORIGIN,
+			FRONTEND_URL: "http://localhost:4321",
+			PULSE_API_BASE: WORKERD_PULSE_ORIGIN,
+			PIPELINES_API_BASE: PIPELINES_STUB_ORIGIN,
+			PIPELINES_TOKEN: PIPELINES_STUB_TOKEN,
+			GITHUB_WEBHOOK_SECRET: "dev-github-webhook-secret",
+		},
+		outbound: workerd_outbound,
+		session_introspector: bridge_introspect,
+		// wrangler.toml batches the hook consumer for up to 30s; the suite
+		// asserts deliveries within seconds (the bun target drains inline).
+		queue_batch_timeout_s: 0,
+	});
+	if (!handle.ok) throw new Error(`workerd harness failed to start: ${JSON.stringify(handle.error)}`);
+	workerd_server = {
+		dispose: async () => {
+			await handle.value.dispose();
+			await dispose_runtime_cache();
+		},
+	};
+	return d1_test_db(handle.value.drizzle);
 }

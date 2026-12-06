@@ -1,9 +1,7 @@
-import { Database as BunSqlite } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
-import path from "node:path";
 import type { PublicHook } from "@devpad/api";
 import { hook_delivery } from "@devpad/schema";
-import { createBunDatabase } from "@devpad/schema/database/bun";
+import { with_test_db } from "../shared/test-db";
 import type { Project } from "@devpad/schema";
 import type { UpsertHook } from "@devpad/schema/validation";
 import { setupIntegration } from "../shared/base-integration-test";
@@ -113,25 +111,23 @@ describe("Hook registry CRUD (task A3.2)", () => {
 		expect(created.ok).toBe(true);
 		if (!created.ok) return;
 
-		const dbPath = path.join(process.cwd(), "database", "test.db");
-		const sqlite = new BunSqlite(dbPath);
-		const db = createBunDatabase(sqlite);
-		await db.insert(hook_delivery).values([
-			{
-				id: `hdl_${crypto.randomUUID()}`,
-				hook_id: created.value.id,
-				event_id: `evt_${crypto.randomUUID()}`,
-				status: "delivered",
-			},
-			{
-				id: `hdl_${crypto.randomUUID()}`,
-				hook_id: created.value.id,
-				event_id: `evt_${crypto.randomUUID()}`,
-				status: "failed_permanent",
-				last_error: "upstream 500",
-			},
-		]);
-		sqlite.close();
+		await with_test_db((db) =>
+			db.insert(hook_delivery).values([
+				{
+					id: `hdl_${crypto.randomUUID()}`,
+					hook_id: created.value.id,
+					event_id: `evt_${crypto.randomUUID()}`,
+					status: "delivered",
+				},
+				{
+					id: `hdl_${crypto.randomUUID()}`,
+					hook_id: created.value.id,
+					event_id: `evt_${crypto.randomUUID()}`,
+					status: "failed_permanent",
+					last_error: "upstream 500",
+				},
+			]),
+		);
 
 		const all = await t.client.hooks.deliveries(created.value.id);
 		expect(all.ok).toBe(true);
