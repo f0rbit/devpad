@@ -1,0 +1,3 @@
+# Hermetic tests: `bun test` run from a package dir reads only this bunfig, not the root one.
+[test]
+preload = ["../../tests/shared/network-guard.ts"]
