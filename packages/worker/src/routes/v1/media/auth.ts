@@ -5,12 +5,12 @@ import type { AppContext } from "../../../bindings.js";
 import {
 	begin_connect,
 	createOAuthCallback,
-	getFrontendUrl,
 	issue_oauth_state,
 	type MediaOAuthState,
 	media_redirect_uri,
 	type OAuthCallbackConfig,
 	type PlatformSecrets,
+	redirectWithError,
 } from "./oauth-helpers.js";
 
 const resolveRedditSecrets = async (
@@ -79,7 +79,7 @@ authRoutes.get("/reddit", async (c) => {
 	const client_id = byo_credentials?.clientId ?? c.get("oauth_secrets").reddit_client_id;
 
 	if (!client_id) {
-		return c.redirect(`${getFrontendUrl(c)}/connections?error=reddit_no_credentials`);
+		return redirectWithError(c, "reddit", "no_credentials", start.value.profile_slug);
 	}
 
 	const state = await issue_oauth_state(c, "reddit", start.value, { byo: !!byo_credentials });

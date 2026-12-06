@@ -15,6 +15,9 @@ export type {
 export type { PlatformSettings } from "@devpad/schema/media/settings";
 export type {
 	FilterItemType,
+	MediaConnection,
+	MediaConnectionCreated,
+	MediaConnectionStatus,
 	ProfileRepoVisibility,
 	ProfileVisibility,
 	RepoItemVisibility,

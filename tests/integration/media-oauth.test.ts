@@ -20,6 +20,7 @@ const ORIGIN = new URL(TEST_BASE_URL).origin;
 const PLATFORMS_URL = `${ORIGIN}/api/auth/platforms`;
 const NONCE_COOKIE = "media_oauth_nonce";
 const OTHER_USER_ID = "media-oauth-other-user";
+const MEDIA_DEV_ORIGIN = "http://localhost:3003";
 
 const unique = (label: string): string => `${label}-${String(Date.now())}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -150,7 +151,10 @@ describe("media OAuth connect", () => {
 		const started = await start_connect("github", profile_id, owner_cookie);
 		const response = await callback("github", started.state, [owner_cookie, `${NONCE_COOKIE}=${started.nonce}`]);
 		expect(response.status).toBe(302);
-		expect(response.headers.get("location")).toContain("success=github");
+		// The media app (loopback dev origin), never the main frontend — prod/staging hosts are pinned in oauth-redirect-uris.test.ts.
+		expect(response.headers.get("location")).toBe(
+			`${MEDIA_DEV_ORIGIN}/connections?profile=${profile_id}&success=github`,
+		);
 		const cleared = response.headers.getSetCookie().find((c) => c.startsWith(`${NONCE_COOKIE}=`)) ?? "";
 		expect(cleared).toContain("Max-Age=0");
 
@@ -247,7 +251,9 @@ describe("media OAuth connect", () => {
 			MEDIA_OAUTH_FAILING_CODE,
 		);
 		expect(response.status).toBe(302);
-		expect(response.headers.get("location")).toContain("error=github_token_failed");
+		expect(response.headers.get("location")).toBe(
+			`${MEDIA_DEV_ORIGIN}/connections?profile=${profile_id}&error=github_token_failed`,
+		);
 		expect(await accounts_on(profile_id)).toHaveLength(0);
 	});
 

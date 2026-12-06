@@ -1,4 +1,4 @@
-import type { Account, CommitGroup, DateGroup, PlatformSettings, Profile, TimelineItem } from "@devpad/schema/media";
+import type { Account, CommitGroup, DateGroup, MediaConnection, Profile, TimelineItem } from "@devpad/schema/media";
 
 export type {
 	CommentPayload,
@@ -21,9 +21,7 @@ export type {
 
 export type Connection = Account;
 
-export type ConnectionWithSettings = Account & {
-	settings?: PlatformSettings;
-};
+export type ConnectionWithSettings = MediaConnection;
 
 export type TimelineEntry = TimelineItem | CommitGroup;
 

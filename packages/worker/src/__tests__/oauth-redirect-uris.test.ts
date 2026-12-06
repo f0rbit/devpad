@@ -11,6 +11,7 @@ import { profiles } from "@devpad/schema/media";
 import { z } from "zod";
 import type { AppConfig } from "../bindings.js";
 import { createApi } from "../index.js";
+import { media_frontend_url } from "../routes/v1/media/oauth-helpers.js";
 import { in_memory_media_oauth, token_request } from "../routes/v1/media/oauth-provider.js";
 
 /**
@@ -110,6 +111,7 @@ const media_round_trip = async (api_url: string) => {
 	expect(done.status).toBe(302);
 	expect(location_of(done).searchParams.get("success")).toBe("github");
 	return {
+		callback_location: done.headers.get("location"),
 		authorize_redirect_uri: authorize.searchParams.get("redirect_uri"),
 		exchanged_redirect_uri: media_oauth.exchanges[0]?.redirect_uri,
 	};
@@ -181,6 +183,11 @@ describe("github redirect_uris", () => {
 			expect(exchanged_redirect_uri).toBe(authorize_redirect_uri ?? "");
 		});
 
+		it("media callback lands on the MEDIA app's connections page, keeping the profile", async () => {
+			const { callback_location } = await media_round_trip(api_url);
+			expect(callback_location).toBe("https://media.devpad.tools/connections?profile=p&success=github");
+		});
+
 		it("the HTTP provider's GitHub token request carries that redirect_uri on the wire", () => {
 			const request = token_request({
 				platform: "github",
@@ -209,5 +216,24 @@ describe("github redirect_uris", () => {
 			expect(authorize_redirect_uri).toBe("https://staging.devpad.tools/api/auth/platforms/github/callback");
 			expect(exchanged_redirect_uri).toBe("https://staging.devpad.tools/api/auth/platforms/github/callback");
 		});
+
+		it("media callback lands on the staging MEDIA app's connections page", async () => {
+			const { callback_location } = await media_round_trip(api_url);
+			expect(callback_location).toBe("https://media.staging.devpad.tools/connections?profile=p&success=github");
+		});
+	});
+});
+
+describe("media_frontend_url", () => {
+	it.each([
+		["https://devpad.tools", "https://media.devpad.tools"],
+		["https://devpad.tools/", "https://media.devpad.tools"],
+		["https://staging.devpad.tools", "https://media.staging.devpad.tools"],
+		["https://media.devpad.tools", "https://media.devpad.tools"],
+		["http://localhost:4321", "http://localhost:3003"],
+		["http://127.0.0.1:3000", "http://localhost:3003"],
+		["", "http://localhost:3003"],
+	])("%s -> %s", (frontend_url, expected) => {
+		expect(media_frontend_url(frontend_url)).toBe(expected);
 	});
 });

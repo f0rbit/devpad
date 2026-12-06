@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { PlatformSchema } from "./platforms.js";
 import { TimelineTypeSchema } from "./timeline.js";
 
 const slugRegex = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -72,7 +73,38 @@ export const ProfileVisibilitySchema = z.object({
 	repos: z.array(ProfileRepoVisibilitySchema),
 });
 
+/** One row of `GET /connections?profile_id=` — the account's id is `account_id`, never `id`. */
+export const MediaConnectionSchema = z.object({
+	account_id: z.string(),
+	profile_id: z.string(),
+	platform: PlatformSchema,
+	platform_username: z.string().nullable(),
+	is_active: z.boolean().nullable(),
+	last_fetched_at: z.string().nullable(),
+	created_at: z.string(),
+	settings: z.record(z.string(), z.unknown()).optional(),
+});
+
+export const MediaConnectionsResponseSchema = z.object({
+	accounts: z.array(MediaConnectionSchema),
+});
+
+/** `POST /connections` body: just the new account's ids. */
+export const MediaConnectionCreatedSchema = z.object({
+	account_id: z.string(),
+	profile_id: z.string(),
+});
+
+/** `PATCH /connections/:id` body: the raw updated account row rides under `connection`. */
+export const MediaConnectionStatusSchema = z.object({
+	success: z.boolean(),
+	connection: z.object({ id: z.string(), is_active: z.boolean().nullable() }).passthrough(),
+});
+
 export type CreateProfileInput = z.infer<typeof CreateProfileSchema>;
+export type MediaConnection = z.infer<typeof MediaConnectionSchema>;
+export type MediaConnectionCreated = z.infer<typeof MediaConnectionCreatedSchema>;
+export type MediaConnectionStatus = z.infer<typeof MediaConnectionStatusSchema>;
 export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
 export type AddFilterInput = z.infer<typeof AddFilterSchema>;
 export type FilterType = z.infer<typeof FilterTypeSchema>;
