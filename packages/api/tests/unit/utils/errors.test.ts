@@ -73,6 +73,7 @@ describe("AuthenticationError", () => {
 		expect(error).toBeInstanceOf(AuthenticationError);
 		expect(error.message).toBe("Authentication failed");
 		expect(error.code).toBe("AUTHENTICATION_ERROR");
+		expect(error.statusCode).toBe(401);
 		expect(error.name).toBe("ApiError");
 	});
 
@@ -127,6 +128,7 @@ describe("ValidationError", () => {
 		expect(error).toBeInstanceOf(ValidationError);
 		expect(error.message).toBe("Validation failed");
 		expect(error.code).toBe("VALIDATION_ERROR");
+		expect(error.statusCode).toBe(400);
 		expect(error.name).toBe("ApiError");
 	});
 

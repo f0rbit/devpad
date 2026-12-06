@@ -24,7 +24,7 @@ export class ApiError extends Error {
 
 export class AuthenticationError extends ApiError {
 	constructor(message: string = "Authentication failed") {
-		super(message, { code: "AUTHENTICATION_ERROR" });
+		super(message, { code: "AUTHENTICATION_ERROR", statusCode: 401 });
 	}
 }
 
@@ -36,6 +36,6 @@ export class NetworkError extends ApiError {
 
 export class ValidationError extends ApiError {
 	constructor(message: string = "Validation failed") {
-		super(message, { code: "VALIDATION_ERROR" });
+		super(message, { code: "VALIDATION_ERROR", statusCode: 400 });
 	}
 }
