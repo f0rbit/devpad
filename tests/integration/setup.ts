@@ -14,6 +14,7 @@ import {
 	type MediaOAuthPlatform,
 	type MediaOAuthUser,
 } from "../../packages/worker/src/routes/v1/media/oauth-provider.js";
+import { github_rest_fake } from "../e2e/fixtures/media-github";
 import {
 	bun_file_test_db,
 	d1_test_db,
@@ -461,7 +462,11 @@ async function startHonoServer(): Promise<TestDb> {
 	const { createBunApp, migrateBunDb } = await import("../../packages/worker/src/dev.js");
 
 	migrateBunDb({ database_file: databaseFile, migration_paths: ["./packages/schema/src/database/drizzle"] });
-	const { fetch } = createBunApp({ database_file: databaseFile, media_oauth: media_oauth_fake });
+	const { fetch } = createBunApp({
+		database_file: databaseFile,
+		media_oauth: media_oauth_fake,
+		github_fetch: github_rest_fake.fetch,
+	});
 
 	honoServer = Bun.serve({ port: SERVER_PORT, fetch });
 	return bun_file_test_db(databaseFile);
@@ -510,6 +515,9 @@ const workerd_outbound = (request: Request): Response | Promise<Response> => {
 	const endpoint = `${url.origin}${url.pathname}`;
 	const token_platform = MEDIA_OAUTH_TOKEN_URLS[endpoint];
 	if (token_platform !== undefined && request.method === "POST") return fake_media_oauth_token(request, token_platform);
+	// Media sync for tokens a test registered with the GitHub REST fake (before the OAuth `/user` stub).
+	const github = github_rest_fake.handle(request);
+	if (github !== null) return github;
 	const user_body = MEDIA_OAUTH_USER_BODIES[endpoint];
 	if (user_body !== undefined) return Response.json(user_body);
 	const origin = url.origin;

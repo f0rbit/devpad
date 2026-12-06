@@ -23,6 +23,7 @@ import { join } from "node:path";
 import { ApiClient } from "@devpad/api";
 import { project, session } from "@devpad/schema/database/schema";
 import { err, ok, type Result } from "@f0rbit/corpus";
+import { z } from "zod";
 import {
 	type AppName,
 	fill_template,
@@ -31,6 +32,7 @@ import {
 	type RouteFile,
 } from "../../scripts/page-routes";
 import { seed_e2e_fixtures } from "../e2e/fixtures/all";
+import { create_github_rest_fake, media_github_account } from "../e2e/fixtures/media-github";
 import { E2E_CANVAS_PROJECT_ID } from "../e2e/fixtures/canvas-ids";
 import { E2E_CANVAS_P3_PROJECT_ID } from "../e2e/fixtures/canvas-p3-ids";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "../e2e/fixtures/canvas-staging";
@@ -99,6 +101,8 @@ type Context = {
 	name: string;
 	app: AppName;
 	params: Record<string, string>;
+	/** Appended to every path this context fills (query-selected surfaces, e.g. `?profile=`). */
+	query?: string;
 	/** Restrict to these templates (default: every template whose params it fills). */
 	only?: readonly string[];
 	/** testids that MUST appear on the rendered page, per template. */
@@ -115,6 +119,25 @@ const PIPELINE_TEMPLATES = ["/project/:project_id/pipeline", RUN_ROUTE];
 const VARIANTS: Readonly<Partial<Record<string, readonly string[]>>> = {
 	[PROJECT_HOME]: ["", "?view=list"],
 };
+
+/**
+ * The crawl's media profile: a GitHub connection synced from the GitHub REST
+ * fake (`tests/e2e/fixtures/media-github.ts`) with alpha + the private repo
+ * shown and beta hidden, and enough alpha history that the timeline's first
+ * page has `has_more`.
+ */
+const MEDIA_PROFILE_SLUG = "render-crawl";
+const MEDIA_PROFILE_TEMPLATES = ["/connections", "/timeline", "/dashboard"];
+const MEDIA_GITHUB_USER = "render-crawl-gh";
+const MEDIA_GITHUB_TOKEN = "render-crawl-media-token";
+const MEDIA_HISTORY_COMMITS = 120;
+const MEDIA_SYNC_POLLS = 100;
+const MEDIA_SYNC_POLL_MS = 100;
+const media_github = create_github_rest_fake();
+media_github.register(
+	MEDIA_GITHUB_TOKEN,
+	media_github_account(MEDIA_GITHUB_USER, { history_commits: MEDIA_HISTORY_COMMITS }),
+);
 
 type Seeded = {
 	project_slugs: Partial<Record<string, string>>;
@@ -181,6 +204,17 @@ const contexts_for = (seeded: Seeded): Context[] => {
 		{ name: "todo", app: "main", params: { todo_id: E2E_TASK_LEAF } },
 		{ name: "blog post", app: "blog", params: { slug: seeded.post.slug, uuid: seeded.post.uuid } },
 		{ name: "media", app: "media", params: {} },
+		{
+			name: "media · synced profile",
+			app: "media",
+			params: {},
+			query: `?profile=${MEDIA_PROFILE_SLUG}`,
+			only: MEDIA_PROFILE_TEMPLATES,
+			require: {
+				"/connections": ["media-visibility-panel"],
+				"/timeline": ["media-timeline-group", "media-timeline-load-older"],
+			},
+		},
 	];
 };
 
@@ -200,7 +234,7 @@ const plan = (template: RenderTemplate, contexts: readonly Context[]): Result<Pl
 			continue;
 		}
 		for (const variant of VARIANTS[template.template] ?? [""]) {
-			const path = `${filled.value}${variant}`;
+			const path = `${filled.value}${variant}${context.query ?? ""}`;
 			if (seen.has(path)) continue;
 			seen.add(path);
 			planned.push({ context, path });
@@ -325,6 +359,8 @@ const outbound_for =
 	async (request: Request): Promise<Response> => {
 		const url = new URL(request.url);
 		if (url.origin === HARNESS_ORIGINS.pulse) return new Response(null, { status: 204 });
+		const media_sync = media_github.handle(request);
+		if (media_sync !== null) return media_sync;
 		if (url.origin === GITHUB_API && url.pathname === "/user/repos") return Response.json([]);
 		if (url.origin !== HARNESS_ORIGINS.pipelines)
 			return Response.json({ error: "outbound fetch blocked by the render crawl" }, { status: 503 });
@@ -371,8 +407,53 @@ const seed_through_api = async (handle: WorkerdHandle): Promise<Omit<Seeded, "pr
 			html: "<h1>Render crawl</h1><p>A seeded plan document.</p>",
 		}),
 	);
-	unwrap("create media profile", await client.media.profiles.create({ slug: "render-crawl", name: "Render crawl" }));
+	await seed_media_profile(client);
 	return { goal_id: goal.id, post: { slug: post.slug, uuid: post.uuid } };
+};
+
+const created_profile = z.object({ profile: z.object({ id: z.string() }) });
+const created_account = z.object({ account_id: z.string() });
+
+/** Profile + GitHub connection, synced through the refresh route (background) and polled until listed. */
+const seed_media_profile = async (client: ApiClient): Promise<void> => {
+	const profile = unwrap(
+		"create media profile",
+		await client.media.profiles.create({ slug: MEDIA_PROFILE_SLUG, name: "Render crawl" }),
+	);
+	const profile_id = created_profile.parse(profile).profile.id;
+	const account = unwrap(
+		"create media connection",
+		await client.media.connections.create({
+			profile_id,
+			platform: "github",
+			access_token: MEDIA_GITHUB_TOKEN,
+			platform_user_id: MEDIA_GITHUB_USER,
+			platform_username: MEDIA_GITHUB_USER,
+		}),
+	);
+	unwrap("refresh media connection", await client.media.connections.refresh(created_account.parse(account).account_id));
+
+	const expected_commits = MEDIA_HISTORY_COMMITS + 8;
+	let repos: { full_name: string; commits: { total: number } }[] = [];
+	for (let attempt = 0; attempt < MEDIA_SYNC_POLLS && repos.length < 3; attempt++) {
+		const listing = unwrap("media visibility", await client.media.profiles.visibility.get(profile_id)).repos;
+		if (listing.reduce((total, repo) => total + repo.commits.total, 0) === expected_commits) repos = listing;
+		else await Bun.sleep(MEDIA_SYNC_POLL_MS);
+	}
+	if (repos.length < 3) throw new Error("media GitHub sync never completed");
+
+	for (const name of ["alpha", "secret"]) {
+		const repo = `${MEDIA_GITHUB_USER}/${name}`;
+		unwrap(
+			`show ${repo}`,
+			await client.media.profiles.visibility.set_repo(profile_id, {
+				repo,
+				visible: true,
+				commits: true,
+				pull_requests: true,
+			}),
+		);
+	}
 };
 
 /** Project URLs carry the `project_id` slug (`client.projects.getByName`), read back from the seeded rows. */
