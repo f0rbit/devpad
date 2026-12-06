@@ -17,6 +17,8 @@ type ConnectionListProps = {
 	profileSlug?: string | null;
 	initialProfiles?: ProfileSummary[];
 	initialConnections?: ConnectionWithSettings[];
+	/** Server-known devpad API origin for OAuth connect URLs (see `serverApiOrigin`). */
+	apiOrigin?: string;
 };
 
 function NoProfileSelectedError() {
@@ -128,6 +130,7 @@ function ConnectionListContent(props: ConnectionListProps) {
 											platform={platform}
 											profileId={profile.id}
 											profileSlug={profile.slug}
+											apiOrigin={props.apiOrigin ?? ""}
 											connection={getConnection(platform)}
 											onConnectionChange={() => {
 												run_task(Promise.resolve(refetch()), { component: "connection-list", action: "refetch" });

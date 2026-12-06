@@ -1,11 +1,12 @@
 ---
-import { getServerApiClient } from "@devpad/core/ui/api-client";
+import { getServerApiClient, serverApiOrigin } from "@devpad/core/ui/api-client";
 import ConnectionList from "../../components/solid/connection-list";
 import ProfileList from "../../components/solid/profile-list";
 import AppLayout from "../../layouts/AppLayout.astro";
 import type { ConnectionWithSettings, ProfileSummary } from "../../utils/types";
 
 const profileSlug = Astro.url.searchParams.get("profile");
+const apiOrigin = serverApiOrigin(Astro.locals);
 
 let initialProfiles: ProfileSummary[] = [];
 let initialConnections: ConnectionWithSettings[] = [];
@@ -61,6 +62,7 @@ if (Astro.locals.user) {
     <div class="content-skeleton">
       <ConnectionList 
         client:load
+        apiOrigin={apiOrigin}
         profileSlug={profileSlug}
         initialProfiles={initialProfiles}
         initialConnections={initialConnections}

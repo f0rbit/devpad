@@ -15,6 +15,11 @@ type AstroLocals = {
 	};
 };
 
+export function serverApiOrigin(locals: AstroLocals): string {
+	const base_url = process.env.PUBLIC_API_SERVER_URL || locals.runtime?.env?.API_URL || "";
+	return base_url.replace(/\/api\/v1\/?$/, "");
+}
+
 export function getServerApiClient(locals: AstroLocals): ApiClient {
 	const runtime = locals.runtime;
 	const api_app = runtime?.env?.internal_api;

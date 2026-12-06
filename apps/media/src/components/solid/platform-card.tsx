@@ -21,6 +21,8 @@ type Props = {
 	platform: Platform;
 	profileId: string;
 	profileSlug: string;
+	/** Server-known devpad API origin (see `serverApiOrigin`); falls back to the client's API host when empty. */
+	apiOrigin?: string;
 	connection: ConnectionWithSettings | null;
 	onConnectionChange: () => void;
 };
@@ -42,28 +44,28 @@ function RedditSetup(props: { profileId: string; onConnectionChange: () => void 
 	);
 }
 
-function TwitterOAuthButton(props: { profileId: string }) {
+function TwitterOAuthButton(props: { profileId: string; apiOrigin: string }) {
 	const handleConnect = () => {
 		// OAuth routes now accept cookie-based auth, just need profile_id
-		window.location.href = `${apiUrls.auth("/twitter")}?profile_id=${encodeURIComponent(props.profileId)}`;
+		window.location.href = apiUrls.connect("twitter", props.profileId, props.apiOrigin);
 	};
 
 	return (
-		<div class="oauth-setup">
+		<div class="oauth-setup" data-connect-url={apiUrls.connect("twitter", props.profileId, props.apiOrigin)}>
 			<p class="muted text-sm">Connect your Twitter/X account to sync your tweets.</p>
 			<Button onClick={handleConnect}>Connect with Twitter/X</Button>
 		</div>
 	);
 }
 
-function GitHubOAuthButton(props: { profileId: string }) {
+function GitHubOAuthButton(props: { profileId: string; apiOrigin: string }) {
 	const handleConnect = () => {
 		// OAuth routes now accept cookie-based auth, just need profile_id
-		window.location.href = `${apiUrls.auth("/github")}?profile_id=${encodeURIComponent(props.profileId)}`;
+		window.location.href = apiUrls.connect("github", props.profileId, props.apiOrigin);
 	};
 
 	return (
-		<div class="oauth-setup">
+		<div class="oauth-setup" data-connect-url={apiUrls.connect("github", props.profileId, props.apiOrigin)}>
 			<p class="muted text-sm">Connect your GitHub account to sync your commits and pull requests.</p>
 			<Button onClick={handleConnect}>Connect with GitHub</Button>
 		</div>
@@ -197,10 +199,10 @@ export default function PlatformCard(props: Props) {
 					<RedditSetup profileId={props.profileId} onConnectionChange={props.onConnectionChange} />
 				</Match>
 				<Match when={state() === "not_configured" && props.platform === "twitter"}>
-					<TwitterOAuthButton profileId={props.profileId} />
+					<TwitterOAuthButton profileId={props.profileId} apiOrigin={props.apiOrigin ?? ""} />
 				</Match>
 				<Match when={state() === "not_configured" && props.platform === "github"}>
-					<GitHubOAuthButton profileId={props.profileId} />
+					<GitHubOAuthButton profileId={props.profileId} apiOrigin={props.apiOrigin ?? ""} />
 				</Match>
 				<Match when={state() === "not_configured"}>
 					<PlatformSetupForm
