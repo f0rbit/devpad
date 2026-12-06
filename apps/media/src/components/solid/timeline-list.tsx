@@ -1,5 +1,5 @@
 import IslandBoundary from "@/lib/island-boundary";
-import { Badge, Empty } from "@f0rbit/ui";
+import { Badge, Button, Empty } from "@f0rbit/ui";
 import ArrowBigUp from "lucide-solid/icons/arrow-big-up";
 import ChevronDown from "lucide-solid/icons/chevron-down";
 import ChevronRight from "lucide-solid/icons/chevron-right";
@@ -9,10 +9,18 @@ import MessageSquareText from "lucide-solid/icons/message-square-text";
 import Reply from "lucide-solid/icons/reply";
 import { createContext, createResource, createSignal, For, Match, Show, Switch, useContext } from "solid-js";
 import { isServer } from "solid-js/web";
+import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
 import { format } from "@/utils/formatters";
-import type { CommitGroup, PRCommit, PullRequestPayload, TimelineGroup, TimelineItem } from "@/utils/types";
-import { ResourceState } from "./resource-state";
+import type {
+	CommitGroup,
+	PRCommit,
+	ProfileTimelineResponse,
+	PullRequestPayload,
+	TimelineGroup,
+	TimelineItem,
+} from "@/utils/types";
+import { ErrorDisplay, ResourceState } from "./resource-state";
 
 const GithubUsernamesContext = createContext<string[]>([]);
 
@@ -23,14 +31,20 @@ const stripOwnerPrefix = (repo: string, usernames: string[]): string => {
 	return repo;
 };
 
-type TimelineData = {
+/** One fetched slice of the profile timeline: whole date groups plus the cursor for the next (older) slice. */
+export type TimelinePage = {
 	groups: TimelineGroup[];
-	githubUsernames: string[];
+	next_before: string | null;
 };
+
+export const page_of = (response: ProfileTimelineResponse): TimelinePage => ({
+	groups: response.data.groups,
+	next_before: response.meta.has_more ? response.meta.next_before : null,
+});
 
 type TimelineListProps = {
 	profileSlug?: string | null;
-	initialGroups?: TimelineGroup[];
+	initialPage?: TimelinePage;
 };
 
 export default function TimelineList(props: TimelineListProps) {
@@ -42,37 +56,46 @@ export default function TimelineList(props: TimelineListProps) {
 }
 
 function TimelineListContent(props: TimelineListProps) {
-	const [fetchTrigger] = createSignal(0);
-
-	// Check if SSR provided data (even if empty array - that's valid SSR data)
-	const hasSSRData = props.initialGroups !== undefined;
+	// SSR data (even an empty page) means the first page is already here.
+	const hasSSRData = props.initialPage !== undefined;
 
 	const [data] = createResource(
-		() => {
-			const trigger = fetchTrigger();
-			const slug = props.profileSlug;
-
-			// Skip initial fetch if we have SSR data (even empty array means SSR succeeded)
-			if (trigger === 0 && hasSSRData) {
-				return null;
-			}
-
-			return slug;
-		},
-		async (slug): Promise<TimelineData | null> => {
+		() => (hasSSRData ? null : props.profileSlug),
+		async (slug): Promise<TimelinePage | null> => {
 			if (isServer) return null;
 			if (!slug) return null;
 			const result = await getClient().media.profiles.timeline(slug);
 			if (!result.ok) throw new Error(result.error.message);
-			return {
-				groups: result.value.groups,
-				githubUsernames: [],
-			};
+			return page_of(result.value);
 		},
-		{
-			initialValue: hasSSRData ? { groups: props.initialGroups ?? [], githubUsernames: [] } : undefined,
-		},
+		{ initialValue: props.initialPage },
 	);
+
+	const [older, setOlder] = createSignal<TimelinePage[]>([]);
+	const [loadingMore, setLoadingMore] = createSignal(false);
+	const [moreError, setMoreError] = createSignal<string | null>(null);
+
+	const nextBefore = (): string | null => {
+		const pages = older();
+		const last = pages.at(-1);
+		if (last) return last.next_before;
+		return data()?.next_before ?? null;
+	};
+
+	const loadOlder = async () => {
+		const slug = props.profileSlug;
+		const before = nextBefore();
+		if (!slug || !before) return;
+		setLoadingMore(true);
+		setMoreError(null);
+		const result = await getClient().media.profiles.timeline(slug, { before });
+		setLoadingMore(false);
+		if (!result.ok) {
+			setMoreError(result.error.message);
+			return;
+		}
+		setOlder((pages) => [...pages, page_of(result.value)]);
+	};
 
 	const profileSlug = () => props.profileSlug;
 
@@ -80,9 +103,30 @@ function TimelineListContent(props: TimelineListProps) {
 		<Show when={profileSlug()} fallback={<NoProfileSelected />}>
 			<div class="timeline">
 				<ResourceState resource={data} loadingMessage="Loading timeline..." errorPrefix="Failed to load timeline">
-					{(response) => (
-						<GithubUsernamesContext.Provider value={response.githubUsernames}>
-							<TimelineGroups groups={response.groups} />
+					{(first) => (
+						<GithubUsernamesContext.Provider value={[]}>
+							<div class="stack">
+								<TimelineGroups groups={[...first.groups, ...older().flatMap((page) => page.groups)]} />
+								<Show when={moreError()}>
+									{(message) => <ErrorDisplay message={message()} prefix="Failed to load older activity" />}
+								</Show>
+								<Show when={nextBefore()}>
+									<div class="row" style={{ "justify-content": "center" }}>
+										<Button
+											data-testid="media-timeline-load-older"
+											variant="secondary"
+											size="sm"
+											loading={loadingMore()}
+											disabled={loadingMore()}
+											onClick={() => {
+												run_task(loadOlder(), { component: "timeline-list", action: "load-older" });
+											}}
+										>
+											Load older activity
+										</Button>
+									</div>
+								</Show>
+							</div>
 						</GithubUsernamesContext.Provider>
 					)}
 				</ResourceState>
@@ -105,25 +149,26 @@ type TimelineGroupsProps = {
 	groups: TimelineGroup[];
 };
 
+const entry_time = (entry: TimelineItem | CommitGroup): number =>
+	new Date(entry.type === "commit_group" ? (entry.commits[0]?.timestamp ?? entry.date) : entry.timestamp).getTime();
+
+const newest_first = (items: (TimelineItem | CommitGroup)[]): (TimelineItem | CommitGroup)[] =>
+	items.toSorted((a, b) => entry_time(b) - entry_time(a));
+
+/** Date groups render as `display: contents` wrappers so the flat timeline layout is unchanged. */
 function TimelineGroups(props: TimelineGroupsProps) {
-	// Flatten all items from all groups into a single sorted list
-	const allItems = () => {
-		const items: (TimelineItem | CommitGroup)[] = [];
-		for (const group of props.groups) {
-			items.push(...group.items);
-		}
-		// Sort by timestamp descending
-		return items.toSorted((a, b) => {
-			const timeA = a.type === "commit_group" ? (a.commits[0]?.timestamp ?? a.date) : a.timestamp;
-			const timeB = b.type === "commit_group" ? (b.commits[0]?.timestamp ?? b.date) : b.timestamp;
-			return new Date(timeB).getTime() - new Date(timeA).getTime();
-		});
-	};
+	const hasItems = () => props.groups.some((group) => group.items.length > 0);
 
 	return (
-		<Show when={allItems().length > 0} fallback={<EmptyTimeline />}>
+		<Show when={hasItems()} fallback={<EmptyTimeline />}>
 			<div class="timeline-flat">
-				<For each={allItems()}>{(item) => <TimelineEntry item={item} />}</For>
+				<For each={props.groups}>
+					{(group) => (
+						<div data-testid="media-timeline-group" data-date={group.date} style={{ display: "contents" }}>
+							<For each={newest_first(group.items)}>{(item) => <TimelineEntry item={item} />}</For>
+						</div>
+					)}
+				</For>
 			</div>
 		</Show>
 	);

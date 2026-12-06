@@ -90,7 +90,7 @@ type DashboardContentProps = {
 function DashboardContent(props: DashboardContentProps) {
 	const [selectedDate, setSelectedDate] = createSignal<string | null>(null);
 
-	const groups = () => props.response.groups;
+	const groups = () => props.response.data.groups;
 	const stats = (): Stats => calculateDashboardStats(groups());
 	const platforms = () => calculatePlatformDistribution(groups());
 	const activity = () => calculateActivityByWeek(groups(), 52);

@@ -13,7 +13,21 @@ export type {
 	PostUpdate,
 } from "@devpad/schema/blog/types";
 export type { PlatformSettings } from "@devpad/schema/media/settings";
-export type { Timeline } from "@devpad/schema/media/timeline";
+export type {
+	FilterItemType,
+	ProfileRepoVisibility,
+	ProfileVisibility,
+	RepoItemVisibility,
+	SetRepoVisibilityInput,
+} from "@devpad/schema/media/profiles";
+export type {
+	CommitGroup,
+	DateGroup,
+	ProfileTimelineMeta,
+	ProfileTimelineResponse,
+	Timeline,
+	TimelineItem,
+} from "@devpad/schema/media/timeline";
 export {
 	type PulseErrorIssue,
 	type PulseErrorsResult,

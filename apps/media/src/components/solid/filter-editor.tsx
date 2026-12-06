@@ -24,8 +24,9 @@ const FILTER_KEYS: FilterKey[] = ["repo", "subreddit", "keyword", "twitter_accou
 
 const toFilterKey = (value: string): FilterKey => FILTER_KEYS.find((k) => k === value) ?? "keyword";
 
+/** GitHub repo rules are owned by the GitHub card's visibility panel — the editor never writes or lists them. */
 const FILTER_KEYS_BY_PLATFORM: Record<string, string[]> = {
-	github: ["repo", "keyword"],
+	github: ["keyword"],
 	reddit: ["subreddit", "keyword"],
 	twitter: ["twitter_account", "keyword"],
 };
@@ -53,6 +54,9 @@ const formatFilterDescription = (filter: ProfileFilter): string => {
 	return `${keyLabel}: ${filter.filter_value}`;
 };
 
+const isPanelOwned = (accounts: Account[], filter: ProfileFilter): boolean =>
+	filter.filter_key === "repo" && getPlatformForAccount(accounts, filter.account_id) === "github";
+
 const groupAccountsByPlatform = (accounts: Account[]): Map<string, Account[]> =>
 	accounts.reduce((map, account) => {
 		const existing = map.get(account.platform) ?? [];
@@ -62,6 +66,7 @@ const groupAccountsByPlatform = (accounts: Account[]): Map<string, Account[]> =>
 
 export default function FilterEditor(props: FilterEditorProps) {
 	const [filters, { refetch }] = createResource(() => fetchFilters(props.profileId));
+	const editableFilters = () => (filters() ?? []).filter((filter) => !isPanelOwned(props.accounts, filter));
 
 	const [accountId, setAccountId] = createSignal(props.accounts[0]?.id ?? "");
 	const [filterType, setFilterType] = createSignal<"include" | "exclude">("include");
@@ -140,11 +145,11 @@ export default function FilterEditor(props: FilterEditorProps) {
 
 				<Show when={!filters.loading && !filters.error}>
 					<div class="filter-list">
-						<Show when={(filters()?.length ?? 0) === 0}>
+						<Show when={editableFilters().length === 0}>
 							<Empty title="No filters configured" description="Add filters to include or exclude specific content." />
 						</Show>
 
-						<For each={filters()}>
+						<For each={editableFilters()}>
 							{(filter) => (
 								<FilterItem
 									filter={filter}
@@ -201,13 +206,21 @@ export default function FilterEditor(props: FilterEditorProps) {
 						</div>
 					</FormField>
 
-					<FormField label="Filter Key">
-						<Select value={filterKey()} onChange={(e) => setFilterKey(toFilterKey(e.currentTarget.value))}>
-							<For each={availableFilterKeys()}>
-								{(key) => <option value={key}>{FILTER_KEY_LABELS[key] ?? key}</option>}
-							</For>
-						</Select>
-					</FormField>
+					<Show when={availableFilterKeys().length > 1}>
+						<FormField label="Filter Key">
+							<Select value={filterKey()} onChange={(e) => setFilterKey(toFilterKey(e.currentTarget.value))}>
+								<For each={availableFilterKeys()}>
+									{(key) => <option value={key}>{FILTER_KEY_LABELS[key] ?? key}</option>}
+								</For>
+							</Select>
+						</FormField>
+					</Show>
+
+					<Show when={selectedPlatform() === "github"}>
+						<p class="text-muted text-sm">
+							Which repositories show is set in the GitHub card's "What this profile shows" panel.
+						</p>
+					</Show>
 
 					<FormField label="Value" error={error() ?? undefined}>
 						<Input

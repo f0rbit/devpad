@@ -10,8 +10,18 @@ import type {
 	PostsResponse,
 	PostUpdate,
 } from "@devpad/schema/blog/types";
+import {
+	type ProfileVisibility,
+	ProfileVisibilitySchema,
+	type SetRepoVisibilityInput,
+	SetRepoVisibilitySchema,
+} from "@devpad/schema/media/profiles";
 import type { PlatformSettings } from "@devpad/schema/media/settings";
-import type { Timeline } from "@devpad/schema/media/timeline";
+import {
+	type ProfileTimelineResponse,
+	ProfileTimelineResponseSchema,
+	type Timeline,
+} from "@devpad/schema/media/timeline";
 import {
 	pipeline_analysis_template_list_wire,
 	pipeline_analysis_template_wire,
@@ -1224,16 +1234,36 @@ export class ApiClient {
 					wrap(() => this.clients.media.delete(`/profiles/${profile_id}/filters/${filter_id}`)),
 			},
 
-			timeline: (slug: string, params?: { limit?: number; before?: string }): Promise<ApiResult<Timeline>> =>
-				wrap(() => {
+			/** `before` is an exclusive YYYY-MM-DD cursor (`meta.next_before`), `since` an inclusive YYYY-MM-DD lower bound. */
+			timeline: (
+				slug: string,
+				params?: { limit?: number; before?: string; since?: string },
+			): Promise<ApiResult<ProfileTimelineResponse>> =>
+				wrap(async () => {
 					const query: Record<string, string> = {};
 					if (params?.limit) query.limit = String(params.limit);
 					if (params?.before) query.before = params.before;
-					return this.clients.media.get<Timeline>(
+					if (params?.since) query.since = params.since;
+					const raw = await this.clients.media.get<unknown>(
 						`/profiles/${slug}/timeline`,
 						Object.keys(query).length ? { query } : {},
 					);
+					return ProfileTimelineResponseSchema.parse(raw);
 				}),
+
+			visibility: {
+				get: (profile_id: string): Promise<ApiResult<ProfileVisibility>> =>
+					wrap(async () =>
+						ProfileVisibilitySchema.parse(await this.clients.media.get<unknown>(`/profiles/${profile_id}/visibility`)),
+					),
+
+				set_repo: (profile_id: string, input: SetRepoVisibilityInput): Promise<ApiResult<SetRepoVisibilityInput>> =>
+					wrap(async () =>
+						SetRepoVisibilitySchema.parse(
+							await this.clients.media.put<unknown>(`/profiles/${profile_id}/visibility/repos`, { body: input }),
+						),
+					),
+			},
 		},
 
 		connections: {
