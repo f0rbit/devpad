@@ -1,5 +1,7 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
+import type { FilterItemType } from "../media/profiles.js";
+
 export { corpus_snapshots } from "@f0rbit/corpus/schema";
 
 export type MediaPlatform = "github" | "bluesky" | "youtube" | "devpad" | "reddit" | "twitter";
@@ -92,6 +94,7 @@ export const media_profile_filters = sqliteTable(
 		filter_type: text("filter_type").notNull().$type<"include" | "exclude">(),
 		filter_key: text("filter_key").notNull(),
 		filter_value: text("filter_value").notNull(),
+		item_type: text("item_type").$type<FilterItemType>(),
 		created_at: text("created_at").notNull(),
 		updated_at: text("updated_at").notNull(),
 	},

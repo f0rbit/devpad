@@ -1,0 +1,1 @@
+ALTER TABLE `media_profile_filters` ADD `item_type` text;
