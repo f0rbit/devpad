@@ -66,13 +66,24 @@ describe("media connections integration", () => {
 			expect(result.ok).toBe(true);
 			if (!result.ok) return;
 
-			const value = result.value as any;
-			const connections_list = Array.isArray(value) ? value : (value.accounts ?? value.connections ?? []);
-			expect(connections_list.length).toBe(1);
-
-			const conn = connections_list[0];
+			expect(result.value).toHaveLength(1);
+			const [conn] = result.value;
 			expect(conn.account_id).toBe(connection_id);
 			expect(conn.platform).toBe("github");
+		});
+
+		// Regression: the card took `connection.id` (undefined on this wire shape) and
+		// POSTed /connections/undefined/refresh → 404 "Resource not found" in prod.
+		test("the listed account id drives refresh without a 404", async () => {
+			const result = await m.client.media.connections.list(profile_id, { include_settings: true });
+			expect(result.ok).toBe(true);
+			if (!result.ok) return;
+			const [conn] = result.value;
+			expect(conn.account_id).toBe(connection_id);
+			expect("id" in conn).toBe(false);
+
+			const refreshed = await m.client.media.connections.refresh(conn.account_id);
+			expect(refreshed.ok).toBe(true);
 		});
 
 		test("should update connection status (deactivate)", async () => {

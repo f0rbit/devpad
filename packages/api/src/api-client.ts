@@ -11,6 +11,12 @@ import type {
 	PostUpdate,
 } from "@devpad/schema/blog/types";
 import {
+	type MediaConnection,
+	type MediaConnectionCreated,
+	MediaConnectionCreatedSchema,
+	MediaConnectionsResponseSchema,
+	type MediaConnectionStatus,
+	MediaConnectionStatusSchema,
 	type ProfileVisibility,
 	ProfileVisibilitySchema,
 	type SetRepoVisibilityInput,
@@ -62,7 +68,6 @@ import {
 	PulseSummarySchema,
 } from "@devpad/schema/pulse";
 import type {
-	Account,
 	AddFilterInput,
 	CreateProfileInput,
 	Profile,
@@ -1267,12 +1272,12 @@ export class ApiClient {
 		},
 
 		connections: {
-			list: (profile_id: string, options?: { include_settings?: boolean }): Promise<ApiResult<Account[]>> =>
+			list: (profile_id: string, options?: { include_settings?: boolean }): Promise<ApiResult<MediaConnection[]>> =>
 				wrap(async () => {
 					const query: Record<string, string> = { profile_id };
 					if (options?.include_settings) query.include_settings = "true";
-					const res = await this.clients.media.get<{ accounts: Account[] }>("/connections", { query });
-					return res.accounts;
+					return MediaConnectionsResponseSchema.parse(await this.clients.media.get<unknown>("/connections", { query }))
+						.accounts;
 				}),
 
 			create: (data: {
@@ -1283,7 +1288,10 @@ export class ApiClient {
 				platform_user_id?: string;
 				platform_username?: string;
 				token_expires_at?: string;
-			}): Promise<ApiResult<Account>> => wrap(() => this.clients.media.post<Account>("/connections", { body: data })),
+			}): Promise<ApiResult<MediaConnectionCreated>> =>
+				wrap(async () =>
+					MediaConnectionCreatedSchema.parse(await this.clients.media.post<unknown>("/connections", { body: data })),
+				),
 
 			delete: (account_id: string): Promise<ApiResult<{ success: boolean }>> =>
 				wrap(() => this.clients.media.delete<{ success: boolean }>(`/connections/${account_id}`)),
@@ -1294,11 +1302,13 @@ export class ApiClient {
 			refreshAll: (): Promise<ApiResult<unknown>> =>
 				wrap(() => this.clients.media.post<unknown>("/connections/refresh-all")),
 
-			updateStatus: (account_id: string, is_active: boolean): Promise<ApiResult<Account>> =>
-				wrap(() =>
-					this.clients.media.patch<Account>(`/connections/${account_id}`, {
-						body: { is_active },
-					}),
+			updateStatus: (account_id: string, is_active: boolean): Promise<ApiResult<MediaConnectionStatus>> =>
+				wrap(async () =>
+					MediaConnectionStatusSchema.parse(
+						await this.clients.media.patch<unknown>(`/connections/${account_id}`, {
+							body: { is_active },
+						}),
+					),
 				),
 
 			settings: {

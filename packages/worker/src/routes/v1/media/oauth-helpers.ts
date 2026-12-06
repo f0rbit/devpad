@@ -158,13 +158,40 @@ const state_error_status = (error: OAuthStateError): 400 | 500 => (error.kind ==
 
 /* ─── Redirects + URIs ───────────────────────────────────────────── */
 
-export const getFrontendUrl = (c: HonoContext): string => c.get("config").frontend_url || "http://localhost:4321";
+const MEDIA_DEV_ORIGIN = "http://localhost:3003";
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-export const redirectWithError = (c: HonoContext, platform: MediaOAuthPlatform, error_code: string): Response =>
-	c.redirect(`${getFrontendUrl(c)}/connections?error=${platform}_${error_code}`);
+/**
+ * The media app's origin, derived from `frontend_url` (never from the request):
+ * the unified edge serves media on the `media.` subdomain of the main host
+ * (`devpad.tools` → `media.devpad.tools`, `staging.devpad.tools` →
+ * `media.staging.devpad.tools`); local dev runs the media app on :3003.
+ */
+export const media_frontend_url = (frontend_url: string): string => {
+	const parsed = try_catch(
+		() => new URL(frontend_url),
+		() => null,
+	);
+	if (!parsed.ok || LOOPBACK_HOSTS.has(parsed.value.hostname)) return MEDIA_DEV_ORIGIN;
+	if (parsed.value.hostname.startsWith("media.")) return parsed.value.origin;
+	return `${parsed.value.protocol}//media.${parsed.value.host}`;
+};
 
-export const redirectWithSuccess = (c: HonoContext, platform: MediaOAuthPlatform): Response =>
-	c.redirect(`${getFrontendUrl(c)}/connections?success=${platform}`);
+/** `<media origin>/connections?…` — keeps the profile in view when the caller knows it. */
+const connections_url = (c: HonoContext, outcome: Record<string, string>, profile_slug?: string): string => {
+	const params = new URLSearchParams(profile_slug ? { profile: profile_slug, ...outcome } : outcome);
+	return `${media_frontend_url(c.get("config").frontend_url)}/connections?${params.toString()}`;
+};
+
+export const redirectWithError = (
+	c: HonoContext,
+	platform: MediaOAuthPlatform,
+	error_code: string,
+	profile_slug?: string,
+): Response => c.redirect(connections_url(c, { error: `${platform}_${error_code}` }, profile_slug));
+
+export const redirectWithSuccess = (c: HonoContext, platform: MediaOAuthPlatform, profile_slug?: string): Response =>
+	c.redirect(connections_url(c, { success: platform }, profile_slug));
 
 /** The platform's callback on the api_url host; GitHub's comes from the shared `github_redirect_uris`. */
 export const media_redirect_uri = (api_url: string, platform: MediaOAuthPlatform): string =>
@@ -181,20 +208,26 @@ const live_session_user = (c: HonoContext): AuthUser | null => {
 	return user;
 };
 
-const owned_profile_id = (db: Database, user_id: string, id_or_slug: string): Promise<Result<string | null, string>> =>
+type OwnedProfile = { id: string; slug: string };
+
+const owned_profile = (
+	db: Database,
+	user_id: string,
+	id_or_slug: string,
+): Promise<Result<OwnedProfile | null, string>> =>
 	try_catch_async(
 		async () => {
 			const row = await db
-				.select({ id: profiles.id })
+				.select({ id: profiles.id, slug: profiles.slug })
 				.from(profiles)
 				.where(and(eq(profiles.user_id, user_id), or(eq(profiles.id, id_or_slug), eq(profiles.slug, id_or_slug))))
 				.get();
-			return row?.id ?? null;
+			return row ?? null;
 		},
 		(e: unknown) => String(e),
 	);
 
-export type ConnectStart = { user_id: string; profile_id: string; ctx: MediaAppContext };
+export type ConnectStart = { user_id: string; profile_id: string; profile_slug: string; ctx: MediaAppContext };
 
 const media_unavailable = (c: HonoContext): Response => c.json({ error: "media_unavailable" }, 503);
 
@@ -216,13 +249,13 @@ export const begin_connect = async (
 
 	const ctx = c.get("mediaContext");
 	if (!ctx) return err(media_unavailable(c));
-	const profile = await owned_profile_id(ctx.db, user.id, id_or_slug);
+	const profile = await owned_profile(ctx.db, user.id, id_or_slug);
 	if (!profile.ok) {
 		c.get("log")?.error("media_oauth_profile_lookup_failed", undefined, { platform, error: profile.error });
 		return err(redirectWithError(c, platform, "invalid_profile"));
 	}
 	if (profile.value === null) return err(redirectWithError(c, platform, "invalid_profile"));
-	return ok({ user_id: user.id, profile_id: profile.value, ctx });
+	return ok({ user_id: user.id, profile_id: profile.value.id, profile_slug: profile.value.slug, ctx });
 };
 
 export type StateExtras = Pick<MediaOAuthState, "byo" | "code_verifier">;
@@ -395,21 +428,22 @@ export const createOAuthCallback = (config: OAuthCallbackConfig) => async (c: Ho
 
 	const ctx = c.get("mediaContext");
 	if (!ctx) return media_unavailable(c);
-	const profile = await owned_profile_id(ctx.db, user.id, state.value.profile_id);
+	const profile = await owned_profile(ctx.db, user.id, state.value.profile_id);
 	if (!profile.ok) {
 		log?.error("media_oauth_profile_lookup_failed", undefined, { platform, error: profile.error });
 		return redirectWithError(c, platform, "save_failed");
 	}
-	if (profile.value !== state.value.profile_id) {
+	if (profile.value?.id !== state.value.profile_id) {
 		log?.warning("media_oauth_profile_not_owned", { platform });
 		return c.json({ error: `${platform}_profile_forbidden` }, 403);
 	}
+	const profile_slug = profile.value.slug;
 
 	const env_secrets = config.getSecrets(c.get("oauth_secrets"));
 	const { clientId, clientSecret } = config.resolveSecrets
 		? await config.resolveSecrets(ctx, state.value, env_secrets)
 		: env_secrets;
-	if (!clientId || !clientSecret) return redirectWithError(c, platform, "not_configured");
+	if (!clientId || !clientSecret) return redirectWithError(c, platform, "not_configured", profile_slug);
 
 	const provider = media_oauth_provider(c);
 	const tokens = await provider.exchange_code({
@@ -422,13 +456,13 @@ export const createOAuthCallback = (config: OAuthCallbackConfig) => async (c: Ho
 	});
 	if (!tokens.ok) {
 		log?.error("media_oauth_token_exchange_failed", undefined, { platform, message: tokens.error.message });
-		return redirectWithError(c, platform, "token_failed");
+		return redirectWithError(c, platform, "token_failed", profile_slug);
 	}
 
 	const platform_user = await provider.fetch_user(platform, tokens.value.access_token);
 	if (!platform_user.ok) {
 		log?.error("media_oauth_user_fetch_failed", undefined, { platform, message: platform_user.error.message });
-		return redirectWithError(c, platform, "user_failed");
+		return redirectWithError(c, platform, "user_failed", profile_slug);
 	}
 
 	const saved = await upsertOAuthAccount(
@@ -441,9 +475,9 @@ export const createOAuthCallback = (config: OAuthCallbackConfig) => async (c: Ho
 	);
 	if (!saved.ok) {
 		log?.error("media_oauth_save_failed", undefined, { platform, kind: saved.error.kind });
-		return redirectWithError(c, platform, "save_failed");
+		return redirectWithError(c, platform, "save_failed", profile_slug);
 	}
 
 	if (config.onSuccess) await config.onSuccess(ctx, state.value);
-	return redirectWithSuccess(c, platform);
+	return redirectWithSuccess(c, platform, profile_slug);
 };
