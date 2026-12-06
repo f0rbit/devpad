@@ -40,7 +40,7 @@ export type StoreConfig<TIncoming, TStored> = {
 };
 
 export type ProcessError = {
-	kind: "fetch_failed";
+	kind: "fetch_failed" | "store_failed";
 	message: string;
 	original_kind?: string;
 	retry_after_seconds?: number;

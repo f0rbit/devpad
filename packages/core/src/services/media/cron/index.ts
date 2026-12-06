@@ -1,8 +1,9 @@
+import { try_catch_async } from "@f0rbit/corpus";
 import { createLogger } from "../../../utils/logger";
 import type { AppContext } from "../context";
 import type { ProviderFactory } from "../platforms/types";
 import { type AccountWithUser, connection } from "../services/connections";
-import { processAccount, userTimeline } from "../sync";
+import { type ProcessingError, processAccount, userTimeline } from "../sync";
 import type { CronResult } from "./types";
 
 export {
@@ -38,29 +39,26 @@ const groupAccountsByUser = (accountsWithUsers: AccountWithUser[]): Map<string, 
 	return userAccounts;
 };
 
-const processAccountBatch = async (
-	ctx: AppContext,
-	userAccountsList: AccountWithUser[],
-	result: CronResult,
-): Promise<boolean> => {
-	const results = await Promise.allSettled(
-		userAccountsList.map(async (account) => {
-			result.processed_accounts++;
-			const snapshot = await processAccount(ctx, account);
-			return snapshot !== null;
-		}),
+type AccountRun = { account_id: string; outcome: "synced" | "skipped" | "failed" };
+
+// Results are per account: a skipped account (rate-limit gate / fetch
+// interval) is neither processed nor failed, and a thrown processor is a
+// failure, never silently dropped.
+const runAccount = async (ctx: AppContext, account: AccountWithUser): Promise<AccountRun> => {
+	const result = await try_catch_async(
+		() => processAccount(ctx, account),
+		(e): ProcessingError => ({ kind: "exception", message: String(e) }),
 	);
-
-	let hasUpdates = false;
-	for (const res of results) {
-		if (res.status === "rejected") {
-			log.error("Account processing failed", { reason: String(res.reason) });
-		} else if (res.value) {
-			hasUpdates = true;
-		}
+	if (!result.ok) {
+		log.error("Account processing threw", { account_id: account.id, error: result.error.message });
+		return { account_id: account.id, outcome: "failed" };
 	}
-
-	return hasUpdates;
+	const processed = result.value;
+	if (!processed.ok) {
+		log.error("Account processing failed", { account_id: account.id, error: processed.error });
+		return { account_id: account.id, outcome: "failed" };
+	}
+	return { account_id: account.id, outcome: processed.value.status };
 };
 
 export async function handleCron(ctx: AppContext): Promise<CronResult> {
@@ -68,9 +66,11 @@ export async function handleCron(ctx: AppContext): Promise<CronResult> {
 
 	const result: CronResult = {
 		processed_accounts: 0,
+		skipped_accounts: 0,
 		updated_users: [],
 		failed_accounts: [],
 		timelines_generated: 0,
+		failed_timelines: [],
 	};
 
 	const accountsWithUsers = await connection.activeAll(ctx.db);
@@ -81,20 +81,30 @@ export async function handleCron(ctx: AppContext): Promise<CronResult> {
 	const updatedUsers = new Set<string>();
 
 	for (const [userId, userAccountsList] of userAccounts) {
-		const hasUpdates = await processAccountBatch(ctx, userAccountsList, result);
-		if (hasUpdates) {
-			updatedUsers.add(userId);
+		const runs = await Promise.all(userAccountsList.map((account) => runAccount(ctx, account)));
+		for (const run of runs) {
+			if (run.outcome === "skipped") {
+				result.skipped_accounts++;
+				continue;
+			}
+			result.processed_accounts++;
+			if (run.outcome === "failed") result.failed_accounts.push(run.account_id);
+			else updatedUsers.add(userId);
 		}
 	}
 
-	result.timelines_generated = await userTimeline.regenerate(ctx.backend, updatedUsers, userAccounts);
+	const regen = await userTimeline.regenerateMany(ctx, updatedUsers);
+	result.timelines_generated = regen.generated.length;
+	result.failed_timelines = regen.failed;
 	result.updated_users = Array.from(updatedUsers);
 
 	log.info("Cron job completed", {
 		processed: result.processed_accounts,
+		skipped: result.skipped_accounts,
 		timelines: result.timelines_generated,
 		updated_users: result.updated_users.length,
 		failed: result.failed_accounts.length,
+		failed_timelines: result.failed_timelines.length,
 	});
 
 	return result;

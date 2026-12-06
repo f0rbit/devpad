@@ -6,13 +6,14 @@ import {
 	type CronError,
 	DevpadRawSchema,
 	type Platform,
+	profiles,
 	rateLimits,
 	type TimelineItem,
 	YouTubeRawSchema,
 } from "@devpad/schema/media";
-import type { Backend, CorpusError } from "@f0rbit/corpus";
-import { pipe, type Result, to_nullable, try_catch } from "@f0rbit/corpus";
-import { eq, sql } from "drizzle-orm";
+import type { Backend, CorpusError, Store } from "@f0rbit/corpus";
+import { err, ok, pipe, type Result, try_catch, try_catch_async } from "@f0rbit/corpus";
+import { and, eq, sql } from "drizzle-orm";
 import { createLogger } from "../../utils/logger";
 import type { AppContext } from "./context";
 import { processGitHubAccount } from "./cron/processors/github";
@@ -34,9 +35,12 @@ export type { AccountWithUser };
 // Types
 // ============================================================================
 
+// `store_id`@`version` is a real corpus version (the meta store for multi-store
+// platforms, the raw store otherwise) — it becomes the timeline's lineage parent.
 export type RawSnapshot = {
 	account_id: string;
 	platform: string;
+	store_id: string;
 	version: string;
 	data: unknown;
 };
@@ -296,12 +300,27 @@ const toProcessError = (e: ProviderError): CronError => ({
 	message: formatProviderError(e),
 });
 
+const metaStoreIdFor = (platform: Platform, account_id: string): string => {
+	switch (platform) {
+		case "github":
+			return store.id.github.meta(account_id);
+		case "reddit":
+			return store.id.reddit.meta(account_id);
+		case "twitter":
+			return store.id.twitter.meta(account_id);
+		case "bluesky":
+		case "youtube":
+		case "devpad":
+			return store.id.raw(platform, account_id);
+	}
+};
+
 const processPlatformAccountWithProcessor = async (
 	ctx: AppContext,
 	account: AccountWithUser,
 	processor: CronProcessor,
 	platform: Platform,
-): Promise<RawSnapshot | null> =>
+): Promise<Result<AccountSyncOutcome, ProcessingError>> =>
 	pipe(secrets.decrypt(account.access_token_encrypted, ctx.encryptionKey))
 		.map_err((e): ProcessingError => ({ kind: e.kind, message: e.message }))
 		.tap_err(() => {
@@ -321,20 +340,26 @@ const processPlatformAccountWithProcessor = async (
 		})
 		.tap((result) => recordSuccess(ctx.db, account.id, result.rate_limit))
 		.map(
-			(result): RawSnapshot => ({
-				account_id: account.id,
-				platform,
-				version: result.meta_version,
-				data: {
-					type: `${platform}_multi_store`,
-					...result.stats,
+			(result): AccountSyncOutcome => ({
+				status: "synced",
+				snapshot: {
+					account_id: account.id,
+					platform,
+					store_id: metaStoreIdFor(platform, account.id),
+					version: result.meta_version,
+					data: {
+						type: `${platform}_multi_store`,
+						...result.stats,
+					},
 				},
 			}),
 		)
-		.unwrap_or(null as unknown as RawSnapshot)
-		.then((r) => r as RawSnapshot | null);
+		.result();
 
-const processGenericAccount = async (ctx: AppContext, account: AccountWithUser): Promise<RawSnapshot | null> =>
+const processGenericAccount = async (
+	ctx: AppContext,
+	account: AccountWithUser,
+): Promise<Result<AccountSyncOutcome, ProcessingError>> =>
 	pipe(secrets.decrypt(account.access_token_encrypted, ctx.encryptionKey))
 		.map_err((e): CronError => ({ kind: "encryption_error", operation: "decrypt", message: e.message }))
 		.flat_map((token) => {
@@ -358,16 +383,20 @@ const processGenericAccount = async (ctx: AppContext, account: AccountWithUser):
 		)
 		.tap_err(logProcessError(account.id))
 		.tap(() => recordSuccess(ctx.db, account.id))
+		.map_err((e): ProcessingError => ({ kind: e.kind, message: e.message }))
 		.map(
-			(result: { raw_data: Record<string, unknown>; version: string }): RawSnapshot => ({
-				account_id: account.id,
-				platform: account.platform,
-				version: result.version,
-				data: result.raw_data,
+			(result: { raw_data: Record<string, unknown>; version: string }): AccountSyncOutcome => ({
+				status: "synced",
+				snapshot: {
+					account_id: account.id,
+					platform: account.platform,
+					store_id: store.id.raw(account.platform, account.id),
+					version: result.version,
+					data: result.raw_data,
+				},
 			}),
 		)
-		.unwrap_or(null as unknown as RawSnapshot)
-		.then((r) => r as RawSnapshot | null);
+		.result();
 
 export type ProcessAccountOptions = {
 	// Bypasses the platform fetch interval (manual single-account refresh).
@@ -375,11 +404,20 @@ export type ProcessAccountOptions = {
 	force?: boolean;
 };
 
+// "skipped" is a deliberate no-op (rate-limit/circuit gate or fetch interval),
+// never a failure; callers count synced/skipped/failed from this alone.
+export type AccountSyncOutcome =
+	| { status: "synced"; snapshot: RawSnapshot }
+	| { status: "skipped"; reason: "rate_limited" | "interval" };
+
+const skipped = (reason: "rate_limited" | "interval"): Result<AccountSyncOutcome, ProcessingError> =>
+	ok({ status: "skipped", reason });
+
 export const processAccount = async (
 	ctx: AppContext,
 	account: AccountWithUser,
 	options: ProcessAccountOptions = {},
-): Promise<RawSnapshot | null> => {
+): Promise<Result<AccountSyncOutcome, ProcessingError>> => {
 	const rateLimitRow = await ctx.db
 		.select({
 			remaining: rateLimits.remaining,
@@ -393,7 +431,7 @@ export const processAccount = async (
 		.get();
 
 	if (!shouldFetch(toRateLimitState(rateLimitRow ?? null))) {
-		return null;
+		return skipped("rate_limited");
 	}
 
 	const platform = account.platform as Platform;
@@ -401,7 +439,7 @@ export const processAccount = async (
 	switch (platform) {
 		case "github": {
 			if (!options.force && !shouldFetchForPlatform("github", account.last_fetched_at ?? null)) {
-				return null;
+				return skipped("interval");
 			}
 			const provider = ctx.gitHubProvider ?? new GitHubProvider();
 			const processor: CronProcessor = {
@@ -423,7 +461,7 @@ export const processAccount = async (
 		}
 		case "twitter": {
 			if (!options.force && !shouldFetchForPlatform("twitter", account.last_fetched_at ?? null)) {
-				return null;
+				return skipped("interval");
 			}
 			const provider = ctx.twitterProvider ?? new TwitterProvider();
 			const processor: CronProcessor = {
@@ -438,21 +476,6 @@ export const processAccount = async (
 		case "devpad":
 			return processGenericAccount(ctx, account);
 	}
-};
-
-export const regenerateTimelinesForUsers = async (
-	backend: Backend,
-	updatedUsers: Set<string>,
-	userAccounts: Map<string, AccountWithUser[]>,
-): Promise<number> => {
-	let timelinesGenerated = 0;
-	for (const userId of updatedUsers) {
-		const userAccountsList = userAccounts.get(userId) ?? [];
-		const snapshots = await gatherLatestSnapshots(backend, userAccountsList);
-		await combineUserTimeline(backend, userId, snapshots);
-		timelinesGenerated++;
-	}
-	return timelinesGenerated;
 };
 
 // ============================================================================
@@ -544,174 +567,164 @@ export const generateTimeline = (userId: string, items: TimelineItem[]) => {
 	};
 };
 
-export const storeTimeline = async (
-	backend: Backend,
-	userId: string,
-	timeline: ReturnType<typeof generateTimeline>,
-	snapshots: RawSnapshot[],
-): Promise<void> => {
-	const parents = snapshots.map((s) => ({
-		store_id: store.id.raw(s.platform, s.account_id),
-		version: s.version,
-		role: "source" as const,
-	}));
+// ============================================================================
+// User timeline regeneration
+// ============================================================================
 
-	const result = await pipe(store.timeline(backend, userId))
-		.tap_err(() => {
-			logTimeline.error("Timeline store creation failed", { user_id: userId });
-		})
-		.flat_map(({ store: s }) => s.put(timeline, { parents }))
-		.tap_err((e) => {
-			logTimeline.error("Timeline put failed", { user_id: userId, error: e });
-		})
-		.result();
-	if (!result.ok) {
-		// storeTimeline is fire-and-forget by design (background sync) — the
-		// failure is already logged above via tap_err.
-	}
+export type TimelineRegenError =
+	| { kind: "store_error"; operation: string; account_id?: string; message: string }
+	| { kind: "db_error"; message: string };
+
+export type TimelineRegenResult = {
+	version: string;
+	snapshot_count: number;
+	item_count: number;
 };
 
-const storeEmptyTimeline = async (backend: Backend, userId: string): Promise<void> => {
-	const emptyTimeline = {
-		user_id: userId,
-		generated_at: new Date().toISOString(),
-		groups: [],
-	};
-	const result = await pipe(store.timeline(backend, userId))
-		.tap_err(() => {
-			logTimeline.error("Empty timeline store creation failed", { user_id: userId });
-		})
-		.flat_map(({ store: s }) => s.put(emptyTimeline, { parents: [] }))
-		.tap_err((e) => {
-			logTimeline.error("Empty timeline put failed", { user_id: userId, error: e });
-		})
-		.result();
-	if (!result.ok) {
-		// storeEmptyTimeline is fire-and-forget by design (background sync) — the
-		// failure is already logged above via tap_err.
-	}
+type RegenContext = { db: Database; backend: Backend };
+
+type RegenAccount = { id: string; platform: string };
+
+const regenStoreFailure = (
+	operation: string,
+	error: CorpusError,
+	account_id?: string,
+): Result<never, TimelineRegenError> => {
+	const message = formatCorpusError(error);
+	logTimeline.error("Timeline regeneration store failure", { operation, account_id, message });
+	return err({ kind: "store_error", operation, account_id, message });
 };
 
-const getLatestSnapshot = async (backend: Backend, account: AccountWithUser): Promise<RawSnapshot | null> => {
-	if (account.platform === "github") {
-		const githubData = await tl.loaders.github(backend, account.id);
-		if (githubData.commits.length === 0 && githubData.prs.length === 0) {
-			return null;
-		}
-		return {
-			account_id: account.id,
-			platform: "github",
-			version: new Date().toISOString(),
-			data: { type: "github_multi_store" },
-		};
+// not_found = the account has nothing stored yet (skip it). Any other read
+// failure aborts the whole regen: writing a timeline without that account's
+// items would silently drop them until the next successful sync.
+const latestSnapshot = async <T>(
+	account: RegenAccount,
+	store_result: Result<{ store: Store<T>; id: string }, CorpusError>,
+	to_data: (data: T) => unknown,
+): Promise<Result<RawSnapshot | null, TimelineRegenError>> => {
+	if (!store_result.ok) return regenStoreFailure("snapshot_store", store_result.error, account.id);
+	const latest = await store_result.value.store.get_latest();
+	if (!latest.ok) {
+		if (latest.error.kind === "not_found") return ok(null);
+		return regenStoreFailure("snapshot_read", latest.error, account.id);
 	}
-
-	if (account.platform === "reddit") {
-		const redditData = await tl.loaders.reddit(backend, account.id);
-		if (redditData.posts.length === 0 && redditData.comments.length === 0) {
-			return null;
-		}
-		return {
-			account_id: account.id,
-			platform: "reddit",
-			version: new Date().toISOString(),
-			data: { type: "reddit_multi_store" },
-		};
-	}
-
-	if (account.platform === "twitter") {
-		const twitterData = await tl.loaders.twitter(backend, account.id);
-		if (twitterData.tweets.length === 0) {
-			return null;
-		}
-		return {
-			account_id: account.id,
-			platform: "twitter",
-			version: new Date().toISOString(),
-			data: { type: "twitter_multi_store" },
-		};
-	}
-
-	const storeResult = store.raw(backend, account.platform, account.id);
-	if (!storeResult.ok) {
-		return null;
-	}
-
-	const snapshot = to_nullable(await storeResult.value.store.get_latest());
-	if (!snapshot) {
-		return null;
-	}
-
-	return {
+	return ok({
 		account_id: account.id,
 		platform: account.platform,
-		version: snapshot.meta.version,
-		data: snapshot.data,
-	};
+		store_id: store_result.value.id,
+		version: latest.value.meta.version,
+		data: to_data(latest.value.data),
+	});
 };
+
+const snapshotForAccount = (
+	backend: Backend,
+	account: RegenAccount,
+): Promise<Result<RawSnapshot | null, TimelineRegenError>> => {
+	if (account.platform === "github")
+		return latestSnapshot(account, store.github.meta(backend, account.id), () => ({ type: "github_multi_store" }));
+	if (account.platform === "reddit")
+		return latestSnapshot(account, store.reddit.meta(backend, account.id), () => ({ type: "reddit_multi_store" }));
+	if (account.platform === "twitter")
+		return latestSnapshot(account, store.twitter.meta(backend, account.id), () => ({ type: "twitter_multi_store" }));
+	return latestSnapshot(account, store.raw(backend, account.platform, account.id), (data) => data);
+};
+
+const activeAccountsForUser = (db: Database, user_id: string): Promise<Result<RegenAccount[], TimelineRegenError>> =>
+	try_catch_async(
+		() =>
+			db
+				.select({ id: accounts.id, platform: accounts.platform })
+				.from(accounts)
+				.innerJoin(profiles, eq(accounts.profile_id, profiles.id))
+				.where(and(eq(profiles.user_id, user_id), eq(accounts.is_active, true))),
+		(e): TimelineRegenError => {
+			logTimeline.error("Timeline regeneration account query failed", { user_id, error: String(e) });
+			return { kind: "db_error", message: String(e) };
+		},
+	);
 
 export const gatherLatestSnapshots = async (
 	backend: Backend,
-	accountList: AccountWithUser[],
-): Promise<RawSnapshot[]> => {
-	const results = await Promise.all(accountList.map((account) => getLatestSnapshot(backend, account)));
-	return results.filter((s): s is RawSnapshot => s !== null);
+	accountList: RegenAccount[],
+): Promise<Result<RawSnapshot[], TimelineRegenError>> => {
+	const results = await Promise.all(accountList.map((account) => snapshotForAccount(backend, account)));
+	const snapshots: RawSnapshot[] = [];
+	for (const r of results) {
+		if (!r.ok) return r;
+		if (r.value) snapshots.push(r.value);
+	}
+	return ok(snapshots);
 };
 
-export const combineUserTimeline = async (
-	backend: Backend,
-	userId: string,
-	snapshots: RawSnapshot[],
-): Promise<void> => {
-	logTimeline.info("Building timeline", { user_id: userId, snapshot_count: snapshots.length });
-
-	if (snapshots.length === 0) {
-		await storeEmptyTimeline(backend, userId);
-		return;
-	}
-
+const loadTimelineItems = async (backend: Backend, snapshots: RawSnapshot[]): Promise<TimelineItem[]> => {
 	const byPlatform = groupSnapshotsByPlatform(snapshots);
-
-	logTimeline.debug("Snapshots by platform", {
-		github: byPlatform.github.length,
-		reddit: byPlatform.reddit.length,
-		twitter: byPlatform.twitter.length,
-		other: byPlatform.other.length,
-	});
-
 	const [githubItems, redditItems, twitterItems] = await Promise.all([
-		loadPlatformItems(backend, byPlatform.github, tl.loaders.github, tl.normalizers.github),
+		loadPlatformItems(backend, byPlatform.github, (b, id) => tl.loaders.github(b, id), tl.normalizers.github),
 		loadPlatformItems(backend, byPlatform.reddit, tl.loaders.reddit, (data) => tl.normalizers.reddit(data, "")),
 		loadPlatformItems(backend, byPlatform.twitter, tl.loaders.twitter, tl.normalizers.twitter),
 	]);
-
 	const otherItems = normalizeOtherSnapshots(byPlatform.other);
-	const allItems = [...githubItems, ...redditItems, ...twitterItems, ...otherItems];
+	return [...githubItems, ...redditItems, ...twitterItems, ...otherItems];
+};
 
-	logTimeline.info("Timeline items loaded", {
-		github: githubItems.length,
-		reddit: redditItems.length,
-		twitter: twitterItems.length,
-		other: otherItems.length,
-		total: allItems.length,
-	});
+// Always a FULL recompute from the latest stores of every active account the
+// user owns — never from a caller-supplied subset. Two concurrent regens then
+// both write a complete timeline, so last-writer-wins is benign.
+export const regenerateUserTimeline = async (
+	ctx: RegenContext,
+	user_id: string,
+): Promise<Result<TimelineRegenResult, TimelineRegenError>> => {
+	const account_list = await activeAccountsForUser(ctx.db, user_id);
+	if (!account_list.ok) return account_list;
 
-	const generated = generateTimeline(userId, allItems);
-	await storeTimeline(backend, userId, generated, snapshots);
+	const snapshots = await gatherLatestSnapshots(ctx.backend, account_list.value);
+	if (!snapshots.ok) {
+		logTimeline.warn("Timeline regeneration aborted; previous timeline kept", { user_id, error: snapshots.error });
+		return snapshots;
+	}
+
+	const items = await loadTimelineItems(ctx.backend, snapshots.value);
+	const generated = generateTimeline(user_id, items);
+	const parents = snapshots.value.map((s) => ({ store_id: s.store_id, version: s.version, role: "source" as const }));
+
+	const timeline_store = store.timeline(ctx.backend, user_id);
+	if (!timeline_store.ok) return regenStoreFailure("timeline_store", timeline_store.error);
+	const put = await timeline_store.value.store.put(generated, { parents });
+	if (!put.ok) return regenStoreFailure("timeline_put", put.error);
 
 	logTimeline.info("Timeline stored", {
-		user_id: userId,
+		user_id,
+		accounts: account_list.value.length,
+		snapshots: snapshots.value.length,
+		items: items.length,
 		date_groups: generated.groups.length,
-		generated_at: generated.generated_at,
 	});
+
+	return ok({ version: put.value.version, snapshot_count: snapshots.value.length, item_count: items.length });
+};
+
+export type RegenerateManyResult = { generated: string[]; failed: string[] };
+
+export const regenerateTimelinesForUsers = async (
+	ctx: RegenContext,
+	user_ids: Iterable<string>,
+): Promise<RegenerateManyResult> => {
+	const outcome: RegenerateManyResult = { generated: [], failed: [] };
+	for (const user_id of user_ids) {
+		const result = await regenerateUserTimeline(ctx, user_id);
+		if (result.ok) outcome.generated.push(user_id);
+		else outcome.failed.push(user_id);
+	}
+	return outcome;
 };
 
 export const userTimeline = {
 	generate: generateTimeline,
-	store: storeTimeline,
-	combine: combineUserTimeline,
 	gather: gatherLatestSnapshots,
-	regenerate: regenerateTimelinesForUsers,
+	regenerate: regenerateUserTimeline,
+	regenerateMany: regenerateTimelinesForUsers,
 	snapshots: {
 		group: groupSnapshotsByPlatform,
 		normalize: normalizeOtherSnapshots,

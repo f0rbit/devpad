@@ -5,14 +5,14 @@ import type {
 	GitHubRepoSyncState,
 	GitHubSyncState,
 } from "@devpad/schema/media";
-import type { Backend } from "@f0rbit/corpus";
-import { err, ok, pipe, type Result, to_nullable } from "@f0rbit/corpus";
+import type { Backend, CorpusError } from "@f0rbit/corpus";
+import { err, ok, type Result } from "@f0rbit/corpus";
 import { createLogger } from "../../../../utils/logger";
 import { mergeByKey } from "../../merge";
 import type { GitHubFetchInput, GitHubFetchResult, GitHubRateLimitSnapshot } from "../../platforms/github";
 import type { ProviderError } from "../../platforms/types";
 import { store } from "../../storage";
-import { formatFetchError, storeMeta as genericStoreMeta, type ProcessError } from "../platform-processor";
+import { formatFetchError, type ProcessError } from "../platform-processor";
 
 const log = createLogger("cron:github");
 
@@ -25,6 +25,7 @@ export type GitHubProcessResult = {
 	stats: {
 		repos_processed: number;
 		repos_skipped: number;
+		repos_failed: number;
 		total_commits: number;
 		total_prs: number;
 		new_commits: number;
@@ -80,23 +81,41 @@ type GitHubProvider = {
 };
 
 type RepoStoreStats = { owner: string; repo: string; version: string; newCount: number; total: number };
-const defaultRepoStats = (owner: string, repo: string): RepoStoreStats => ({
-	owner,
-	repo,
-	version: "",
-	newCount: 0,
-	total: 0,
-});
 
 type PrevSyncState = { meta: GitHubMetaStore | null; sync_state: GitHubSyncState | null };
 
-const loadPrevState = async (backend: Backend, accountId: string): Promise<PrevSyncState> => {
-	const metaResult = store.github.meta(backend, accountId);
-	if (!metaResult.ok) return { meta: null, sync_state: null };
+const store_failure = (
+	account_id: string,
+	operation: string,
+	error: CorpusError,
+	repo?: string,
+): Result<never, ProcessError> => {
+	log.error("GitHub store operation failed", { account_id, operation, repo, error });
+	return err({ kind: "store_failed", message: `GitHub ${operation} failed: ${error.kind}` });
+};
 
-	const latest = to_nullable(await metaResult.value.store.get_latest());
-	const meta = latest?.data ?? null;
-	return { meta, sync_state: meta?.sync_state ?? null };
+// not_found is the only "no previous data" signal. Any other read failure is
+// surfaced: treating it as a cold sync would refetch every repo AND advance
+// sync_state from nothing, silently discarding stored history (#163 quota).
+const read_latest = async <T>(
+	account_id: string,
+	operation: string,
+	s: { get_latest: () => Promise<Result<{ data: T }, CorpusError>> },
+	repo?: string,
+): Promise<Result<T | null, ProcessError>> => {
+	const latest = await s.get_latest();
+	if (latest.ok) return ok(latest.value.data);
+	if (latest.error.kind === "not_found") return ok(null);
+	return store_failure(account_id, operation, latest.error, repo);
+};
+
+const loadPrevState = async (backend: Backend, accountId: string): Promise<Result<PrevSyncState, ProcessError>> => {
+	const metaResult = store.github.meta(backend, accountId);
+	if (!metaResult.ok) return store_failure(accountId, "meta_create", metaResult.error);
+
+	const meta = await read_latest(accountId, "meta_read", metaResult.value.store);
+	if (!meta.ok) return meta;
+	return ok({ meta: meta.value, sync_state: meta.value?.sync_state ?? null });
 };
 
 // Repos fully fetched this run advance to the freshly-observed pushed_at;
@@ -124,8 +143,17 @@ const buildSyncState = (
 	return { repos, updated_at: now };
 };
 
-const storeMeta = (backend: Backend, accountId: string, meta: GitHubMetaStore): Promise<string> =>
-	genericStoreMeta(backend, accountId, store.github.meta, meta);
+const storeMeta = async (
+	backend: Backend,
+	accountId: string,
+	meta: GitHubMetaStore,
+): Promise<Result<string, ProcessError>> => {
+	const metaResult = store.github.meta(backend, accountId);
+	if (!metaResult.ok) return store_failure(accountId, "meta_create", metaResult.error);
+	const put = await metaResult.value.store.put(meta);
+	if (!put.ok) return store_failure(accountId, "meta_put", put.error);
+	return ok(put.value.version);
+};
 
 const storeCommits = async (
 	backend: Backend,
@@ -133,21 +161,21 @@ const storeCommits = async (
 	owner: string,
 	repo: string,
 	incoming: GitHubRepoCommitsStore,
-): Promise<RepoStoreStats> => {
+): Promise<Result<RepoStoreStats, ProcessError>> => {
+	const full_name = `${owner}/${repo}`;
 	const storeResult = store.github.commits(backend, accountId, owner, repo);
-	if (!storeResult.ok) return defaultRepoStats(owner, repo);
+	if (!storeResult.ok) return store_failure(accountId, "commits_create", storeResult.error, full_name);
 
 	const s = storeResult.value.store;
-	const existing = to_nullable(await s.get_latest())?.data ?? null;
-	const { merged, newCount } = mergeCommits(existing, incoming);
-	const putResult = await s.put(merged);
+	const existing = await read_latest(accountId, "commits_read", s, full_name);
+	if (!existing.ok) return existing;
 
-	return pipe(putResult)
-		.map(({ version }: { version: string }) => ({ owner, repo, version, newCount, total: merged.total_commits }))
-		.tap(({ newCount: n, total }: { newCount: number; total: number }) => {
-			log.debug("Stored commits", { owner, repo, new: n, total });
-		})
-		.unwrap_or(defaultRepoStats(owner, repo));
+	const { merged, newCount } = mergeCommits(existing.value, incoming);
+	const put = await s.put(merged);
+	if (!put.ok) return store_failure(accountId, "commits_put", put.error, full_name);
+
+	log.debug("Stored commits", { owner, repo, new: newCount, total: merged.total_commits });
+	return ok({ owner, repo, version: put.value.version, newCount, total: merged.total_commits });
 };
 
 const storePRs = async (
@@ -156,21 +184,21 @@ const storePRs = async (
 	owner: string,
 	repo: string,
 	incoming: GitHubRepoPRsStore,
-): Promise<RepoStoreStats> => {
+): Promise<Result<RepoStoreStats, ProcessError>> => {
+	const full_name = `${owner}/${repo}`;
 	const storeResult = store.github.prs(backend, accountId, owner, repo);
-	if (!storeResult.ok) return defaultRepoStats(owner, repo);
+	if (!storeResult.ok) return store_failure(accountId, "prs_create", storeResult.error, full_name);
 
 	const s = storeResult.value.store;
-	const existing = to_nullable(await s.get_latest())?.data ?? null;
-	const { merged, newCount } = mergePRs(existing, incoming);
-	const putResult = await s.put(merged);
+	const existing = await read_latest(accountId, "prs_read", s, full_name);
+	if (!existing.ok) return existing;
 
-	return pipe(putResult)
-		.map(({ version }: { version: string }) => ({ owner, repo, version, newCount, total: merged.total_prs }))
-		.tap(({ newCount: n, total }: { newCount: number; total: number }) => {
-			log.debug("Stored PRs", { owner, repo, new: n, total });
-		})
-		.unwrap_or(defaultRepoStats(owner, repo));
+	const { merged, newCount } = mergePRs(existing.value, incoming);
+	const put = await s.put(merged);
+	if (!put.ok) return store_failure(accountId, "prs_put", put.error, full_name);
+
+	log.debug("Stored PRs", { owner, repo, new: newCount, total: merged.total_prs });
+	return ok({ owner, repo, version: put.value.version, newCount, total: merged.total_prs });
 };
 
 export async function processGitHubAccount(
@@ -182,7 +210,8 @@ export async function processGitHubAccount(
 	log.info("Processing account", { account_id: accountId });
 
 	const prevState = await loadPrevState(backend, accountId);
-	const fetchInput: GitHubFetchInput = { sync_state: prevState.sync_state, previous_meta: prevState.meta };
+	if (!prevState.ok) return prevState;
+	const fetchInput: GitHubFetchInput = { sync_state: prevState.value.sync_state, previous_meta: prevState.value.meta };
 
 	const fetchResult = await provider.fetch(token, fetchInput);
 	if (!fetchResult.ok) {
@@ -190,14 +219,10 @@ export async function processGitHubAccount(
 	}
 
 	const { meta: freshMeta, repos, completed, skipped, rate_limit, stopped_early } = fetchResult.value;
-	const meta: GitHubMetaStore = {
-		...freshMeta,
-		sync_state: buildSyncState(freshMeta, completed, prevState.sync_state),
-	};
-	const metaVersion = await storeMeta(backend, accountId, meta);
 
 	const commitStores: Array<{ owner: string; repo: string; version: string }> = [];
 	const prStores: Array<{ owner: string; repo: string; version: string }> = [];
+	const failed_repos = new Set<string>();
 	let totalCommits = 0;
 	let totalPRs = 0;
 	let newCommits = 0;
@@ -208,24 +233,40 @@ export async function processGitHubAccount(
 		if (!owner || !repo) continue;
 
 		const commitResult = await storeCommits(backend, accountId, owner, repo, data.commits);
-		if (commitResult.version) {
-			commitStores.push({ owner, repo, version: commitResult.version });
-			totalCommits += commitResult.total;
-			newCommits += commitResult.newCount;
+		if (commitResult.ok) {
+			commitStores.push({ owner, repo, version: commitResult.value.version });
+			totalCommits += commitResult.value.total;
+			newCommits += commitResult.value.newCount;
+		} else {
+			failed_repos.add(fullName);
 		}
 
 		const prResult = await storePRs(backend, accountId, owner, repo, data.prs);
-		if (prResult.version) {
-			prStores.push({ owner, repo, version: prResult.version });
-			totalPRs += prResult.total;
-			newPRs += prResult.newCount;
+		if (prResult.ok) {
+			prStores.push({ owner, repo, version: prResult.value.version });
+			totalPRs += prResult.value.total;
+			newPRs += prResult.value.newCount;
+		} else {
+			failed_repos.add(fullName);
 		}
 	}
+
+	// The meta store is written LAST, and a repo only advances its sync_state
+	// once both of its stores persisted — a failed put must be refetched next
+	// run, never skipped as "already synced".
+	const persisted = completed.filter((full_name) => !failed_repos.has(full_name));
+	const meta: GitHubMetaStore = {
+		...freshMeta,
+		sync_state: buildSyncState(freshMeta, persisted, prevState.value.sync_state),
+	};
+	const metaVersion = await storeMeta(backend, accountId, meta);
+	if (!metaVersion.ok) return metaVersion;
 
 	log.info("Processing complete", {
 		account_id: accountId,
 		repos: repos.size,
 		skipped: skipped.length,
+		failed: failed_repos.size,
 		total_commits: totalCommits,
 		new_commits: newCommits,
 		total_prs: totalPRs,
@@ -235,13 +276,14 @@ export async function processGitHubAccount(
 
 	return ok({
 		account_id: accountId,
-		meta_version: metaVersion,
+		meta_version: metaVersion.value,
 		commit_stores: commitStores,
 		pr_stores: prStores,
 		rate_limit,
 		stats: {
 			repos_processed: repos.size,
 			repos_skipped: skipped.length,
+			repos_failed: failed_repos.size,
 			total_commits: totalCommits,
 			total_prs: totalPRs,
 			new_commits: newCommits,
