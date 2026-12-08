@@ -33,6 +33,11 @@ DATABASE_FILE=./test.db NODE_ENV=test bun run test:unit
 echo "Checking island boundaries..."
 bun scripts/check-island-boundaries.ts
 
+echo "Checking UI ratchets (tokens, style literals, class collisions)..."
+bun scripts/check-tokens.ts
+bun scripts/check-style-literals.ts
+bun scripts/check-class-collisions.ts
+
 echo "Checking inArray batching (D1 100-param limit)..."
 bun scripts/check-inarray-batched.ts
 

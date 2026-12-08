@@ -75,3 +75,6 @@ test-results/
 # Platform-specific binaries (built in CI)
 todo-tracker
 .plans/
+
+# Screenshot census output (tests/census/census.ts)
+.census/

@@ -37,7 +37,8 @@ jobs:
 
       # Mirrors scripts/gate.sh order: manifest check -> typecheck -> package builds
       # -> unified worker build -> migration lint/check -> config preflight ->
-      # unit -> island-boundary check -> script tests -> integration ->
+      # unit -> island-boundary check -> UI ratchets -> inArray check ->
+      # script tests -> integration ->
       # workerd runtime suites (orchestrator build -> harness -> integration on
       # workerd -> orchestrator lifecycle -> render crawl) -> lint -> lint:sh ->
       # lint:actions -> fmt:check -> blocking build.
@@ -80,6 +81,12 @@ jobs:
 
       - name: Check island boundaries
         run: bun scripts/check-island-boundaries.ts
+
+      - name: Check UI ratchets (tokens, style literals, class collisions)
+        run: |
+          bun scripts/check-tokens.ts
+          bun scripts/check-style-literals.ts
+          bun scripts/check-class-collisions.ts
 
       - name: Check inArray batching (D1 param limit)
         run: bun scripts/check-inarray-batched.ts
@@ -201,3 +208,54 @@ jobs:
           name: playwright-report
           path: .playwright/playwright-report
           retention-days: 7
+
+  # Screenshot census (ui-system phase 0): every crawled page of the BUILT
+  # bundle in workerd, mobile × both themes, via Playwright Chromium.
+  # `census:check` fails on mobile overflow not in tests/census/overflow-allowlist.json,
+  # stale allowlist entries, island/render errors and console errors.
+  # Non-blocking like e2e: not a required check.
+  census:
+    # Same Playwright/ubuntu-26.04 constraint as the e2e job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: bunx playwright install --with-deps chromium
+
+      - name: Build packages
+        run: |
+          cd packages/schema && bun run build && cd ../..
+          cd packages/api && bun run build && cd ../..
+
+      # Builds the unified worker + orchestrator bundles, then shoots and checks.
+      - name: Census check
+        run: bun run census:check
+
+      - name: Upload census screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: census
+          path: .census/
+          retention-days: 7
+          if-no-files-found: ignore
