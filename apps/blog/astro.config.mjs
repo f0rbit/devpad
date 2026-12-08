@@ -24,6 +24,9 @@ export default defineConfig({
 	}),
 	output: "server",
 	vite: {
+		ssr: {
+			noExternal: ["lucide-solid", "@f0rbit/ui"],
+		},
 		server: {
 			proxy: {
 				"/api": "http://localhost:3001",

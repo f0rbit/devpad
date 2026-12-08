@@ -1,0 +1,33 @@
+{
+	"allowlist": [],
+	"findings": [
+		"apps/main/src/components/solid/pipelines/grants-list.tsx:--bg-secondary",
+		"apps/main/src/components/solid/pipelines/pipeline-dashboard.tsx:--item-yellow",
+		"apps/main/src/components/solid/pipelines/rollback-button.tsx:--item-yellow",
+		"apps/main/src/components/solid/pipelines/run-progress.tsx:--info-bg",
+		"apps/main/src/components/solid/pipelines/run-progress.tsx:--success-bg",
+		"apps/main/src/components/solid/pipelines/stage-gate.tsx:--error-bg",
+		"apps/main/src/components/solid/pipelines/stage-gate.tsx:--info-bg",
+		"apps/main/src/components/solid/pipelines/stage-gate.tsx:--item-yellow",
+		"apps/main/src/components/solid/pipelines/stage-gate.tsx:--success-bg",
+		"apps/main/src/components/solid/pipelines/version-set-diff.tsx:--radius-sm",
+		"apps/main/src/components/solid/pulse/pulse-errors.tsx:--bg-subtle",
+		"apps/main/src/components/solid/pulse/pulse-overview.tsx:--item-blue",
+		"apps/main/src/components/solid/pulse/pulse-requests.tsx:--item-blue",
+		"apps/main/src/components/solid/pulse/pulse-requests.tsx:--item-yellow",
+		"apps/main/src/main.css:--text-dark",
+		"apps/main/src/main.css:--text-subtlish",
+		"apps/main/src/pages/project/[project_id]/index.astro:--item-yellow",
+		"apps/main/src/pages/project/[project_id]/index.astro:--warning-bg",
+		"apps/main/src/pages/project/[project_id]/pipeline.astro:--bg-subtle",
+		"apps/main/src/pages/project/[project_id]/pipeline.astro:--error-bg",
+		"apps/main/src/pages/project/[project_id]/pipeline.astro:--info-bg",
+		"apps/main/src/pages/project/[project_id]/pipeline.astro:--item-yellow",
+		"apps/main/src/pages/project/[project_id]/pipeline.astro:--success-bg",
+		"apps/main/src/pages/project/[project_id]/pipeline.astro:--warning-bg",
+		"apps/main/src/pages/project/[project_id]/pipeline/runs/[run_id].astro:--item-yellow",
+		"apps/main/src/pages/project/[project_id]/pipeline/runs/[run_id].astro:--warning-bg",
+		"apps/main/src/pages/project/[project_id]/pulse.astro:--bg-subtle",
+		"packages/core/src/ui/island-boundary.tsx:--error-bg"
+	]
+}
