@@ -135,7 +135,7 @@ const StageEventTimelineContent = (props: StageEventTimelineProps) => {
 	return (
 		<div class="stack stack-sm">
 			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: "0" }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
 					{error()}
 				</p>
 			</Show>
@@ -184,7 +184,7 @@ const StageEventTimelineContent = (props: StageEventTimelineProps) => {
 							</span>
 						</div>
 
-						<div class="stack stack-xs">
+						<div class="stack stack-sm">
 							<button
 								type="button"
 								onClick={() => {
@@ -194,7 +194,7 @@ const StageEventTimelineContent = (props: StageEventTimelineProps) => {
 									"align-self": "flex-start",
 									background: "none",
 									border: "none",
-									color: "var(--text-link)",
+									color: "var(--accent)",
 									cursor: "pointer",
 									padding: "0",
 									"font-size": "0.8rem",

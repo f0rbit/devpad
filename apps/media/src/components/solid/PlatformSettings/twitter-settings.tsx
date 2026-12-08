@@ -25,7 +25,7 @@ export default function TwitterSettings(props: Props) {
 		updateSetting<TwitterSettingsData>(key, !current, props.settings);
 
 	return (
-		<Collapsible trigger={<span class="settings-title tertiary text-sm font-medium">Twitter/X Settings</span>}>
+		<Collapsible trigger={<span class="settings-title text-subtle text-sm font-medium">Twitter/X Settings</span>}>
 			<div class="settings-content">
 				<div class="filter-toggles">
 					<Checkbox
@@ -53,7 +53,7 @@ export default function TwitterSettings(props: Props) {
 						disabled={updating()}
 					/>
 				</div>
-				<p class="muted text-xs" style={{ "margin-top": "8px" }}>
+				<p class="text-faint text-xs" style={{ "margin-top": "8px" }}>
 					Note: Changes apply on next data refresh.
 				</p>
 			</div>

@@ -89,7 +89,7 @@ const DispatchStatusPanelContent = (props: DispatchStatusPanelProps) => {
 				</p>
 			</Show>
 			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--error)", margin: "0" }} data-testid="dispatch-error">
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }} data-testid="dispatch-error">
 					{error()}
 				</p>
 			</Show>
@@ -102,7 +102,7 @@ const DispatchStatusPanelContent = (props: DispatchStatusPanelProps) => {
 						<Badge variant={status_variant(d.status)}>{d.status}</Badge>
 						{d.commit_sha && <code class="text-xs text-faint">{short_sha(d.commit_sha)}</code>}
 						<Show when={d.error}>
-							<span class="text-sm" style={{ color: "var(--error)" }}>
+							<span class="text-sm" style={{ color: "var(--error-fg)" }}>
 								{d.error}
 							</span>
 						</Show>

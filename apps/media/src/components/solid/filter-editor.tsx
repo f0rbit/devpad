@@ -5,7 +5,7 @@ import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
 import type { FilterKey, ProfileFilter } from "@devpad/schema/media";
 import PlatformIcon from "./platform-icon";
-import { ErrorDisplay, error_of, Loading } from "./resource-state";
+import { ErrorDisplay, error_of, Loading } from "@devpad/core/ui";
 
 type Account = {
 	id: string;
@@ -191,14 +191,14 @@ export default function FilterEditor(props: FilterEditorProps) {
 						<div class="filter-type-toggle">
 							<button
 								type="button"
-								class={`filter-type-btn ${filterType() === "include" ? "filter-type-include active" : ""}`}
+								class={`filter-type-btn ${filterType() === "include" ? "filter-type-include filter-type-btn-active" : ""}`}
 								onClick={() => setFilterType("include")}
 							>
 								Include
 							</button>
 							<button
 								type="button"
-								class={`filter-type-btn ${filterType() === "exclude" ? "filter-type-exclude active" : ""}`}
+								class={`filter-type-btn ${filterType() === "exclude" ? "filter-type-exclude filter-type-btn-active" : ""}`}
 								onClick={() => setFilterType("exclude")}
 							>
 								Exclude
@@ -233,7 +233,7 @@ export default function FilterEditor(props: FilterEditorProps) {
 					</FormField>
 
 					<div class="filter-form-actions">
-						<Button type="submit" disabled={adding() || !filterValue().trim()} loading={adding()}>
+						<Button variant="primary" type="submit" disabled={adding() || !filterValue().trim()} loading={adding()}>
 							Add Filter
 						</Button>
 					</div>
@@ -264,7 +264,7 @@ function FilterItem(props: FilterItemProps) {
 				</span>
 				<span class="filter-item-description">{formatFilterDescription(props.filter)}</span>
 				<Show when={account()?.platform_username}>
-					<span class="filter-item-account muted text-xs">({account()?.platform_username})</span>
+					<span class="filter-item-account text-faint text-xs">({account()?.platform_username})</span>
 				</Show>
 			</div>
 			<Button icon variant="ghost" onClick={props.onRemove} label="Remove filter">

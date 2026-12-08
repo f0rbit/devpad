@@ -45,9 +45,9 @@ if (isAuthenticated) {
 				<DevpadHeader client:load currentApp="media" user={user} />
 				<div class="unified-header__row2">
 				<nav class="unified-header__subnav">
-					<a href={buildUrl("/dashboard")} class:list={["unified-header__app", { active: pathname.startsWith("/dashboard") }]}>dashboard</a>
-					<a href={buildUrl("/timeline")} class:list={["unified-header__app", { active: pathname.startsWith("/timeline") }]}>timeline</a>
-					<a href={buildUrl("/connections")} class:list={["unified-header__app", { active: pathname.startsWith("/connections") }]}>connections</a>
+					<a href={buildUrl("/dashboard")} class="unified-header__app" aria-current={pathname.startsWith("/dashboard") ? "page" : undefined}>dashboard</a>
+					<a href={buildUrl("/timeline")} class="unified-header__app" aria-current={pathname.startsWith("/timeline") ? "page" : undefined}>timeline</a>
+					<a href={buildUrl("/connections")} class="unified-header__app" aria-current={pathname.startsWith("/connections") ? "page" : undefined}>connections</a>
 				</nav>
 					<div class="unified-header__controls">
 						<ProfileSelector

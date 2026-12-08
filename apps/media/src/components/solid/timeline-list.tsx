@@ -20,7 +20,7 @@ import type {
 	TimelineGroup,
 	TimelineItem,
 } from "@/utils/types";
-import { ErrorDisplay, ResourceState } from "./resource-state";
+import { ErrorDisplay, ResourceState } from "@devpad/core/ui";
 
 const GithubUsernamesContext = createContext<string[]>([]);
 
@@ -101,7 +101,7 @@ function TimelineListContent(props: TimelineListProps) {
 
 	return (
 		<Show when={profileSlug()} fallback={<NoProfileSelected />}>
-			<div class="timeline">
+			<div class="media-timeline">
 				<ResourceState resource={data} loadingMessage="Loading timeline..." errorPrefix="Failed to load timeline">
 					{(first) => (
 						<GithubUsernamesContext.Provider value={[]}>
@@ -137,7 +137,7 @@ function TimelineListContent(props: TimelineListProps) {
 
 function NoProfileSelected() {
 	return (
-		<div class="timeline">
+		<div class="media-timeline">
 			<Empty title="No profile selected" description="Please select a profile to view your timeline.">
 				<a href="/connections">Go to Connections</a>
 			</Empty>
@@ -161,7 +161,7 @@ function TimelineGroups(props: TimelineGroupsProps) {
 
 	return (
 		<Show when={hasItems()} fallback={<EmptyTimeline />}>
-			<div class="timeline-flat">
+			<div class="media-timeline-flat">
 				<For each={props.groups}>
 					{(group) => (
 						<div data-testid="media-timeline-group" data-date={group.date} style={{ display: "contents" }}>
@@ -180,10 +180,10 @@ function EmptyTimeline() {
 			title="No timeline data yet"
 			description="Your timeline will populate once you connect platforms and run a sync."
 		>
-			<a href="/connections" class="btn">
+			<a href="/connections" class="btn btn-primary">
 				Connect Platforms
 			</a>
-			<p class="text-sm muted" style={{ "margin-top": "1rem" }}>
+			<p class="text-sm text-faint" style={{ "margin-top": "1rem" }}>
 				Data syncs automatically every 5 minutes.
 			</p>
 		</Empty>
@@ -227,32 +227,32 @@ function CommitGroupRow(props: { group: CommitGroup }) {
 	const displayRepo = () => stripOwnerPrefix(props.group.repo, githubUsernames);
 
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon">
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon">
 				<GitCommit size={16} />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs muted shrink-0" style={{ "white-space": "nowrap" }}>
+				<span class="text-xs text-faint shrink-0" style={{ "white-space": "nowrap" }}>
 					{format.relative(firstCommit().timestamp)}
 				</span>
 				<div class="row row-between items-start" style={{ gap: "1rem" }}>
 					<span class="inline-flex items-baseline">
 						<span class="text-muted font-medium">{displayRepo()}</span>
 						<Show when={props.group.branch}>
-							<span class="muted font-medium">{`:${props.group.branch}`}</span>
+							<span class="text-faint font-medium">{`:${props.group.branch}`}</span>
 						</Show>
 					</span>
 				</div>
 				<Show
 					when={shouldCollapse()}
 					fallback={
-						<div class="timeline-nested-list">
+						<div class="media-timeline-nested-list">
 							<For each={props.group.commits}>{(commit) => <NestedCommitRow commit={commit} />}</For>
 						</div>
 					}
 				>
 					<button
-						class="inline-flex text-xs muted"
+						class="inline-flex text-xs text-faint"
 						style={{
 							background: "none",
 							border: "none",
@@ -269,7 +269,7 @@ function CommitGroupRow(props: { group: CommitGroup }) {
 						<span>{props.group.commits.length} commits</span>
 					</button>
 					<Show when={expanded()}>
-						<div class="timeline-nested-list">
+						<div class="media-timeline-nested-list">
 							<For each={props.group.commits}>{(commit) => <NestedCommitRow commit={commit} />}</For>
 						</div>
 					</Show>
@@ -284,7 +284,7 @@ function NestedCommitRow(props: { commit: TimelineItem }) {
 
 	return (
 		<div class="row items-baseline" style={{ padding: "0.125rem 0.5rem", "font-size": "0.8125rem" }}>
-			<code class="text-xs muted font-mono shrink-0">{payload().sha?.slice(0, 7)}</code>
+			<code class="text-xs text-faint font-mono shrink-0">{payload().sha?.slice(0, 7)}</code>
 			<Show when={props.commit.url} fallback={<span class="text-muted truncate">{props.commit.title}</span>}>
 				<a href={props.commit.url} target="_blank" rel="noopener noreferrer" class="text-muted truncate">
 					{props.commit.title}
@@ -305,28 +305,28 @@ function PullRequestRow(props: { item: TimelineItem }) {
 	const stateClass = () => {
 		switch (payload().state) {
 			case "merged":
-				return "timeline-state-merged";
+				return "media-timeline-state-merged";
 			case "open":
-				return "timeline-state-open";
+				return "media-timeline-state-open";
 			case "closed":
-				return "timeline-state-closed";
+				return "media-timeline-state-closed";
 			default:
 				return "";
 		}
 	};
 
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon timeline-icon-pr">
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon media-timeline-icon-pr">
 				<GitPullRequest size={16} />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
 				<div class="row row-sm items-center text-xs" style={{ gap: "0.375rem" }}>
-					<span class="muted shrink-0" style={{ "white-space": "nowrap" }}>
+					<span class="text-faint shrink-0" style={{ "white-space": "nowrap" }}>
 						{format.relative(props.item.timestamp)}
 					</span>
-					<span class="muted">·</span>
-					<span class={`timeline-state ${stateClass()}`}>{payload().state}</span>
+					<span class="text-faint">·</span>
+					<span class={`media-timeline-state ${stateClass()}`}>{payload().state}</span>
 				</div>
 				<div class="row row-between items-start" style={{ gap: "1rem" }}>
 					<div class="row items-center flex-wrap min-w-0">
@@ -337,7 +337,7 @@ function PullRequestRow(props: { item: TimelineItem }) {
 						</Show>
 					</div>
 				</div>
-				<div class="row items-baseline text-xs muted">
+				<div class="row items-baseline text-xs text-faint">
 					<span>{displayRepo()}</span>
 					<span>·</span>
 					<span>#{payload().number}</span>
@@ -350,13 +350,13 @@ function PullRequestRow(props: { item: TimelineItem }) {
 					<Show
 						when={commits().length > 8}
 						fallback={
-							<div class="timeline-nested-list">
+							<div class="media-timeline-nested-list">
 								<For each={commits()}>{(commit) => <PRCommitRow commit={commit} />}</For>
 							</div>
 						}
 					>
 						<button
-							class="inline-flex text-xs muted"
+							class="inline-flex text-xs text-faint"
 							style={{
 								background: "none",
 								border: "none",
@@ -373,7 +373,7 @@ function PullRequestRow(props: { item: TimelineItem }) {
 							<span>{commits().length} commits</span>
 						</button>
 						<Show when={expanded()}>
-							<div class="timeline-nested-list">
+							<div class="media-timeline-nested-list">
 								<For each={commits()}>{(commit) => <PRCommitRow commit={commit} />}</For>
 							</div>
 						</Show>
@@ -392,7 +392,7 @@ function PRCommitRow(props: { commit: PRCommit }) {
 
 	return (
 		<div class="row items-baseline" style={{ padding: "0.125rem 0.5rem", "font-size": "0.8125rem" }}>
-			<code class="text-xs muted font-mono shrink-0">{props.commit.sha.slice(0, 7)}</code>
+			<code class="text-xs text-faint font-mono shrink-0">{props.commit.sha.slice(0, 7)}</code>
 			<Show when={props.commit.url} fallback={<span class="text-muted truncate">{truncatedMessage()}</span>}>
 				<a href={props.commit.url} target="_blank" rel="noopener noreferrer" class="text-muted truncate">
 					{truncatedMessage()}
@@ -411,26 +411,26 @@ function CommitRow(props: { item: TimelineItem }) {
 	};
 
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon">
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon">
 				<GitCommit size={16} />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
 				<div class="row row-between items-start" style={{ gap: "1rem" }}>
 					<div class="row items-center min-w-0">
-						<code class="text-xs muted font-mono shrink-0">{payload().sha?.slice(0, 7)}</code>
+						<code class="text-xs text-faint font-mono shrink-0">{payload().sha?.slice(0, 7)}</code>
 						<Show when={props.item.url} fallback={<span class="text-muted truncate">{props.item.title}</span>}>
 							<a href={props.item.url} target="_blank" rel="noopener noreferrer" class="text-muted truncate">
 								{props.item.title}
 							</a>
 						</Show>
 					</div>
-					<span class="text-xs muted shrink-0" style={{ "white-space": "nowrap" }}>
+					<span class="text-xs text-faint shrink-0" style={{ "white-space": "nowrap" }}>
 						{format.relative(props.item.timestamp)}
 					</span>
 				</div>
 				<Show when={displayRepo()}>
-					<span class="text-xs muted">{displayRepo()}</span>
+					<span class="text-xs text-faint">{displayRepo()}</span>
 				</Show>
 			</div>
 		</div>
@@ -451,12 +451,12 @@ function RedditPostRow(props: { item: TimelineItem }) {
 	const commentCount = () => payload().reply_count ?? 0;
 
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon timeline-icon-reddit">
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon media-timeline-icon-reddit">
 				<MessageSquareText size={16} />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs muted" style={{ "white-space": "nowrap" }}>
+				<span class="text-xs text-faint" style={{ "white-space": "nowrap" }}>
 					{format.relative(props.item.timestamp)}
 				</span>
 				<div class="row items-start">
@@ -466,7 +466,7 @@ function RedditPostRow(props: { item: TimelineItem }) {
 						</a>
 					</Show>
 				</div>
-				<div class="row items-center text-xs muted">
+				<div class="row items-center text-xs text-faint">
 					<Show when={payload().subreddit}>
 						<span>r/{payload().subreddit}</span>
 						<span>·</span>
@@ -519,7 +519,7 @@ function RedditCommentRow(props: { item: TimelineItem }) {
 				{expanded() ? "show less" : "show more"}
 			</button>
 			<Show when={props.item.url}>
-				<span class="muted">·</span>
+				<span class="text-faint">·</span>
 				<a href={props.item.url} target="_blank" rel="noopener noreferrer" class="reddit-expand-label">
 					see comment
 				</a>
@@ -528,13 +528,13 @@ function RedditCommentRow(props: { item: TimelineItem }) {
 	);
 
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon timeline-icon-reddit-comment">
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon media-timeline-icon-reddit-comment">
 				<Reply size={16} />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
 				<div class="row row-sm items-center text-xs" style={{ gap: "0.375rem" }}>
-					<span class="muted shrink-0" style={{ "white-space": "nowrap" }}>
+					<span class="text-faint shrink-0" style={{ "white-space": "nowrap" }}>
 						{format.relative(props.item.timestamp)}
 					</span>
 					<Show when={payload().is_op}>
@@ -563,7 +563,7 @@ function RedditCommentRow(props: { item: TimelineItem }) {
 					</div>
 					<ExpandLink />
 				</Show>
-				<div class="row items-center text-xs muted" style={{ "flex-wrap": "wrap" }}>
+				<div class="row items-center text-xs text-faint" style={{ "flex-wrap": "wrap" }}>
 					<span>r/{payload().subreddit}</span>
 					<span>·</span>
 					<span class="inline-flex items-center" style={{ gap: "0.25rem" }}>
@@ -577,7 +577,7 @@ function RedditCommentRow(props: { item: TimelineItem }) {
 							href={payload().parent_url}
 							target="_blank"
 							rel="noopener noreferrer"
-							class="muted truncate"
+							class="text-faint truncate"
 							style={{ "max-width": "250px" }}
 						>
 							"{payload().parent_title}"
@@ -591,9 +591,9 @@ function RedditCommentRow(props: { item: TimelineItem }) {
 
 function GenericRow(props: { item: TimelineItem }) {
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon">
-				<div class="timeline-dot" />
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon">
+				<div class="media-timeline-dot" />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
 				<div class="row row-between items-start" style={{ gap: "1rem" }}>
@@ -605,7 +605,7 @@ function GenericRow(props: { item: TimelineItem }) {
 							</a>
 						</Show>
 					</div>
-					<span class="text-xs muted shrink-0" style={{ "white-space": "nowrap" }}>
+					<span class="text-xs text-faint shrink-0" style={{ "white-space": "nowrap" }}>
 						{format.relative(props.item.timestamp)}
 					</span>
 				</div>

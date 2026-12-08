@@ -30,7 +30,7 @@ export default function DevpadSettings(props: Props) {
 
 	return (
 		<div class="settings-section">
-			<h6 class="settings-title tertiary text-sm font-medium">Project Filters</h6>
+			<h6 class="settings-title text-subtle text-sm font-medium">Project Filters</h6>
 			<div class="filter-toggles">
 				<Checkbox
 					checked={allProjects()}
@@ -41,7 +41,7 @@ export default function DevpadSettings(props: Props) {
 					disabled={updating()}
 				/>
 			</div>
-			<p class="muted text-xs">Project-level filtering coming soon.</p>
+			<p class="text-faint text-xs">Project-level filtering coming soon.</p>
 		</div>
 	);
 }

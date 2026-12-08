@@ -17,9 +17,9 @@ const authUser = Astro.locals.user;
 			<DevpadHeader client:load currentApp="blog" user={authUser} />
 			<div class="unified-header__row2">
 			<nav class="unified-header__subnav">
-				<a href="/posts" class:list={["unified-header__app", { active: pathname.startsWith("/posts") }]}>posts</a>
-				<a href="/categories" class:list={["unified-header__app", { active: pathname.startsWith("/categories") }]}>categories</a>
-				<a href="/settings" class:list={["unified-header__app", { active: pathname.startsWith("/settings") }]}>settings</a>
+				<a href="/posts" class="unified-header__app" aria-current={pathname.startsWith("/posts") ? "page" : undefined}>posts</a>
+				<a href="/categories" class="unified-header__app" aria-current={pathname.startsWith("/categories") ? "page" : undefined}>categories</a>
+				<a href="/settings" class="unified-header__app" aria-current={pathname.startsWith("/settings") ? "page" : undefined}>settings</a>
 			</nav>
 			</div>
 		</header>

@@ -105,13 +105,14 @@ const pulse_ingest_url = import.meta.env.PUBLIC_PULSE_INGEST_URL ?? "https://pul
 
 <PageLayout title={`Pulse - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<div class="stack stack-md">
+		<div class="stack">
 			<h5>project pulse</h5>
 			<nav aria-label="pulse tabs" data-testid="pulse-tabs">
 				{tabs.map(t => (
 					<a
 						href={`/project/${project_id}/pulse${t.name === "overview" ? "" : `?tab=${t.name}`}`}
-						class={active_tab === t.name ? "active" : ""}
+						class={active_tab === t.name ? "nav-link active" : "nav-link"}
+						aria-current={active_tab === t.name ? "page" : undefined}
 						data-tab={t.name}
 						data-testid={`pulse-tab-${t.name}`}
 					>
@@ -132,7 +133,7 @@ const pulse_ingest_url = import.meta.env.PUBLIC_PULSE_INGEST_URL ?? "https://pul
 				<div class="stack stack-sm" data-testid="pulse-empty" style="padding: 1.5rem; border: 1px dashed var(--border); border-radius: var(--radius, 4px);">
 					<h3 style="margin: 0;">no analytics data yet</h3>
 					<p class="text-sm text-faint" style="margin: 0;">Add the pulse SDK to start collecting events:</p>
-					<pre style="margin: 0; padding: 0.75rem; background: var(--bg-subtle, #1a1a1a); border-radius: var(--radius, 4px); font-size: 0.8rem; overflow: auto;"><code>{`import { createPulse } from "@f0rbit/pulse-client";
+					<pre style="margin: 0; padding: 0.75rem; background: var(--code-bg); border-radius: var(--radius, 4px); font-size: 0.8rem; overflow: auto;"><code>{`import { createPulse } from "@f0rbit/pulse-client";
 
 const pulse = createPulse({
   project_id: "${project.id}",

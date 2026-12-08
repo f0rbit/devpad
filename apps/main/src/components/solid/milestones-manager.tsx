@@ -180,7 +180,7 @@ export default function MilestonesManager(props: Props) {
 												display: "flex",
 												"align-items": "center",
 												gap: "0.25rem",
-												color: "var(--text-link)",
+												color: "var(--accent)",
 												"font-size": "smaller",
 												"text-decoration": "none",
 											}}
@@ -198,7 +198,7 @@ export default function MilestonesManager(props: Props) {
 			<a
 				href={`/project/${props.projectSlug}/milestone/new`}
 				class="row text-sm"
-				style={{ gap: "0.25rem", color: "var(--text-link)", "text-decoration": "none", "margin-top": "1rem" }}
+				style={{ gap: "0.25rem", color: "var(--accent)", "text-decoration": "none", "margin-top": "1rem" }}
 			>
 				<Plus size={16} /> create milestone
 			</a>

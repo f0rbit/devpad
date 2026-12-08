@@ -5,7 +5,7 @@ import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
 import { format } from "@/utils/formatters";
 import type { ProfileRepoVisibility, SetRepoVisibilityInput } from "@/utils/types";
-import { ErrorDisplay, Loading } from "../resource-state";
+import { ErrorDisplay, Loading } from "@devpad/core/ui";
 
 type Props = {
 	profileId: string;

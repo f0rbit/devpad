@@ -1,11 +1,32 @@
 import { describe, expect, test } from "bun:test";
-import { check_tokens, declared_tokens, token_findings, used_tokens } from "./check-tokens";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	check_tokens,
+	declared_tokens,
+	library_tokens,
+	read_baseline,
+	token_findings,
+	used_tokens,
+} from "./check-tokens";
 
-const LIBRARY = ":root { --bg: white; --fg: black; } .stack { --stack-gap: 1rem; }";
+const LIBRARY = library_tokens({
+	light: { "--bg": "white", "--fg": "black" },
+	dark: { "--bg": "black", "--fg": "white" },
+});
 
 const file = (path: string, content: string) => ({ path, content });
 
 describe("check-tokens detection", () => {
+	test("library tokens are the union of every theme's keys", () => {
+		expect([...library_tokens({ light: { "--a": "1" }, dark: { "--b": "2" } })].toSorted()).toEqual(["--a", "--b"]);
+	});
+
+	test("a malformed tokens.json is rejected", () => {
+		expect(() => library_tokens({ light: ["--a"] })).toThrow();
+	});
+
 	test("reads var() names, with and without fallbacks", () => {
 		expect([...used_tokens("color: var(--fg); background: var( --nope , red);")].toSorted()).toEqual([
 			"--fg",
@@ -23,7 +44,7 @@ describe("check-tokens detection", () => {
 			file("apps/x/src/a.css", ".a { --local: 1px; color: var(--fg); margin: var(--local); }"),
 			file(
 				"apps/x/src/b.tsx",
-				`<div style={{ color: "var(--allowed)", gap: "var(--stack-gap)", background: "var(--ghost)" }} />`,
+				`<div style={{ color: "var(--allowed)", gap: "var(--local)", background: "var(--ghost)" }} />`,
 			),
 		];
 		expect(token_findings(files, LIBRARY, ["--allowed"])).toEqual(["apps/x/src/b.tsx:--ghost"]);
@@ -31,17 +52,55 @@ describe("check-tokens detection", () => {
 
 	test("an unknown token still counts when it has a fallback", () => {
 		expect(
-			token_findings([file("a.astro", `<style>.a { color: var(--success-bg, var(--bg)); }</style>`)], LIBRARY, []),
-		).toEqual(["a.astro:--success-bg"]);
+			token_findings([file("a.astro", `<style>.a { color: var(--success, var(--bg)); }</style>`)], LIBRARY, []),
+		).toEqual(["a.astro:--success"]);
 	});
 
 	test("var() inside comments is ignored", () => {
 		expect(token_findings([file("a.css", "/* var(--gone) */ .a { color: var(--fg); }")], LIBRARY, [])).toEqual([]);
 	});
+
+	test("a declaration inside a comment does not make a token known", () => {
+		expect(token_findings([file("a.css", "/* --ghost: 1px; */ .a { color: var(--ghost); }")], LIBRARY, [])).toEqual([
+			"a.css:--ghost",
+		]);
+	});
+});
+
+describe("check-tokens baseline", () => {
+	test("a missing baseline file means nothing is tolerated", () => {
+		expect(read_baseline(join(tmpdir(), "devpad-no-such-token-baseline.json"))).toEqual({
+			allowlist: [],
+			findings: [],
+		});
+	});
+
+	test("a present baseline file is read and validated", () => {
+		const dir = mkdtempSync(join(tmpdir(), "devpad-token-baseline-"));
+		const path = join(dir, "baseline.json");
+		writeFileSync(path, JSON.stringify({ allowlist: ["--x"], findings: [] }));
+		expect(read_baseline(path)).toEqual({ allowlist: ["--x"], findings: [] });
+		writeFileSync(path, JSON.stringify({ findings: [] }));
+		expect(() => read_baseline(path)).toThrow();
+		rmSync(dir, { recursive: true });
+	});
 });
 
 describe("check-tokens ratchet", () => {
 	const files = [file("apps/x/src/a.tsx", `const s = { color: "var(--item-yellow)" };`)];
+	const EMPTY = { allowlist: [], findings: [] };
+
+	test("a clean tree passes with an empty baseline", () => {
+		expect(check_tokens([file("apps/x/src/c.css", ".c { color: var(--fg); }")], LIBRARY, EMPTY)).toEqual({
+			added: [],
+			stale: [],
+			redundant: [],
+		});
+	});
+
+	test("an undefined token fails with an empty baseline", () => {
+		expect(check_tokens(files, LIBRARY, EMPTY).added).toEqual(["apps/x/src/a.tsx:--item-yellow"]);
+	});
 
 	test("baselined findings pass", () => {
 		expect(check_tokens(files, LIBRARY, { allowlist: [], findings: ["apps/x/src/a.tsx:--item-yellow"] })).toEqual({
@@ -49,14 +108,6 @@ describe("check-tokens ratchet", () => {
 			stale: [],
 			redundant: [],
 		});
-	});
-
-	test("a new undefined token fails", () => {
-		const report = check_tokens([...files, file("apps/x/src/b.css", ".b { color: var(--text-dark); }")], LIBRARY, {
-			allowlist: [],
-			findings: ["apps/x/src/a.tsx:--item-yellow"],
-		});
-		expect(report.added).toEqual(["apps/x/src/b.css:--text-dark"]);
 	});
 
 	test("a baseline entry that no longer occurs fails as stale", () => {
@@ -67,8 +118,12 @@ describe("check-tokens ratchet", () => {
 		expect(report.stale).toEqual(["apps/x/src/old.tsx:--bg-subtle"]);
 	});
 
-	test("an allowlist entry that is declared now is redundant", () => {
-		const report = check_tokens(files, LIBRARY, { allowlist: ["--bg"], findings: ["apps/x/src/a.tsx:--item-yellow"] });
-		expect(report.redundant).toEqual(["--bg"]);
+	test("an allowlist entry the library or the sources declare is redundant", () => {
+		const declaring = [...files, file("apps/x/src/d.css", ".d { --mine: 1px; }")];
+		const report = check_tokens(declaring, LIBRARY, {
+			allowlist: ["--bg", "--mine", "--external"],
+			findings: ["apps/x/src/a.tsx:--item-yellow"],
+		});
+		expect(report.redundant).toEqual(["--bg", "--mine"]);
 	});
 });

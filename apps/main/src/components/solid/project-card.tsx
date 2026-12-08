@@ -28,7 +28,7 @@ const STATUS_LABELS: Record<Project["status"], string> = {
 };
 
 const STATUS_COLORS: Record<Project["status"], string> = {
-	DEVELOPMENT: "var(--text-link)",
+	DEVELOPMENT: "var(--accent)",
 	PAUSED: "var(--fg-faint)",
 	RELEASED: "color-mix(in srgb, var(--fg-muted) 70%, green)",
 	LIVE: "color-mix(in srgb, var(--fg-muted) 70%, green)",
@@ -58,9 +58,9 @@ const PIPELINE_STATUS_ICONS: Record<RunStatus, string> = {
 
 const PIPELINE_STATUS_COLORS: Record<RunStatus, string> = {
 	queued: "var(--fg-muted)",
-	deploying: "var(--text-link)",
+	deploying: "var(--accent)",
 	unconfirmed: "color-mix(in srgb, var(--fg-muted) 70%, orange)",
-	baking: "var(--text-link)",
+	baking: "var(--accent)",
 	awaiting_approval: "color-mix(in srgb, var(--fg-muted) 70%, orange)",
 	rolling_back: "color-mix(in srgb, var(--fg-muted) 70%, orange)",
 	completed: "color-mix(in srgb, var(--fg-muted) 70%, green)",

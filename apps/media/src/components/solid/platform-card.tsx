@@ -52,8 +52,10 @@ function TwitterOAuthButton(props: { profileId: string; apiOrigin: string }) {
 
 	return (
 		<div class="oauth-setup" data-connect-url={apiUrls.connect("twitter", props.profileId, props.apiOrigin)}>
-			<p class="muted text-sm">Connect your Twitter/X account to sync your tweets.</p>
-			<Button onClick={handleConnect}>Connect with Twitter/X</Button>
+			<p class="text-faint text-sm">Connect your Twitter/X account to sync your tweets.</p>
+			<Button variant="secondary" onClick={handleConnect}>
+				Connect with Twitter/X
+			</Button>
 		</div>
 	);
 }
@@ -66,8 +68,10 @@ function GitHubOAuthButton(props: { profileId: string; apiOrigin: string }) {
 
 	return (
 		<div class="oauth-setup" data-connect-url={apiUrls.connect("github", props.profileId, props.apiOrigin)}>
-			<p class="muted text-sm">Connect your GitHub account to sync your commits and pull requests.</p>
-			<Button onClick={handleConnect}>Connect with GitHub</Button>
+			<p class="text-faint text-sm">Connect your GitHub account to sync your commits and pull requests.</p>
+			<Button variant="secondary" onClick={handleConnect}>
+				Connect with GitHub
+			</Button>
 		</div>
 	);
 }
@@ -166,8 +170,8 @@ export default function PlatformCard(props: Props) {
 						<Show when={props.connection} keyed>
 							{(connection) => (
 								<>
-									<span class="tertiary text-sm">{"·"}</span>
-									<span class="tertiary text-sm">
+									<span class="text-subtle text-sm">{"·"}</span>
+									<span class="text-subtle text-sm">
 										{connection.platform_username ?? "Connected"}
 										<Show when={state() === "inactive"}> · Paused</Show>
 										<Show when={state() === "active" && connection.last_fetched_at} keyed>

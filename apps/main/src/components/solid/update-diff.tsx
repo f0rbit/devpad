@@ -241,9 +241,7 @@ export function UpdateDiff({ update, action, onActionChange, onTitleChange }: It
 										onActionChange(update.id, label);
 									}}
 								/>
-								<label class="label-modal" for={`${update.id}-${label}`}>
-									{label.toLowerCase()}
-								</label>
+								<label for={`${update.id}-${label}`}>{label.toLowerCase()}</label>
 							</>
 						)}
 					</For>
@@ -259,7 +257,7 @@ function Context({ old_context, new_context }: { old_context: string | null; new
 
 	return (
 		<div class="stack stack-lg">
-			<div style="width: max-content" class="row row-sm label-modal" onClick={() => setOpen(!open())}>
+			<div style="width: max-content" class="row row-sm" onClick={() => setOpen(!open())}>
 				<ChevronUp size={16} style={{ display: open() ? "none" : "unset" }} />
 				<ChevronDown size={16} style={{ display: open() ? "unset" : "none" }} />
 				<span>Context</span>

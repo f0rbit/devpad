@@ -51,7 +51,7 @@ const active = pages.find(p => Astro.url.pathname.startsWith(p.href))?.name ?? "
 	<nav>
 		{
 			pages.map((p) => (
-				<a href={p.href} class={active == p.name ? "active" : ""}>
+				<a href={p.href} class="nav-link" aria-current={active == p.name ? "page" : undefined}>
 					{p.label}
 				</a>
 			))

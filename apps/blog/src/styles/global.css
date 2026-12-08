@@ -1,4 +1,4 @@
-.tree-node {
+.category-tree [role="treeitem"] {
 	height: 24px;
 }
 
@@ -11,12 +11,6 @@ header {
 	justify-content: space-between;
 }
 
-.truncate {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
 .empty-state {
 	text-align: center;
 	padding: 40px 20px;
@@ -25,10 +19,6 @@ header {
 
 .empty-state p {
 	margin-bottom: 16px;
-}
-
-form.stack {
-	gap: 16px;
 }
 
 .form-row {
@@ -156,7 +146,7 @@ form.stack {
 }
 
 .post-card__history:hover {
-	color: var(--text-link);
+	color: var(--accent);
 }
 
 .post-card__projects {
@@ -258,7 +248,7 @@ form.stack {
 }
 
 .post-editor__history-link:hover {
-	color: var(--text-link);
+	color: var(--accent);
 }
 
 .post-editor__actions {
@@ -295,7 +285,7 @@ form.stack {
 	border-bottom: 1px solid var(--border);
 }
 
-.editor-tabs .tab {
+.blog-editor-tab {
 	padding: 8px 16px;
 	background: transparent;
 	border: 1px solid transparent;
@@ -307,12 +297,12 @@ form.stack {
 	margin-bottom: -1px;
 }
 
-.editor-tabs .tab:hover {
+.blog-editor-tab:hover {
 	color: var(--fg-muted);
 	filter: none;
 }
 
-.editor-tabs .tab.active {
+.blog-editor-tab.blog-editor-tab-active {
 	background: var(--bg);
 	border-color: var(--border);
 	border-bottom-color: var(--bg);
@@ -410,14 +400,14 @@ form.stack {
 }
 
 .post-preview .prose blockquote {
-	border-left: 3px solid var(--text-link);
+	border-left: 3px solid var(--accent);
 	padding-left: 1rem;
 	margin: 1em 0;
 	color: var(--fg-faint);
 }
 
 .post-preview .prose a {
-	color: var(--text-link);
+	color: var(--accent);
 	text-decoration: underline;
 }
 
@@ -463,8 +453,8 @@ form.stack {
 }
 
 .category-form-section--highlighted {
-	border-color: var(--text-link);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-link) 20%, transparent);
+	border-color: var(--accent);
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
 }
 
 .category-form-title {
@@ -642,7 +632,7 @@ form.stack {
 }
 
 .integration-connected {
-	color: oklch(from var(--item-green) 0.6 0.2 h);
+	color: var(--success-fg);
 }
 
 @media (max-width: 768px) {

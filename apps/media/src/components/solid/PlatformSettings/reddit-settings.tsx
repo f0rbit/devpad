@@ -2,7 +2,7 @@ import { Checkbox, Collapsible } from "@f0rbit/ui";
 import { createResource, createSignal, For, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
-import { AsyncState, error_of } from "../resource-state";
+import { AsyncState, error_of } from "@devpad/core/ui";
 import { useSettings } from "./use-settings";
 
 type RedditSettingsData = {
@@ -65,10 +65,10 @@ export default function RedditSettings(props: Props) {
 
 	const triggerContent = (
 		<>
-			<span class="settings-title tertiary text-sm font-medium">Reddit Settings</span>
+			<span class="settings-title text-subtle text-sm font-medium">Reddit Settings</span>
 			<Show when={subreddits()?.length} keyed>
 				{(count) => (
-					<span class="muted text-xs">
+					<span class="text-faint text-xs">
 						({visibleCount()}/{count} subreddits visible)
 					</span>
 				)}
@@ -84,21 +84,21 @@ export default function RedditSettings(props: Props) {
 					<Checkbox checked={hideNsfw()} onChange={toggleHideNsfw} label="Hide NSFW content" />
 				</div>
 
-				<div class="subsection">
-					<h6 class="tertiary text-xs font-medium" style={{ "margin-top": "8px", "margin-bottom": "4px" }}>
+				<div class="stack stack-sm">
+					<h6 class="text-subtle text-xs font-medium" style={{ "margin-top": "8px" }}>
 						Subreddit Visibility
 					</h6>
 					<AsyncState
 						loading={subreddits.loading}
 						error={error_of(subreddits)}
 						data={subreddits()}
-						loadingFallback={<p class="muted text-sm">Loading subreddits...</p>}
+						loadingFallback={<p class="text-faint text-sm">Loading subreddits...</p>}
 						errorPrefix="Failed to load subreddits"
 					>
 						{(subredditList) => (
 							<Show
 								when={subredditList.length > 0}
-								fallback={<p class="muted text-sm">No subreddits found yet. Refresh to fetch data.</p>}
+								fallback={<p class="text-faint text-sm">No subreddits found yet. Refresh to fetch data.</p>}
 							>
 								<div class="repo-list">
 									<For each={subredditList}>
@@ -116,7 +116,7 @@ export default function RedditSettings(props: Props) {
 														label={`r/${subreddit}`}
 													/>
 													<Show when={isHidden()}>
-														<span class="muted text-xs">(hidden)</span>
+														<span class="text-faint text-xs">(hidden)</span>
 													</Show>
 												</div>
 											);

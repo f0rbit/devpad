@@ -280,7 +280,7 @@ const TaskEditorContent = ({
 			/>
 			<br />
 			<br />
-			<div id="response" class="response"></div>
+			<div id="response"></div>
 			{task?.codebase_tasks && (
 				<>
 					<br />

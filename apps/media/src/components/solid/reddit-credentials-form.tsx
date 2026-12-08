@@ -50,44 +50,40 @@ export default function RedditCredentialsForm(props: RedditCredentialsFormProps)
 	};
 
 	return (
-		<div class="credentials-form">
-			<div class="credentials-header">
-				<p class="muted text-sm">Reddit requires you to create your own app for API access.</p>
-				<button
-					type="button"
-					class="text-sm"
-					style={{
-						background: "none",
-						border: "none",
-						padding: "0",
-						font: "inherit",
-						cursor: "pointer",
-						color: "var(--text-link)",
-						"text-decoration": "underline",
-					}}
-					onClick={() => setShowHelp(!showHelp())}
-				>
-					{showHelp() ? "Hide instructions" : "How to get credentials"}
-				</button>
-			</div>
+		<div>
+			<p class="text-faint text-sm">Reddit requires you to create your own app for API access.</p>
+			<button
+				type="button"
+				class="text-sm"
+				style={{
+					background: "none",
+					border: "none",
+					padding: "0",
+					font: "inherit",
+					cursor: "pointer",
+					color: "var(--accent)",
+					"text-decoration": "underline",
+				}}
+				onClick={() => setShowHelp(!showHelp())}
+			>
+				{showHelp() ? "Hide instructions" : "How to get credentials"}
+			</button>
 
 			<Show when={showHelp()}>
-				<div class="credentials-help">
-					<ol class="text-sm muted" style={{ "padding-left": "1.25rem", margin: "0.5rem 0" }}>
-						<li>
-							Go to{" "}
-							<a href="https://www.reddit.com/prefs/apps" target="_blank" rel="noopener noreferrer">
-								reddit.com/prefs/apps
-							</a>
-						</li>
-						<li>Click "create another app..." at the bottom</li>
-						<li>Choose "script" as the app type</li>
-						<li>
-							For redirect URI, enter: <code class="text-xs">http://localhost</code>
-						</li>
-						<li>Copy the Client ID (under your app name) and Secret</li>
-					</ol>
-				</div>
+				<ol class="text-sm text-faint" style={{ "padding-left": "1.25rem", margin: "0.5rem 0" }}>
+					<li>
+						Go to{" "}
+						<a href="https://www.reddit.com/prefs/apps" target="_blank" rel="noopener noreferrer">
+							reddit.com/prefs/apps
+						</a>
+					</li>
+					<li>Click "create another app..." at the bottom</li>
+					<li>Choose "script" as the app type</li>
+					<li>
+						For redirect URI, enter: <code class="text-xs">http://localhost</code>
+					</li>
+					<li>Copy the Client ID (under your app name) and Secret</li>
+				</ol>
 			</Show>
 
 			<form
@@ -134,7 +130,7 @@ export default function RedditCredentialsForm(props: RedditCredentialsFormProps)
 					</p>
 				</Show>
 
-				<Button type="submit" loading={submitting()} style={{ "margin-top": "4px" }}>
+				<Button variant="secondary" type="submit" loading={submitting()} style={{ "margin-top": "4px" }}>
 					Connect Reddit
 				</Button>
 			</form>

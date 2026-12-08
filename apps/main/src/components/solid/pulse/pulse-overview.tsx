@@ -13,9 +13,9 @@ type PulseOverviewProps = {
 };
 
 const SPARKS: Array<{ key: "pageviews" | "sessions" | "errors"; label: string; color: string }> = [
-	{ key: "pageviews", label: "pageviews", color: "var(--item-blue, #4a90e2)" },
-	{ key: "sessions", label: "sessions", color: "var(--item-green, #6fcf97)" },
-	{ key: "errors", label: "errors", color: "var(--item-red, #eb5757)" },
+	{ key: "pageviews", label: "pageviews", color: "var(--chart-1)" },
+	{ key: "sessions", label: "sessions", color: "var(--chart-5)" },
+	{ key: "errors", label: "errors", color: "var(--chart-4)" },
 ];
 
 const num = (n: number | undefined | null): string => (typeof n === "number" ? n.toLocaleString() : "—");
@@ -35,9 +35,9 @@ function PulseOverviewContent(props: PulseOverviewProps) {
 	const seriesValues = (key: "pageviews" | "sessions" | "errors"): number[] => by_day().map((d) => d[key]);
 
 	return (
-		<div class="stack stack-md">
+		<div class="stack">
 			<Show when={props.error}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: 0 }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: 0 }}>
 					{props.error}
 				</p>
 			</Show>
@@ -65,7 +65,7 @@ function PulseOverviewContent(props: PulseOverviewProps) {
 					<div class="row" style={{ gap: "1rem", "flex-wrap": "wrap" }}>
 						<For each={SPARKS}>
 							{(spark) => (
-								<div class="stack stack-xs" style={{ "min-width": "200px" }}>
+								<div class="stack stack-sm" style={{ "min-width": "200px" }}>
 									<span class="text-sm text-faint">{spark.label}</span>
 									<PulseChart
 										data={seriesValues(spark.key)}

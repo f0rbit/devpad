@@ -94,7 +94,7 @@ export default function ProfileEditor(props: ProfileEditorProps) {
 					onSubmit={(e) => {
 						run_task(handleSubmit(e), { component: "profile-editor", action: "submit" });
 					}}
-					class="stack gap-md"
+					class="stack"
 				>
 					<FormField label="Name" required>
 						<Input
@@ -136,8 +136,8 @@ export default function ProfileEditor(props: ProfileEditorProps) {
 						<div
 							style={{
 								padding: "0.5rem 0.75rem",
-								background: "var(--item-red)",
-								border: "1px solid var(--item-red-border)",
+								background: "var(--error-bg)",
+								border: "1px solid var(--error-border)",
 								"border-radius": "4px",
 							}}
 						>
@@ -152,6 +152,7 @@ export default function ProfileEditor(props: ProfileEditorProps) {
 					Cancel
 				</Button>
 				<Button
+					variant="primary"
 					onClick={(e) => {
 						run_task(handleSubmit(e), { component: "profile-editor", action: "submit" });
 					}}

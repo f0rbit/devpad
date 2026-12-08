@@ -112,7 +112,7 @@ export function GoalSelector({ project_id, goal_id, onChange, disabled = false }
 	};
 
 	return (
-		<div class="goal-selector-container">
+		<div>
 			<div class="row row-sm" style={{ gap: "5px" }}>
 				<select
 					id="goal-selector"
@@ -151,7 +151,7 @@ export function GoalSelector({ project_id, goal_id, onChange, disabled = false }
 				<Show when={selectedGoal()}>
 					<button
 						type="button"
-						class="btn btn-icon btn-sm"
+						class="btn btn-ghost btn-icon btn-sm"
 						title="Edit goal"
 						onClick={() => {
 							const goal = selectedGoal();
@@ -163,7 +163,7 @@ export function GoalSelector({ project_id, goal_id, onChange, disabled = false }
 					</button>
 					<button
 						type="button"
-						class="btn btn-icon btn-sm"
+						class="btn btn-ghost btn-icon btn-sm"
 						title="Clear goal selection"
 						onClick={handleClearSelection}
 						disabled={disabled}
@@ -174,7 +174,7 @@ export function GoalSelector({ project_id, goal_id, onChange, disabled = false }
 			</div>
 
 			<Show when={loading()}>
-				<div class="loading-indicator">Loading goals...</div>
+				<div>Loading goals...</div>
 			</Show>
 
 			<Show when={showQuickForm()}>

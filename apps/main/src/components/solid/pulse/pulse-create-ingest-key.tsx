@@ -55,6 +55,7 @@ function PulseCreateIngestKeyContent(props: PulseCreateIngestKeyProps) {
 	return (
 		<div class="stack stack-sm">
 			<Button
+				variant="primary"
 				onClick={() => {
 					run_task(handleCreate(), { component: "pulse-create-ingest-key", action: "create" });
 				}}
@@ -64,7 +65,7 @@ function PulseCreateIngestKeyContent(props: PulseCreateIngestKeyProps) {
 				<Plus size={16} /> {loading() ? "creating..." : "Create ingest key"}
 			</Button>
 			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: "0" }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
 					{error()}
 				</p>
 			</Show>
@@ -74,7 +75,7 @@ function PulseCreateIngestKeyContent(props: PulseCreateIngestKeyProps) {
 					<ModalTitle>Ingest key created</ModalTitle>
 				</ModalHeader>
 				<ModalBody>
-					<p class="text-sm" style={{ margin: "0 0 0.75rem 0", color: "var(--item-red)" }}>
+					<p class="text-sm" style={{ margin: "0 0 0.75rem 0", color: "var(--error-fg)" }}>
 						Copy this key now. It won't be shown again.
 					</p>
 					<code
@@ -104,6 +105,7 @@ function PulseCreateIngestKeyContent(props: PulseCreateIngestKeyProps) {
 						)}
 					</Button>
 					<Button
+						variant="primary"
 						onClick={() => {
 							setCreatedKey(null);
 							window.location.reload();

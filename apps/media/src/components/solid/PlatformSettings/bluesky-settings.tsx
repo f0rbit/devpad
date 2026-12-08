@@ -31,7 +31,7 @@ export default function BlueskySettings(props: Props) {
 
 	return (
 		<div class="settings-section">
-			<h6 class="settings-title tertiary text-sm font-medium">Content Filters</h6>
+			<h6 class="settings-title text-subtle text-sm font-medium">Content Filters</h6>
 			<div class="filter-toggles">
 				<Checkbox checked={true} onChange={() => {}} label="Include my posts" disabled />
 				<Checkbox

@@ -153,7 +153,14 @@ function ProfileSelectorContent(props: ProfileSelectorProps) {
 
 	return (
 		<Show when={!isLoading()} fallback={<div class="auth-loading" />}>
-			<Show when={isAuthenticated()} fallback={<Button onClick={handleLogin}>Login</Button>}>
+			<Show
+				when={isAuthenticated()}
+				fallback={
+					<Button variant="secondary" onClick={handleLogin}>
+						Login
+					</Button>
+				}
+			>
 				<Show
 					when={!hasNoProfiles()}
 					fallback={

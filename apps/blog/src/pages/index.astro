@@ -36,9 +36,9 @@ const structuredData = {
     <nav class="landing-nav row row-between">
       <a href="/" class="font-medium" style="text-decoration: none; color: var(--fg); font-size: 1.25rem;">blog</a>
       {isAuthenticated ? (
-        <a href="/posts" style="text-decoration: none;"><Button variant="primary">dashboard</Button></a>
+        <a href="/posts" style="text-decoration: none;"><Button variant="secondary">dashboard</Button></a>
       ) : (
-        <a href="/api/auth/login" style="text-decoration: none;"><Button variant="primary">login</Button></a>
+        <a href="/api/auth/login" style="text-decoration: none;"><Button variant="secondary">login</Button></a>
       )}
     </nav>
 
@@ -189,11 +189,11 @@ const structuredData = {
       <p class="text-muted">sign in to begin.</p>
       {isAuthenticated ? (
         <a href="/posts" style="text-decoration: none;">
-          <Button variant="primary" size="lg">open dashboard</Button>
+          <Button variant="secondary" size="lg">open dashboard</Button>
         </a>
       ) : (
         <a href="/api/auth/login" style="text-decoration: none;">
-          <Button variant="primary" size="lg"><Github size={16} />login with github</Button>
+          <Button variant="secondary" size="lg"><Github size={16} />login with github</Button>
         </a>
       )}
     </section>

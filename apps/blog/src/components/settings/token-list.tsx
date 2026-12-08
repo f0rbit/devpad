@@ -47,7 +47,8 @@ const TokenList: Component<TokenListProps> = (props) => {
 								{token.enabled ? "Disable" : "Enable"}
 							</Button>
 							<Button
-								variant="danger"
+								variant="secondary"
+								tone="error"
 								onClick={() => {
 									props.onDelete(token.id);
 								}}

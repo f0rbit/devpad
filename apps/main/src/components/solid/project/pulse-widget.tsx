@@ -53,17 +53,17 @@ function PulseWidgetContent(props: PulseWidgetProps) {
 				}
 			>
 				<div class="row" style={{ gap: "1rem", "align-items": "center" }}>
-					<div class="stack stack-xs">
+					<div class="stack stack-sm">
 						<span class="text-sm text-faint">pageviews</span>
 						<span style={{ "font-size": "1.25rem", "font-weight": 600 }}>{num(props.summary?.pageviews)}</span>
 					</div>
-					<div class="stack stack-xs">
+					<div class="stack stack-sm">
 						<span class="text-sm text-faint">errors</span>
 						<span
 							style={{
 								"font-size": "1.25rem",
 								"font-weight": 600,
-								color: (props.summary?.errors ?? 0) > 0 ? "var(--item-red)" : undefined,
+								color: (props.summary?.errors ?? 0) > 0 ? "var(--error-fg)" : undefined,
 							}}
 						>
 							{num(props.summary?.errors)}

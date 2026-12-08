@@ -138,7 +138,9 @@ test.describe("Happy Path Workflow", () => {
 
 		// Click on the "Edit" button for the milestone to navigate to its page
 		// The edit button is within the timeline item (now using generic classes)
-		const milestoneItem = page.locator(".timeline-item").filter({ has: page.locator('h5:has-text("Test Milestone")') });
+		const milestoneItem = page
+			.locator(".history-timeline-item")
+			.filter({ has: page.locator('h5:has-text("Test Milestone")') });
 		// locate button with title = "Edit milestone"
 		await milestoneItem.getByTitle("Edit milestone").click();
 

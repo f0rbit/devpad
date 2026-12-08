@@ -7,7 +7,7 @@ import { getClient } from "@/utils/client";
 import type { ConnectionWithSettings, ProfileSummary } from "@/utils/types";
 import PlatformCard from "./platform-card";
 import type { Platform } from "./platform-setup-form";
-import { ResourceState } from "./resource-state";
+import { ResourceState } from "@devpad/core/ui";
 
 const ALL_PLATFORMS: Platform[] = ["github", "bluesky", "youtube", "devpad", "reddit", "twitter"];
 const HIDDEN_PLATFORMS: Platform[] = ["bluesky", "youtube", "devpad"];
@@ -24,7 +24,7 @@ type ConnectionListProps = {
 function NoProfileSelectedError() {
 	return (
 		<Empty title="No profile selected" description="Please select a profile or create one.">
-			<a href="/connections" class="btn">
+			<a href="/connections" class="btn btn-primary">
 				Manage Profiles
 			</a>
 		</Empty>

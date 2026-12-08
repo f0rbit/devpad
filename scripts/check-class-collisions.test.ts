@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { check_collisions, classes_in_css, collision_findings, selectors_of } from "./check-class-collisions";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+	check_collisions,
+	classes_in_css,
+	classes_in_selector,
+	collision_findings,
+	read_baseline,
+	selectors_of,
+	without_negations,
+} from "./check-class-collisions";
 
 const LIBRARY_CSS = `@layer components { .card { padding: 1rem; } .timeline-item:hover .timeline-dot { color: red; } .stat-value, .stat-label { } }
 @layer utilities { .stack { display: flex; } @media (min-width: 40rem) { .grid-3 { display: grid; } } }`;
@@ -25,6 +36,25 @@ describe("check-class-collisions parsing", () => {
 			selectors_of("@media (width > 0.5em) { .a { opacity: .5; &:hover .b { x: y; } } } @keyframes k { 50% { } }"),
 		).toEqual([".a", "&:hover .b", "50%"]);
 		expect([...classes_in_css("/* .card { } */ .x[data-y='.card'] { }")]).toEqual(["x"]);
+	});
+});
+
+describe("check-class-collisions negations", () => {
+	test("a class only inside :not(…) is not a restyle", () => {
+		expect(classes_in_selector("button:not(.btn)")).toEqual([]);
+		expect(classes_in_selector("button:not(.btn):hover")).toEqual([]);
+		expect(classes_in_selector(".row:not(.card, :is(.stack)) .grid-3")).toEqual(["row", "grid-3"]);
+		expect(without_negations("a:not(:is(.x, .y)).z:not(.w)")).toEqual("a.z");
+	});
+
+	test("a class outside the negation still counts", () => {
+		expect(classes_in_selector(".card:not(.card-flat)")).toEqual(["card"]);
+		expect(
+			collision_findings(
+				[file("packages/core/src/ui/styles/globals.css", "button:not(.card) { } .x:not(.y) .stack { }")],
+				LIBRARY,
+			),
+		).toEqual(["packages/core/src/ui/styles/globals.css:.stack"]);
 	});
 });
 
@@ -54,5 +84,15 @@ describe("check-class-collisions detection + ratchet", () => {
 			"apps/main/src/main.css:.card",
 			"apps/main/src/main.css:.stat-value",
 		]);
+	});
+});
+
+describe("check-class-collisions baseline file", () => {
+	test("a missing baseline means nothing is tolerated", () => {
+		const dir = mkdtempSync(join(tmpdir(), "class-collisions-"));
+		expect(read_baseline(join(dir, "absent.json"))).toEqual([]);
+		const present = join(dir, "present.json");
+		writeFileSync(present, JSON.stringify(["apps/main/src/main.css:.card"]));
+		expect(read_baseline(present)).toEqual(["apps/main/src/main.css:.card"]);
 	});
 });

@@ -17,7 +17,7 @@ import { createResource, createSignal, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
 import { run_task } from "@/lib/run-task";
 import { apiUrls, getClient } from "@/utils/client";
-import { ErrorDisplay, error_of, Loading } from "./resource-state";
+import { ErrorDisplay, error_of, Loading } from "@devpad/core/ui";
 
 type ProfileFilter = {
 	id: string;
@@ -131,7 +131,7 @@ function ProfileListContent(props: ProfileListProps) {
 		<div class="stack stack-lg">
 			<div class="row row-between" style={{ gap: "4px" }}>
 				<h6 class="text-muted font-medium">Your Profiles</h6>
-				<Button size="sm" onClick={() => setShowCreateForm(true)}>
+				<Button variant="secondary" size="sm" onClick={() => setShowCreateForm(true)}>
 					<span class="row row-sm">
 						<Plus size={16} />
 						Create Profile
@@ -245,7 +245,7 @@ function ProfileCard(props: ProfileCardProps) {
 
 			<Show when={props.profile.description}>
 				<CardContent>
-					<p class="tertiary text-sm">{props.profile.description}</p>
+					<p class="text-subtle text-sm">{props.profile.description}</p>
 				</CardContent>
 			</Show>
 
@@ -369,7 +369,7 @@ function CreateProfileForm(props: CreateProfileFormProps) {
 					<Button variant="secondary" onClick={props.onCancel}>
 						Cancel
 					</Button>
-					<Button type="submit" loading={submitting()}>
+					<Button variant="primary" type="submit" loading={submitting()}>
 						Create Profile
 					</Button>
 				</CardFooter>
@@ -465,7 +465,7 @@ function EditProfileForm(props: EditProfileFormProps) {
 					<Button variant="secondary" onClick={props.onCancel}>
 						Cancel
 					</Button>
-					<Button type="submit" loading={submitting()}>
+					<Button variant="primary" type="submit" loading={submitting()}>
 						Save Changes
 					</Button>
 				</CardFooter>

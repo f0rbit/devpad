@@ -1,4 +1,12 @@
-import { Spinner } from "@f0rbit/ui";
+/**
+ * @module ui/resource-state
+ *
+ * Loading / error / data switching for async Solid data (promoted from media).
+ * `ResourceState` takes a Solid resource; `AsyncState` takes plain
+ * loading/error/data values. Load failures render a compact error Banner;
+ * `ErrorDisplay` is the inline (row-level) error line.
+ */
+import { Banner, Spinner } from "@f0rbit/ui";
 import { type JSX, Show } from "solid-js";
 
 /**
@@ -11,7 +19,7 @@ export const error_of = (resource: { error: unknown }): Error | undefined => {
 	return failure instanceof Error ? failure : new Error(typeof failure === "string" ? failure : "Unknown error");
 };
 
-type LoadingProps = {
+export type LoadingProps = {
 	message?: string;
 	size?: "sm" | "md" | "lg";
 	children?: JSX.Element;
@@ -19,16 +27,16 @@ type LoadingProps = {
 
 export function Loading(props: LoadingProps) {
 	return (
-		<div class="loading-state">
+		<div class="resource-loading" role="status">
 			{props.children ?? <Spinner size={props.size ?? "md"} />}
 			<Show when={props.message}>
-				<p class="tertiary">{props.message}</p>
+				<p class="text-faint text-sm">{props.message}</p>
 			</Show>
 		</div>
 	);
 }
 
-type ErrorDisplayProps = {
+export type ErrorDisplayProps = {
 	message: string;
 	prefix?: string;
 	class?: string;
@@ -36,21 +44,25 @@ type ErrorDisplayProps = {
 
 export function ErrorDisplay(props: ErrorDisplayProps) {
 	const text = () => (props.prefix ? `${props.prefix}: ${props.message}` : props.message);
+	return <p class={["resource-error", props.class ?? ""].filter(Boolean).join(" ")}>{text()}</p>;
+}
+
+function LoadFailure(props: { prefix: string | undefined; message: string }) {
 	return (
-		<p class={props.class ?? ""} style={{ color: "var(--error-fg)" }}>
-			{text()}
-		</p>
+		<Banner tone="error" size="compact" title={props.prefix ?? "Failed to load"}>
+			{props.message}
+		</Banner>
 	);
 }
 
-type Resource<T> = {
+export type ResourceLike<T> = {
 	(): T | undefined;
 	loading: boolean;
 	error: Error | undefined;
 };
 
-type ResourceStateProps<T> = {
-	resource: Resource<T>;
+export type ResourceStateProps<T> = {
+	resource: ResourceLike<T>;
 	loadingMessage?: string;
 	errorPrefix?: string;
 	loadingFallback?: JSX.Element;
@@ -63,7 +75,7 @@ export function ResourceState<T>(props: ResourceStateProps<T>) {
 			<Show when={props.resource.loading}>{props.loadingFallback ?? <Loading message={props.loadingMessage} />}</Show>
 
 			<Show when={props.resource.error}>
-				{(err) => <ErrorDisplay prefix={props.errorPrefix ?? "Failed to load"} message={err().message} />}
+				{(err) => <LoadFailure prefix={props.errorPrefix} message={err().message} />}
 			</Show>
 
 			<Show when={!props.resource.loading && !props.resource.error && props.resource()} keyed>
@@ -73,7 +85,7 @@ export function ResourceState<T>(props: ResourceStateProps<T>) {
 	);
 }
 
-type AsyncStateProps<T> = {
+export type AsyncStateProps<T> = {
 	loading: boolean;
 	error: Error | undefined;
 	data: T | undefined;
@@ -88,9 +100,7 @@ export function AsyncState<T>(props: AsyncStateProps<T>) {
 		<>
 			<Show when={props.loading}>{props.loadingFallback ?? <Loading message={props.loadingMessage} />}</Show>
 
-			<Show when={props.error}>
-				{(err) => <ErrorDisplay prefix={props.errorPrefix ?? "Failed to load"} message={err().message} />}
-			</Show>
+			<Show when={props.error}>{(err) => <LoadFailure prefix={props.errorPrefix} message={err().message} />}</Show>
 
 			<Show when={!props.loading && !props.error && props.data} keyed>
 				{(data) => props.children(data)}

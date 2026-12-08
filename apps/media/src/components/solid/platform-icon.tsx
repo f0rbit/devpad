@@ -85,7 +85,6 @@ function RedditIcon(props: { size: number }) {
 function TwitterIcon(props: { size: number }) {
 	return (
 		<svg
-			class="twitter-icon"
 			xmlns="http://www.w3.org/2000/svg"
 			width={props.size}
 			height={props.size}

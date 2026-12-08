@@ -71,10 +71,10 @@ export default function IslandBoundary(props: IslandBoundaryProps) {
 					<div
 						data-testid="island-error"
 						role="alert"
-						class="stack stack-xs"
+						class="stack stack-sm"
 						style={{
 							padding: "0.6rem 0.9rem",
-							border: "1px solid var(--error, var(--item-red))",
+							border: "1px solid var(--error-border)",
 							background: "var(--error-bg, var(--bg-alt))",
 							"border-radius": "var(--radius, 4px)",
 						}}
@@ -89,7 +89,7 @@ export default function IslandBoundary(props: IslandBoundaryProps) {
 							}}
 							class="text-sm"
 							style={{
-								color: "var(--text-link)",
+								color: "var(--accent)",
 								background: "none",
 								border: "none",
 								padding: 0,
