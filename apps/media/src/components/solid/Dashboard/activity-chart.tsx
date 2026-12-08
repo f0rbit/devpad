@@ -153,7 +153,7 @@ export function ActivityPreview(props: ActivityPreviewProps) {
 				<span class="activity-preview-date">{formatFullDate(props.date)}</span>
 				<span class="activity-preview-count">{props.items.length} entries</span>
 			</div>
-			<Show when={props.items.length > 0} fallback={<p class="muted text-sm">No activity on this day.</p>}>
+			<Show when={props.items.length > 0} fallback={<p class="text-faint text-sm">No activity on this day.</p>}>
 				<div class="activity-preview-list">
 					<For each={props.items.slice(0, 10)}>
 						{(item) => (
@@ -167,7 +167,7 @@ export function ActivityPreview(props: ActivityPreviewProps) {
 						)}
 					</For>
 					<Show when={props.items.length > 10}>
-						<p class="muted text-sm">And {props.items.length - 10} more...</p>
+						<p class="text-faint text-sm">And {props.items.length - 10} more...</p>
 					</Show>
 				</div>
 			</Show>

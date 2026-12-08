@@ -16,7 +16,7 @@ function HowItWorksContent() {
 	return (
 		<section class="how-it-works-section">
 			<h2>How it works</h2>
-			<Stepper orientation="horizontal">
+			<Stepper orientation="horizontal" class="how-it-works-stepper">
 				<Step
 					title="Connect"
 					description="Link your accounts with secure OAuth or API tokens."

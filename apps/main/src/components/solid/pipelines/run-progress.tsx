@@ -26,14 +26,9 @@ const RunProgressContent = (props: RunProgressProps) => {
 	const is_done = (idx: number) => idx < done_through();
 
 	return (
-		<div class="stack stack-md">
+		<div class="stack">
 			<Show when={!rollout_read.ok}>
-				<div
-					data-testid="run-progress-read-error"
-					role="alert"
-					class="text-sm"
-					style={{ color: "var(--error, var(--item-red))" }}
-				>
+				<div data-testid="run-progress-read-error" role="alert" class="text-sm" style={{ color: "var(--error-fg)" }}>
 					{ROLLOUT_READ_ERROR}
 				</div>
 			</Show>
@@ -55,7 +50,11 @@ const RunProgressContent = (props: RunProgressProps) => {
 									height: "44px",
 									"border-radius": "50%",
 									border: `2px solid ${
-										is_done(idx()) ? "var(--success)" : idx() === current_stage_idx() ? "var(--info)" : "var(--border)"
+										is_done(idx())
+											? "var(--success-fg)"
+											: idx() === current_stage_idx()
+												? "var(--info-fg)"
+												: "var(--border)"
 									}`,
 									background: is_done(idx())
 										? "var(--success-bg)"
@@ -68,9 +67,9 @@ const RunProgressContent = (props: RunProgressProps) => {
 									"font-size": "0.85rem",
 									"font-weight": "600",
 									color: is_done(idx())
-										? "var(--success)"
+										? "var(--success-fg)"
 										: idx() === current_stage_idx()
-											? "var(--info)"
+											? "var(--info-fg)"
 											: "var(--fg-muted)",
 								}}
 							>
@@ -110,7 +109,7 @@ const RunProgressContent = (props: RunProgressProps) => {
 
 			<Show when={stages().length > 0}>
 				<div class="card card-flat">
-					<div class="stack stack-xs">
+					<div class="stack stack-sm">
 						<div class="text-sm text-faint">Current Stage</div>
 						<div style={{ "font-size": "1.1rem", "font-weight": "500" }}>{props.run.current_stage || "—"}</div>
 					</div>

@@ -79,7 +79,8 @@ function HistoryTimelineContent(props: { actions: HistoryAction[]; view: "projec
 				{renderPageNumbers().map((item) => (
 					<a
 						role="button"
-						class={item === page() ? "active" : ""}
+						class="nav-link"
+						aria-current={item === page() ? "page" : undefined}
 						onClick={() => typeof item === "number" && setPage(item)}
 					>
 						{item === "..." ? "..." : item + 1}
@@ -91,7 +92,7 @@ function HistoryTimelineContent(props: { actions: HistoryAction[]; view: "projec
 
 	return (
 		<div class="stack stack-lg">
-			<div class="timeline-container">
+			<div class="history-timeline">
 				<For each={actions.slice(page() * pageSize(), page() * pageSize() + pageSize())}>
 					{(action) => <TimelineItem action={action} view={props.view} />}
 				</For>
@@ -232,7 +233,7 @@ function TimelineItem({ action, view }: { action: HistoryAction; view: "project"
 	};
 
 	return (
-		<div class="timeline-item">
+		<div class="history-timeline-item">
 			<div class="row row-sm" style={{ "font-size": "smaller" }}>
 				<ActionIcon type={action.type} />
 				<Show when={action.channel === "api"}>

@@ -91,13 +91,13 @@ function AnalysisTemplateListContent(props: AnalysisTemplateListProps) {
 		<div class="stack stack-sm">
 			<div class="row row-between" style={{ "align-items": "center" }}>
 				<h3 style={{ margin: "0" }}>analysis templates</h3>
-				<Button size="sm" onClick={openCreate} data-testid="analysis-template-create">
+				<Button variant="primary" size="sm" onClick={openCreate} data-testid="analysis-template-create">
 					<Plus size={16} /> new template
 				</Button>
 			</div>
 
 			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: "0" }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
 					{error()}
 				</p>
 			</Show>

@@ -155,7 +155,7 @@ export default function CanvasNode(props: CanvasNodeProps) {
 								const status = STATUS_CHIP[props.task.progress];
 								const StatusIcon = status.icon;
 								return (
-									<span class="canvas-chip canvas-chip-status" data-testid="canvas-chip-status">
+									<span class="canvas-chip" data-testid="canvas-chip-status">
 										<StatusIcon size={10} aria-hidden="true" />
 										{status.label}
 									</span>
@@ -173,9 +173,7 @@ export default function CanvasNode(props: CanvasNodeProps) {
 									ready
 								</span>
 							</Show>
-							<Show when={props.task.stage}>
-								{(stage) => <span class="canvas-chip canvas-chip-stage">{STAGE_LABEL[stage()]}</span>}
-							</Show>
+							<Show when={props.task.stage}>{(stage) => <span class="canvas-chip">{STAGE_LABEL[stage()]}</span>}</Show>
 							<Show when={props.projection?.waiting}>
 								<span class="canvas-chip canvas-chip-waiting" data-testid="canvas-chip-waiting">
 									<Watch size={10} aria-hidden="true" />

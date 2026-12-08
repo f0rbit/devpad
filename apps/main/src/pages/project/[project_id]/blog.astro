@@ -15,10 +15,10 @@ const posts = posts_result.ok ? posts_result.value.posts : [];
 
 <PageLayout title={`Blog - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<div class="project-blog">
+		<div>
 			<div class="project-blog__header">
 				<h4>Blog Posts</h4>
-				<a href={`https://blog.devpad.tools/posts/new?project=${project.id}`} class="text-link">
+				<a href={`https://blog.devpad.tools/posts/new?project=${project.id}`}>
 					+ write a post
 				</a>
 			</div>

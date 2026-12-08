@@ -11,8 +11,8 @@ import PageLayout from "@/layouts/PageLayout.astro";
 				The page you're looking for doesn't exist or has been moved.
 			</p>
 			<div class="error-actions">
-				<a href="/" class="btn-primary">Go Home</a>
-				<a href="javascript:history.back()" class="btn-secondary">Go Back</a>
+				<a href="/" class="btn btn-primary">Go Home</a>
+				<a href="javascript:history.back()" class="btn btn-secondary">Go Back</a>
 			</div>
 		</div>
 	</div>
@@ -36,7 +36,7 @@ import PageLayout from "@/layouts/PageLayout.astro";
 	.error-code {
 		font-size: 6rem;
 		font-weight: bold;
-		color: #6b7280;
+		color: var(--fg-faint);
 		margin: 0;
 		line-height: 1;
 	}
@@ -44,12 +44,12 @@ import PageLayout from "@/layouts/PageLayout.astro";
 	.error-title {
 		font-size: 2rem;
 		margin: 1rem 0;
-		color: #374151;
+		color: var(--fg);
 	}
 
 	.error-description {
 		font-size: 1.1rem;
-		color: #6b7280;
+		color: var(--fg-faint);
 		margin: 1.5rem 0 2rem 0;
 		line-height: 1.6;
 	}
@@ -59,32 +59,5 @@ import PageLayout from "@/layouts/PageLayout.astro";
 		gap: 1rem;
 		justify-content: center;
 		flex-wrap: wrap;
-	}
-
-	.btn-primary, .btn-secondary {
-		padding: 0.75rem 1.5rem;
-		border-radius: 0.5rem;
-		text-decoration: none;
-		font-weight: 500;
-		transition: all 0.2s;
-	}
-
-	.btn-primary {
-		background-color: #3b82f6;
-		color: white;
-	}
-
-	.btn-primary:hover {
-		background-color: #2563eb;
-	}
-
-	.btn-secondary {
-		background-color: #f3f4f6;
-		color: #374151;
-		border: 1px solid #d1d5db;
-	}
-
-	.btn-secondary:hover {
-		background-color: #e5e7eb;
 	}
 </style>

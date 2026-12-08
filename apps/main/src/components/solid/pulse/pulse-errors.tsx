@@ -69,9 +69,9 @@ function PulseErrorsContent(props: PulseErrorsProps) {
 	const toggle = (fingerprint: string) => setExpanded((prev) => (prev === fingerprint ? null : fingerprint));
 
 	return (
-		<div class="stack stack-md">
+		<div class="stack">
 			<Show when={props.error}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: 0 }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: 0 }}>
 					{props.error}
 				</p>
 			</Show>
@@ -128,7 +128,7 @@ function PulseErrorsContent(props: PulseErrorsProps) {
 										</div>
 									</div>
 									<Show when={isOpen()}>
-										<div class="stack stack-xs text-sm" style={{ "padding-left": "0.25rem" }}>
+										<div class="stack stack-sm text-sm" style={{ "padding-left": "0.25rem" }}>
 											<div class="row" style={{ gap: "1rem", "flex-wrap": "wrap" }}>
 												<span class="text-faint">first: {fmtTime(issue.first_seen)}</span>
 												<span class="text-faint">last: {fmtTime(issue.last_seen)}</span>
@@ -141,7 +141,7 @@ function PulseErrorsContent(props: PulseErrorsProps) {
 													style={{
 														margin: 0,
 														padding: "0.5rem",
-														background: "var(--bg-subtle, #1a1a1a)",
+														background: "var(--code-bg)",
 														"border-radius": "var(--radius, 4px)",
 														"font-size": "0.8rem",
 														overflow: "auto",

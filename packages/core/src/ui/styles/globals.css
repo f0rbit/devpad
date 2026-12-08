@@ -1,62 +1,5 @@
 @import "@f0rbit/ui/styles";
-
-/* ==========================================================================
-   CUSTOM PROPERTIES
-   ========================================================================== */
-
-body {
-	-webkit-font-smoothing: auto;
-}
-
-:root {
-	--text-link: oklch(45.92% 0.0149 300.97);
-	--hover-filter: brightness(50%);
-	--input-placeholder: oklch(70% 0.03 290);
-	--input-focus: var(--fg-subtle);
-	--item-red: oklch(0.95 0.05 20);
-	--item-green: oklch(0.95 0.05 150);
-	--item-red-border: color-mix(in srgb, var(--item-red) 90%, var(--fg) 10%);
-	--item-green-border: color-mix(in srgb, var(--item-green) 90%, var(--fg) 10%);
-	/* Scrim behind an inset overlay panel (B2 lenses) — always a dark tint
-	   regardless of theme, so the dimmed outline stays legible behind it. */
-	--overlay: oklch(20% 0.02 290 / 0.45);
-	font-family: "neue-haas-grotesk-text", "Inter", Helvetica, sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-	:root {
-		--text-link: oklch(70% 0.035 280);
-		--hover-filter: brightness(150%);
-		--input-placeholder: oklch(45% 0.03 290);
-		--input-focus: var(--text-link);
-		--item-red: oklch(0.35 0.05 20);
-		--item-green: oklch(0.35 0.05 150);
-		--overlay: oklch(10% 0.01 280 / 0.6);
-	}
-}
-
-/* ==========================================================================
-   SELECT CHEVRON
-   ========================================================================== */
-
-html select {
-	-webkit-appearance: none;
-	-moz-appearance: none;
-	appearance: none;
-	background: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2224%22%20height=%2224%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22black%22%20stroke-width=%222%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M6%209%2012%2015%2018%209%22/%3E%3C/svg%3E")
-		no-repeat;
-	background-size: 18px;
-	background-position: calc(100% - 3px) 50%;
-	background-repeat: no-repeat;
-	background-color: var(--bg-alt);
-	padding-right: 24px;
-}
-
-@media (prefers-color-scheme: dark) {
-	html select {
-		background-image: url("data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%2224%22%20height=%2224%22%20viewBox=%220%200%2024%2024%22%20fill=%22none%22%20stroke=%22white%22%20stroke-width=%222%22%20stroke-linecap=%22round%22%20stroke-linejoin=%22round%22%3E%3Cpath%20d=%22M6%209%2012%2015%2018%209%22/%3E%3C/svg%3E");
-	}
-}
+@import "./domain.css";
 
 /* ==========================================================================
    UNIFIED HEADER
@@ -109,7 +52,7 @@ html select {
 	transition: filter 0.15s;
 }
 
-.unified-header__app.active {
+.unified-header__app[aria-current="page"] {
 	color: var(--fg);
 	text-decoration: underline;
 	text-underline-offset: 2px;
@@ -158,223 +101,225 @@ html select {
 }
 
 /* ==========================================================================
-   BODY & LAYOUT
+   BASE ELEMENTS
+   Lives in @f0rbit/ui's `reset` layer (declared before `components`), so
+   library component classes (.btn, .input, .select …) always win over these
+   element defaults instead of being overridden by unlayered CSS.
    ========================================================================== */
 
-body {
-	background: var(--bg);
-	color: var(--fg-muted);
-	margin: unset;
-	width: calc(100% - 2em);
-	min-height: 100vh;
-	height: 100%;
-	padding: 1em;
-	display: flex;
-	flex-direction: column;
-	align-items: center;
-}
+@layer reset {
+	body {
+		-webkit-font-smoothing: auto;
+		background: var(--bg);
+		color: var(--fg-muted);
+		margin: unset;
+		width: calc(100% - 2em);
+		min-height: 100vh;
+		height: 100%;
+		padding: 1em;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+	}
 
-#container,
-footer {
-	max-width: 100%;
-	width: 1000px;
-}
+	#container,
+	footer {
+		max-width: 100%;
+		width: 1000px;
+	}
 
-nav {
-	display: flex;
-	gap: 5px;
-	align-items: center;
-}
+	nav {
+		display: flex;
+		gap: 5px;
+		align-items: center;
+	}
 
-/* ==========================================================================
-   TYPOGRAPHY
-   ========================================================================== */
+	/* ==========================================================================
+	   TYPOGRAPHY
+	   ========================================================================== */
 
-h1,
-h2,
-h3,
-h4,
-h5,
-h6,
-p {
-	appearance: none;
-	margin: unset;
-	font-weight: normal;
-}
+	h1,
+	h2,
+	h3,
+	h4,
+	h5,
+	h6,
+	p {
+		appearance: none;
+		margin: unset;
+		font-weight: normal;
+	}
 
-h1,
-h2,
-h3,
-h4,
-h5,
-h6 {
-	color: var(--fg);
-}
+	h1,
+	h2,
+	h3,
+	h4,
+	h5,
+	h6 {
+		color: var(--fg);
+	}
 
-h1 {
-	font-size: 1.5rem;
-	line-height: calc(2 / 1.5);
-	font-weight: bold;
-}
+	h1 {
+		font-size: 1.5rem;
+		line-height: calc(2 / 1.5);
+		font-weight: bold;
+	}
 
-h1.page-title {
-	font-size: 1.125rem;
-	line-height: calc(1.75 / 1.125);
-	font-weight: normal;
-}
+	h1.page-title {
+		font-size: 1.125rem;
+		line-height: calc(1.75 / 1.125);
+		font-weight: normal;
+	}
 
-h2 {
-	font-size: 1.25rem;
-	line-height: calc(1.75 / 1.25);
-}
+	h2 {
+		font-size: 1.25rem;
+		line-height: calc(1.75 / 1.25);
+	}
 
-h3,
-h4 {
-	font-size: 1.125rem;
-	line-height: calc(1.75 / 1.125);
-}
+	h3,
+	h4 {
+		font-size: 1.125rem;
+		line-height: calc(1.75 / 1.125);
+	}
 
-h5 {
-	font-size: 1rem;
-	line-height: 1.5;
-}
+	h5 {
+		font-size: 1rem;
+		line-height: 1.5;
+	}
 
-h6 {
-	font-size: 0.875rem;
-	line-height: calc(1.25 / 0.875);
-	color: var(--fg-muted);
-}
+	h6 {
+		font-size: 0.875rem;
+		line-height: calc(1.25 / 0.875);
+		color: var(--fg-muted);
+	}
 
-/* ==========================================================================
-   LINKS & BUTTONS
-   ========================================================================== */
+	/* ==========================================================================
+	   LINKS & BUTTONS
+	   ========================================================================== */
 
-a,
-button {
-	text-decoration: none;
-	color: var(--text-link);
-	transition: filter 0.15s;
-	cursor: pointer;
-}
+	button:not(.btn) {
+		color: var(--accent);
+		transition: filter var(--transition);
+		cursor: pointer;
+	}
 
-a.active,
-button.active {
-	color: var(--fg);
-	text-decoration: underline;
-}
+	a.nav-link[aria-current="page"] {
+		color: var(--fg);
+		text-decoration: underline;
+	}
 
-a:hover,
-button:hover {
-	filter: var(--hover-filter);
-}
+	button:not(.btn):hover {
+		filter: var(--hover-filter);
+	}
 
-a.underlined:hover,
-button.underlined:hover {
-	text-decoration: underline;
-}
+	a.underlined:hover,
+	button.underlined:hover {
+		text-decoration: underline;
+	}
 
-p.description {
-	color: var(--fg-subtle);
-}
+	p.description {
+		color: var(--fg-subtle);
+	}
 
-/* ==========================================================================
-   FORM ELEMENTS
-   ========================================================================== */
+	/* ==========================================================================
+	   FORM ELEMENTS
+	   ========================================================================== */
 
-input[type="color"] {
-	border: none;
-	outline: none;
-	background: none;
-	padding: 0;
-	appearance: none;
-	width: 50px;
-}
+	input[type="color"] {
+		border: none;
+		outline: none;
+		background: none;
+		padding: 0;
+		appearance: none;
+		width: 50px;
+	}
 
-input[type="text"],
-input[type="color"],
-select,
-textarea,
-input[type="datetime-local"] {
-	font-family: inherit;
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	background: var(--bg-alt);
-	color: var(--fg);
-	padding: 2px 2px 2px 5px;
-	font-size: smaller;
-}
+	input[type="text"],
+	input[type="color"],
+	select,
+	textarea,
+	input[type="datetime-local"] {
+		font-family: inherit;
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		background: var(--bg-alt);
+		color: var(--fg);
+		padding: 2px 2px 2px 5px;
+		font-size: smaller;
+	}
 
-input[type="text"]::placeholder,
-select::placeholder,
-textarea::placeholder {
-	color: var(--input-placeholder);
-}
+	input[type="text"]::placeholder,
+	select::placeholder,
+	textarea::placeholder {
+		color: var(--fg-faint);
+	}
 
-input[type="text"]:focus,
-select:focus,
-textarea:focus {
-	outline: none;
-	border: 1px solid var(--input-focus);
-}
+	input[type="text"]:focus,
+	select:focus,
+	textarea:focus {
+		outline: none;
+		border: 1px solid var(--focus);
+	}
 
-input[type="text"]:disabled,
-select:disabled,
-textarea:disabled {
-	background: none;
-	background-image: none;
-	color: var(--fg-muted);
-}
+	input[type="text"]:disabled,
+	select:disabled,
+	textarea:disabled {
+		background: none;
+		background-image: none;
+		color: var(--fg-muted);
+	}
 
-input[type="password"] {
-	font-family: inherit;
-	border: 1px solid var(--border);
-	border-radius: 4px;
-	background: var(--bg-alt);
-	color: var(--fg);
-	padding: 6px 8px;
-	font-size: smaller;
-	width: 100%;
-}
+	input[type="password"] {
+		font-family: inherit;
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		background: var(--bg-alt);
+		color: var(--fg);
+		padding: 6px 8px;
+		font-size: smaller;
+		width: 100%;
+	}
 
-input[type="password"]:focus {
-	outline: none;
-	border-color: var(--input-focus);
-}
+	input[type="password"]:focus {
+		outline: none;
+		border-color: var(--focus);
+	}
 
-h1 > input[type="text"],
-h2 > input[type="text"],
-h3 > input[type="text"],
-h4 > input[type="text"],
-h5 > input[type="text"],
-h6 > input[type="text"] {
-	font-size: medium;
-}
+	h1 > input[type="text"],
+	h2 > input[type="text"],
+	h3 > input[type="text"],
+	h4 > input[type="text"],
+	h5 > input[type="text"],
+	h6 > input[type="text"] {
+		font-size: medium;
+	}
 
-form section label {
-	font-size: smaller;
-	color: var(--fg-subtle);
-	margin-bottom: 4px;
-}
+	form section label {
+		font-size: smaller;
+		color: var(--fg-subtle);
+		margin-bottom: 4px;
+	}
 
-/* ==========================================================================
-   HR
-   ========================================================================== */
+	/* ==========================================================================
+	   HR
+	   ========================================================================== */
 
-hr {
-	width: 90%;
-	border-color: var(--border);
-}
+	hr {
+		width: 90%;
+		border-color: var(--border);
+	}
 
-/* ==========================================================================
-   FOOTER
-   ========================================================================== */
+	/* ==========================================================================
+	   FOOTER
+	   ========================================================================== */
 
-footer {
-	margin-top: auto;
-	display: flex;
-	justify-content: left;
-	align-items: center;
-	gap: 10px;
+	footer {
+		margin-top: auto;
+		display: flex;
+		justify-content: left;
+		align-items: center;
+		gap: 10px;
+	}
 }
 
 /* ==========================================================================
@@ -388,27 +333,13 @@ footer {
 }
 
 .ai-provenance--created-and-modified {
-	color: oklch(55% 0.18 290);
+	color: var(--chart-6);
 }
 
 .ai-provenance--created {
-	color: oklch(65% 0.1 290);
+	color: var(--chart-1);
 }
 
 .ai-provenance--modified {
-	color: oklch(55% 0.15 200);
-}
-
-@media (prefers-color-scheme: dark) {
-	.ai-provenance--created-and-modified {
-		color: oklch(75% 0.15 290);
-	}
-
-	.ai-provenance--created {
-		color: oklch(70% 0.08 290);
-	}
-
-	.ai-provenance--modified {
-		color: oklch(70% 0.12 200);
-	}
+	color: var(--chart-2);
 }

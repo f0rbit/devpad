@@ -87,13 +87,13 @@ const projectName = (id: string): string => projectMap[id] ?? id;
 		)}
 
 		{error ? (
-		<div style="padding: 0.5rem 0.75rem; background: var(--item-red); border: 1px solid var(--item-red-border); border-radius: 4px">{error}</div>
+		<div style="padding: 0.5rem 0.75rem; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: 4px">{error}</div>
 	) : post ? (
 		<div id="editor-container" data-uuid={post.uuid}>
 			<PostEditor client:load post={post} categories={categories} projects={projects} onFormReady={() => {}} />
 		</div>
 	) : (
-		<div style="padding: 0.5rem 0.75rem; background: var(--item-red); border: 1px solid var(--item-red-border); border-radius: 4px">Post not found</div>
+		<div style="padding: 0.5rem 0.75rem; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: 4px">Post not found</div>
 		)}
 	</section>
 </AppLayout>
@@ -105,7 +105,7 @@ const projectName = (id: string): string => projectMap[id] ?? id;
 		color: var(--fg-faint);
 	}
 	.back-arrow:hover {
-		color: var(--text-link);
+		color: var(--accent);
 	}
 </style>
 

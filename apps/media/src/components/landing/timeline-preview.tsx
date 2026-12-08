@@ -62,25 +62,25 @@ const mockData: MockTimelineItem[] = [
 
 function CommitGroupRow(props: { item: MockTimelineItem }) {
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon">
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon">
 				<GitCommit size={16} />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs muted shrink-0" style={{ "white-space": "nowrap" }}>
+				<span class="text-xs text-faint shrink-0" style={{ "white-space": "nowrap" }}>
 					{props.item.timestamp}
 				</span>
 				<div class="row row-between items-start" style={{ gap: "1rem" }}>
 					<span class="inline-flex items-baseline">
 						<span class="text-muted font-medium">{props.item.repo}</span>
-						<span class="muted font-medium">{`:${props.item.branch ?? ""}`}</span>
+						<span class="text-faint font-medium">{`:${props.item.branch ?? ""}`}</span>
 					</span>
 				</div>
-				<div class="timeline-nested-list">
+				<div class="media-timeline-nested-list">
 					<For each={props.item.commits}>
 						{(commit) => (
 							<div class="row items-baseline" style={{ padding: "0.125rem 0.5rem", "font-size": "0.8125rem" }}>
-								<code class="text-xs muted font-mono shrink-0">{commit.sha}</code>
+								<code class="text-xs text-faint font-mono shrink-0">{commit.sha}</code>
 								<span class="text-muted truncate">{commit.message}</span>
 							</div>
 						)}
@@ -93,18 +93,18 @@ function CommitGroupRow(props: { item: MockTimelineItem }) {
 
 function RedditPostRow(props: { item: MockTimelineItem }) {
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon timeline-icon-reddit">
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon media-timeline-icon-reddit">
 				<MessageSquareText size={16} />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs muted" style={{ "white-space": "nowrap" }}>
+				<span class="text-xs text-faint" style={{ "white-space": "nowrap" }}>
 					{props.item.timestamp}
 				</span>
 				<div class="row items-start">
 					<span class="text-muted font-medium">{props.item.title}</span>
 				</div>
-				<div class="row items-center text-xs muted">
+				<div class="row items-center text-xs text-faint">
 					<span>r/{props.item.subreddit}</span>
 					<span>·</span>
 					<span class="inline-flex items-center" style={{ gap: "0.25rem" }}>
@@ -121,12 +121,12 @@ function RedditPostRow(props: { item: MockTimelineItem }) {
 
 function TweetRow(props: { item: MockTimelineItem }) {
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon" style={{ color: "var(--fg)" }}>
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon" style={{ color: "var(--fg)" }}>
 				<PlatformIcon platform="twitter" size={16} />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs muted" style={{ "white-space": "nowrap" }}>
+				<span class="text-xs text-faint" style={{ "white-space": "nowrap" }}>
 					{props.item.timestamp}
 				</span>
 				<span class="text-muted">{props.item.content}</span>
@@ -137,12 +137,12 @@ function TweetRow(props: { item: MockTimelineItem }) {
 
 function BlueskyPostRow(props: { item: MockTimelineItem }) {
 	return (
-		<div class="timeline-row">
-			<div class="timeline-icon" style={{ color: "oklch(55% 0.15 230)" }}>
+		<div class="media-timeline-row">
+			<div class="media-timeline-icon" style={{ color: "oklch(55% 0.15 230)" }}>
 				<PlatformIcon platform="bluesky" size={16} />
 			</div>
 			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs muted" style={{ "white-space": "nowrap" }}>
+				<span class="text-xs text-faint" style={{ "white-space": "nowrap" }}>
 					{props.item.timestamp}
 				</span>
 				<span class="text-muted">{props.item.content}</span>
@@ -161,7 +161,7 @@ export default function TimelinePreview() {
 
 function TimelinePreviewContent() {
 	return (
-		<div class="timeline-flat">
+		<div class="media-timeline-flat">
 			<For each={mockData}>
 				{(item) => (
 					<Switch>

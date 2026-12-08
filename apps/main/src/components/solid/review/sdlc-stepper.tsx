@@ -197,6 +197,7 @@ export default function SdlcStepper(props: SdlcStepperProps) {
 						Cancel
 					</Button>
 					<Button
+						variant="primary"
 						data-testid="sdlc-override-submit"
 						disabled={submitting() || overrideReason().trim().length === 0}
 						onClick={() => {

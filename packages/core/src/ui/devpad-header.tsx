@@ -73,7 +73,7 @@ export function DevpadHeader(props: DevpadHeaderProps) {
 			</div>
 			<nav class="unified-header__apps">
 				{NAV_ITEMS.map((app) => (
-					<a href={linkHref(app)} class={`unified-header__app${isActive(app) ? " active" : ""}`}>
+					<a href={linkHref(app)} class="unified-header__app" aria-current={isActive(app) ? "page" : undefined}>
 						{app}
 					</a>
 				))}

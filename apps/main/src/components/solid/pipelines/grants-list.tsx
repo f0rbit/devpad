@@ -87,7 +87,7 @@ function GrantsListContent(props: GrantsListProps) {
 	return (
 		<div class="stack stack-sm">
 			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: "0" }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
 					{error()}
 				</p>
 			</Show>
@@ -98,7 +98,7 @@ function GrantsListContent(props: GrantsListProps) {
 
 			<For each={group_grants()}>
 				{(pkg) => (
-					<div class="stack stack-md" style={{ "border-bottom": "1px solid var(--border)", "padding-bottom": "1rem" }}>
+					<div class="stack" style={{ "border-bottom": "1px solid var(--border)", "padding-bottom": "1rem" }}>
 						<h3 style={{ margin: "0 0 0.5rem 0", opacity: 0.8 }}>{pkg.package_id}</h3>
 						<For each={pkg.stages}>
 							{(stage) => (
@@ -117,7 +117,7 @@ function GrantsListContent(props: GrantsListProps) {
 													padding: "0.75rem",
 													"border-radius": "var(--radius)",
 													border: "1px solid var(--border)",
-													"background-color": is_pending(grant) ? "var(--bg-secondary)" : "transparent",
+													"background-color": is_pending(grant) ? "var(--bg-alt)" : "transparent",
 												}}
 											>
 												<div
@@ -128,7 +128,7 @@ function GrantsListContent(props: GrantsListProps) {
 														gap: "0.5rem",
 													}}
 												>
-													<div class="stack stack-xs">
+													<div class="stack stack-sm">
 														<div
 															style={{ display: "flex", gap: "0.5rem", "align-items": "center", "flex-wrap": "wrap" }}
 														>
@@ -156,7 +156,7 @@ function GrantsListContent(props: GrantsListProps) {
 														<div style={{ display: "flex", gap: "0.5rem" }}>
 															<Button
 																size="sm"
-																variant="primary"
+																variant="secondary"
 																disabled={loading() === grant.id}
 																onClick={() => {
 																	run_task(handleApprove(grant), { component: "grants-list", action: "approve" });
@@ -168,6 +168,7 @@ function GrantsListContent(props: GrantsListProps) {
 															<Button
 																size="sm"
 																variant="secondary"
+																tone="error"
 																disabled={loading() === grant.id}
 																onClick={() => {
 																	run_task(handleDeny(grant), { component: "grants-list", action: "deny" });

@@ -80,7 +80,7 @@ const RollbackButtonContent = (props: RollbackButtonProps) => {
 								</p>
 								<p
 									data-testid="rollback-migrations-note"
-									style={{ margin: "0", "font-size": "0.85rem", color: "var(--warning, var(--item-yellow))" }}
+									style={{ margin: "0", "font-size": "0.85rem", color: "var(--warning-fg)" }}
 								>
 									Note: rollback does not reverse D1/database migrations.
 								</p>
@@ -88,7 +88,7 @@ const RollbackButtonContent = (props: RollbackButtonProps) => {
 						)}
 					</Show>
 					<Show when={error()}>
-						<p style={{ margin: "0.5rem 0 0 0", "font-size": "0.85rem", color: "var(--error)" }}>{error()}</p>
+						<p style={{ margin: "0.5rem 0 0 0", "font-size": "0.85rem", color: "var(--error-fg)" }}>{error()}</p>
 					</Show>
 				</ModalBody>
 				<ModalFooter>
@@ -102,7 +102,8 @@ const RollbackButtonContent = (props: RollbackButtonProps) => {
 						Cancel
 					</Button>
 					<Button
-						variant="danger"
+						variant="primary"
+						tone="error"
 						onClick={() => {
 							run_task(handle_rollback(), { component: "rollback-button", action: "rollback" });
 						}}

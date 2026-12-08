@@ -33,9 +33,9 @@ function PulseRequestsContent(props: PulseRequestsProps) {
 	const isEmpty = () => by_minute().length === 0;
 
 	return (
-		<div class="stack stack-md">
+		<div class="stack">
 			<Show when={props.error}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: 0 }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: 0 }}>
 					{props.error}
 				</p>
 			</Show>
@@ -58,33 +58,33 @@ function PulseRequestsContent(props: PulseRequestsProps) {
 				<div class="stack stack-sm">
 					<h3 style={{ margin: 0 }}>latency over time</h3>
 					<div class="row" style={{ gap: "1rem", "flex-wrap": "wrap" }}>
-						<div class="stack stack-xs">
+						<div class="stack stack-sm">
 							<span class="text-sm text-faint">p50</span>
 							<PulseChart
 								data={seriesValues("p50")}
-								color="var(--item-blue, #4a90e2)"
+								color="var(--chart-1)"
 								fill
 								width={240}
 								height={56}
 								aria-label="p50 latency"
 							/>
 						</div>
-						<div class="stack stack-xs">
+						<div class="stack stack-sm">
 							<span class="text-sm text-faint">p95</span>
 							<PulseChart
 								data={seriesValues("p95")}
-								color="var(--item-yellow, #f2c94c)"
+								color="var(--chart-3)"
 								fill
 								width={240}
 								height={56}
 								aria-label="p95 latency"
 							/>
 						</div>
-						<div class="stack stack-xs">
+						<div class="stack stack-sm">
 							<span class="text-sm text-faint">p99</span>
 							<PulseChart
 								data={seriesValues("p99")}
-								color="var(--item-red, #eb5757)"
+								color="var(--chart-4)"
 								fill
 								width={240}
 								height={56}

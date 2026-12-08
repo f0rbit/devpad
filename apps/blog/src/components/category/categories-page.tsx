@@ -131,8 +131,8 @@ const CategoriesPageContent: Component<Props> = (props) => {
 				<div
 					style={{
 						padding: "0.5rem 0.75rem",
-						background: "var(--item-red)",
-						border: "1px solid var(--item-red-border)",
+						background: "var(--error-bg)",
+						border: "1px solid var(--error-border)",
 						"border-radius": "4px",
 					}}
 				>
@@ -148,8 +148,8 @@ const CategoriesPageContent: Component<Props> = (props) => {
 				<div
 					style={{
 						padding: "0.5rem 0.75rem",
-						background: "var(--item-red)",
-						border: "1px solid var(--item-red-border)",
+						background: "var(--error-bg)",
+						border: "1px solid var(--error-border)",
 						"border-radius": "4px",
 					}}
 				>
@@ -166,6 +166,7 @@ const CategoriesPageContent: Component<Props> = (props) => {
 							</h2>
 							<Tree
 								nodes={treeNodes()}
+								class="category-tree"
 								showGuides
 								defaultExpanded
 								renderActions={(node) => (

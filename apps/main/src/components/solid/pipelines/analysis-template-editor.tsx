@@ -107,7 +107,7 @@ export default function AnalysisTemplateEditor(props: AnalysisTemplateEditorProp
 			<ModalBody>
 				<div class="stack stack-sm">
 					<Show when={generalError()}>
-						<p class="text-sm" style={{ color: "var(--item-red)", margin: "0" }}>
+						<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
 							{generalError()}
 						</p>
 					</Show>
@@ -137,7 +137,7 @@ export default function AnalysisTemplateEditor(props: AnalysisTemplateEditorProp
 								"font-size": "var(--text-sm)",
 								background: "var(--bg-alt)",
 								color: "var(--fg)",
-								border: thresholdError() ? "1px solid var(--item-red)" : "1px solid var(--border)",
+								border: thresholdError() ? "1px solid var(--error-fg)" : "1px solid var(--border)",
 								"border-radius": "var(--radius, 4px)",
 								resize: "vertical",
 							}}
@@ -145,7 +145,7 @@ export default function AnalysisTemplateEditor(props: AnalysisTemplateEditorProp
 						<Show when={thresholdError()}>
 							<p
 								class="text-sm"
-								style={{ color: "var(--item-red)", margin: "0.25rem 0 0 0" }}
+								style={{ color: "var(--error-fg)", margin: "0.25rem 0 0 0" }}
 								data-testid="threshold-error"
 							>
 								{thresholdError()}
@@ -170,6 +170,7 @@ export default function AnalysisTemplateEditor(props: AnalysisTemplateEditorProp
 					cancel
 				</Button>
 				<Button
+					variant="primary"
 					onClick={() => {
 						run_task(handleSave(), { component: "analysis-template-editor", action: "save" });
 					}}

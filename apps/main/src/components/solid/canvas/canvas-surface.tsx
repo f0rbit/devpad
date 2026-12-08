@@ -658,7 +658,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 					<For each={breadcrumb()}>
 						{(ancestor) => (
 							<>
-								<ChevronRight class="canvas-icon" size={12} aria-hidden="true" />
+								<ChevronRight size={12} aria-hidden="true" />
 								<button
 									type="button"
 									class="canvas-crumb-btn"
@@ -671,7 +671,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 							</>
 						)}
 					</For>
-					<ChevronRight class="canvas-icon" size={12} aria-hidden="true" />
+					<ChevronRight size={12} aria-hidden="true" />
 					<span class="canvas-crumb-current" data-testid="canvas-crumb-current">
 						{currentTitle() ?? "canvas home"}
 					</span>
@@ -775,7 +775,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 				</Show>
 				<Show when={pinnedCount() > 0}>
 					<button type="button" class="canvas-reset-btn" data-testid="canvas-reset-layout" onClick={reset_layout}>
-						<RotateCcw class="canvas-icon" size={12} aria-hidden="true" />
+						<RotateCcw size={12} aria-hidden="true" />
 						reset
 					</button>
 				</Show>

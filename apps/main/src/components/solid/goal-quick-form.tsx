@@ -179,7 +179,7 @@ export function GoalQuickForm({ mode, goal, milestones, onSuccess, onCancel }: P
 					<button type="button" onClick={onCancel} disabled={requestState() === "loading"} class="btn btn-secondary">
 						Cancel
 					</button>
-					<button type="submit" disabled={requestState() === "loading"} class="btn">
+					<button type="submit" disabled={requestState() === "loading"} class="btn btn-primary">
 						<Show when={requestState() === "loading"}>
 							<Loader class="icon animate-spin" size={16} />
 						</Show>

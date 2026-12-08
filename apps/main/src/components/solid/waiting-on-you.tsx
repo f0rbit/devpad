@@ -78,7 +78,7 @@ function WaitingOnYouContent(props: WaitingOnYouProps) {
 										}
 									>
 										<Button
-											variant="primary"
+											variant="secondary"
 											size="sm"
 											disabled={deciding() === item.subject_id}
 											onClick={() => {

@@ -158,6 +158,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 							}}
 						/>
 						<Button
+							variant="secondary"
 							data-testid="thread-reply-send"
 							disabled={saving() || replyBody(thread.id).trim().length === 0}
 							onClick={() => {
@@ -325,6 +326,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 
 			<div class="annotation-rail-header">
 				<Button
+					variant="secondary"
 					data-testid="new-thread-button"
 					onClick={() => {
 						captureSelection();
@@ -371,6 +373,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 							</label>
 							<div class="thread-composer-actions">
 								<Button
+									variant="secondary"
 									data-testid="thread-save"
 									disabled={saving() || composerBody().trim().length === 0}
 									onClick={() => {

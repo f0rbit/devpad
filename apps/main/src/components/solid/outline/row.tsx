@@ -190,7 +190,9 @@ export function OutlineRow(props: OutlineRowProps) {
 					</button>
 				</Show>
 				<Show when={task().claimed_by && task().progress !== "COMPLETED"}>
-					<Badge variant="info">claimed · {task().claimed_by}</Badge>
+					<Badge variant="info" class="outline-claim">
+						claimed · {task().claimed_by}
+					</Badge>
 				</Show>
 			</span>
 

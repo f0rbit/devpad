@@ -125,15 +125,10 @@ const StageGateContent = (props: StageGateProps) => {
 	};
 
 	return (
-		<div class="stack stack-md">
-			<div class="card card-flat stack stack-md">
+		<div class="stack">
+			<div class="card card-flat stack">
 				<Show when={!gates_read.ok}>
-					<div
-						data-testid="stage-gate-read-error"
-						role="alert"
-						class="text-sm"
-						style={{ color: "var(--error, var(--item-red))" }}
-					>
+					<div data-testid="stage-gate-read-error" role="alert" class="text-sm" style={{ color: "var(--error-fg)" }}>
 						{GATE_READ_ERROR}
 					</div>
 				</Show>
@@ -175,10 +170,10 @@ const StageGateContent = (props: StageGateProps) => {
 										"font-weight": "500",
 										color:
 											gate_verdict() === "approved"
-												? "var(--success)"
+												? "var(--success-fg)"
 												: gate_verdict() === "denied"
-													? "var(--error)"
-													: "var(--info)",
+													? "var(--error-fg)"
+													: "var(--info-fg)",
 									}}
 								>
 									{gate_verdict()}
@@ -215,7 +210,7 @@ const StageGateContent = (props: StageGateProps) => {
 							<div
 								class="text-xs"
 								data-testid="stage-gate-external-note"
-								style={{ "margin-top": "var(--space-xs)", color: "var(--warning, var(--item-yellow))" }}
+								style={{ "margin-top": "var(--space-xs)", color: "var(--warning-fg)" }}
 							>
 								Approving dispatches a production deploy via this package's GitHub workflow (
 								<code style={{ "font-family": "monospace" }}>
@@ -256,7 +251,8 @@ const StageGateContent = (props: StageGateProps) => {
 						</Button>
 						<Button
 							size="sm"
-							variant="danger"
+							variant="secondary"
+							tone="error"
 							disabled={loading() !== null}
 							onClick={() => {
 								run_task(submit_decision("denied"), { component: "stage-gate", action: "deny" });
@@ -273,7 +269,7 @@ const StageGateContent = (props: StageGateProps) => {
 									onClick={() => setShowReason(true)}
 									style={{
 										"font-size": "0.85rem",
-										color: "var(--text-link)",
+										color: "var(--accent)",
 										"text-decoration": "none",
 										background: "none",
 										border: "none",
@@ -288,7 +284,7 @@ const StageGateContent = (props: StageGateProps) => {
 							<span class="text-sm text-faint">Reason (optional)</span>
 						</Show>
 						<Show when={error()}>
-							<span class="text-sm" style={{ color: "var(--error)" }} data-testid="stage-gate-error">
+							<span class="text-sm" style={{ color: "var(--error-fg)" }} data-testid="stage-gate-error">
 								{error()}
 							</span>
 						</Show>

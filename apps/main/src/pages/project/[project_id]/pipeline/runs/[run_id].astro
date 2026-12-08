@@ -83,13 +83,13 @@ const ROLLBACK_ELIGIBLE: Record<RunStatus, boolean> = {
 
 <PageLayout title={`Run ${run_id} - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<div class="stack stack-md">
-			<a href={`/project/${project_id}/pipeline`} style="text-decoration: none; color: var(--text-link); font-size: 0.9rem;">
+		<div class="stack">
+			<a href={`/project/${project_id}/pipeline`} style="text-decoration: none; color: var(--accent); font-size: 0.9rem;">
 				← back to pipeline
 			</a>
 			{run === null ? (
-				<div data-testid="pipeline-degraded" role="alert" class="row row-sm" style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning, var(--item-yellow)); background: var(--warning-bg, var(--bg-alt)); border-radius: var(--radius, 4px);">
-					<span class="status-badge" style="padding: 0.15rem 0.6rem; border-radius: 0.25rem; font-size: 0.75rem; background: var(--warning-bg, var(--bg-alt)); color: var(--warning, var(--item-yellow)); border: 1px solid var(--warning, var(--item-yellow));">degraded</span>
+				<div data-testid="pipeline-degraded" role="alert" class="row row-sm" style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning-border); background: var(--warning-bg); border-radius: var(--radius, 4px);">
+					<span style="padding: 0.15rem 0.6rem; border-radius: 0.25rem; font-size: 0.75rem; background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border);">degraded</span>
 					<span class="text-sm">Pipeline service unavailable — run {run_id} can't be loaded right now.</span>
 				</div>
 			) : (
@@ -104,16 +104,16 @@ const ROLLBACK_ELIGIBLE: Record<RunStatus, boolean> = {
 						data-testid="run-unconfirmed"
 						role="status"
 						class="stack stack-sm"
-						style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning, var(--item-yellow)); background: var(--warning-bg, var(--bg-alt)); border-radius: var(--radius, 4px);"
+						style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning-border); background: var(--warning-bg); border-radius: var(--radius, 4px);"
 					>
-						<span class="text-sm" style="color: var(--warning, var(--item-yellow));">
+						<span class="text-sm" style="color: var(--warning-fg);">
 							CI never reported back — outcome unknown. Check the workflow run, then wait for CI or cancel.
 						</span>
 						{external_target && (
 							<a
 								class="text-sm"
 								href={github_workflow_url(external_target)}
-								style="color: var(--text-link);"
+								style="color: var(--accent);"
 							>
 								Open the workflow run on GitHub ({external_target.repo} / {external_target.workflow})
 							</a>
@@ -122,13 +122,13 @@ const ROLLBACK_ELIGIBLE: Record<RunStatus, boolean> = {
 				)}
 
 				<div class="stack stack-lg">
-					<div class="stack stack-md">
+					<div class="stack">
 						<h2>stage progress</h2>
 						<RunProgress client:load run={run} />
 					</div>
 
 					{run.current_stage && (
-						<div class="stack stack-md">
+						<div class="stack">
 							<h2>current stage gate</h2>
 							<StageGate
 							client:load
@@ -141,18 +141,18 @@ const ROLLBACK_ELIGIBLE: Record<RunStatus, boolean> = {
 					)}
 
 					{external_target && (
-						<div class="stack stack-md">
+						<div class="stack">
 							<h2>dispatches</h2>
 							<DispatchStatusPanel client:load run_id={run.id} />
 						</div>
 					)}
 
-					<div class="stack stack-md">
+					<div class="stack">
 						<h2>stage events</h2>
 						<StageEventTimeline client:visible run_id={run.id} />
 					</div>
 
-					<div class="stack stack-md">
+					<div class="stack">
 						<div class="row row-between">
 							<h2 style="margin: 0;">actions</h2>
 						</div>
@@ -167,7 +167,7 @@ const ROLLBACK_ELIGIBLE: Record<RunStatus, boolean> = {
 						</div>
 					</div>
 
-					<div class="stack stack-md">
+					<div class="stack">
 						<h2>run details</h2>
 						<div class="card card-flat stack stack-sm">
 							<div class="row row-sm">
@@ -184,7 +184,7 @@ const ROLLBACK_ELIGIBLE: Record<RunStatus, boolean> = {
 								<div class="row row-sm" data-testid="run-commit">
 									<span class="text-sm text-faint" style="min-width: 120px;">Commit</span>
 									{commit_url ? (
-										<a href={commit_url} style="color: var(--text-link);">
+										<a href={commit_url} style="color: var(--accent);">
 											<code style="font-family: monospace;">{short_sha(run.commit_sha)}</code>
 										</a>
 									) : (
@@ -199,7 +199,7 @@ const ROLLBACK_ELIGIBLE: Record<RunStatus, boolean> = {
 							{run.forced_atomic_reason && (
 								<div class="row row-sm">
 									<span class="text-sm text-faint" style="min-width: 120px;">Forced Atomic</span>
-									<span style="color: var(--warning);">{run.forced_atomic_reason}</span>
+									<span style="color: var(--warning-fg);">{run.forced_atomic_reason}</span>
 								</div>
 							)}
 							{run.started_at && (

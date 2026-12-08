@@ -101,7 +101,7 @@ function PlanCheckpointCard(props: { task: Task }) {
 	return (
 		<div class="checkpoint-card" data-testid="checkpoint-card-plan">
 			<h5>plan checkpoint</h5>
-			<p class="text-xs text-faint checkpoint-gate-label" data-testid="checkpoint-gate-label-plan">
+			<p class="text-xs text-faint" data-testid="checkpoint-gate-label-plan">
 				{CHECKPOINT_GATE_LABEL.plan}
 			</p>
 			<Show when={doc()}>
@@ -212,7 +212,7 @@ function TypesCheckpointCard(props: { task: Task }) {
 	return (
 		<div class="checkpoint-card" data-testid="checkpoint-card-types">
 			<h5>types checkpoint</h5>
-			<p class="text-xs text-faint checkpoint-gate-label" data-testid="checkpoint-gate-label-types">
+			<p class="text-xs text-faint" data-testid="checkpoint-gate-label-types">
 				{CHECKPOINT_GATE_LABEL.types}
 			</p>
 			<Show when={doc()}>
@@ -300,7 +300,7 @@ function DesignCheckpointCard(props: { task: Task }) {
 			{(d) => (
 				<div class="checkpoint-card" data-testid="checkpoint-card-design">
 					<h5>design checkpoint</h5>
-					<p class="text-xs text-faint checkpoint-gate-label" data-testid="checkpoint-gate-label-design">
+					<p class="text-xs text-faint" data-testid="checkpoint-gate-label-design">
 						{CHECKPOINT_GATE_LABEL.design}
 					</p>
 					<a class="checkpoint-doc-link" href={`/project/${props.task.project_id ?? ""}/docs?doc=${d().id}`}>

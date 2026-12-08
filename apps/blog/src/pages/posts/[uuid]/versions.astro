@@ -70,7 +70,7 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 		</header>
 
 		{error ? (
-			<div style="padding: 0.5rem 0.75rem; background: var(--item-red); border: 1px solid var(--item-red-border); border-radius: 4px">{error}</div>
+			<div style="padding: 0.5rem 0.75rem; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: 4px">{error}</div>
 		) : versions.length > 0 ? (
 			<div class="versions-layout" data-uuid={uuid} data-current-hash={currentHash} data-post-slug={postInfo?.slug ?? ""}>
 				<aside class="versions-sidebar">

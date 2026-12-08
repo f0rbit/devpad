@@ -20,12 +20,7 @@ export function Ring(props: RingProps) {
 
 	return (
 		<span class={`outline-ringwrap${props.rippling ? " outline-ripple" : ""}`}>
-			<svg
-				width={props.size}
-				height={props.size}
-				viewBox={`0 0 ${String(props.size)} ${String(props.size)}`}
-				class={full() ? "outline-ring-full" : ""}
-			>
+			<svg width={props.size} height={props.size} viewBox={`0 0 ${String(props.size)} ${String(props.size)}`}>
 				<circle
 					cx={center()}
 					cy={center()}

@@ -83,9 +83,9 @@ type Verdicts = DashboardResponse["verdict_counts"]["manual"];
 const verdict_total = (v: Verdicts): number => v.pass + v.fail + v.pending;
 
 const VERDICT_COLORS = {
-	pass: "var(--item-green, #6fcf97)",
-	fail: "var(--item-red, #eb5757)",
-	pending: "var(--item-yellow, #f2c94c)",
+	pass: "var(--success-fg, #6fcf97)",
+	fail: "var(--error-fg, #eb5757)",
+	pending: "var(--warning-fg, #f2c94c)",
 } as const;
 
 const VerdictBar = (props: { label: string; verdicts: Verdicts }) => {
@@ -97,7 +97,7 @@ const VerdictBar = (props: { label: string; verdicts: Verdicts }) => {
 	};
 
 	return (
-		<div class="stack stack-xs" style={{ "min-width": "180px", flex: 1 }}>
+		<div class="stack stack-sm" style={{ "min-width": "180px", flex: 1 }}>
 			<div class="row row-between">
 				<span class="text-sm text-faint">{props.label}</span>
 				<span class="text-sm text-faint">{total()}</span>
@@ -194,7 +194,7 @@ function PipelineDashboardContent(props: PipelineDashboardProps) {
 	const verdicts = () => data().verdict_counts;
 
 	return (
-		<div class="stack stack-md" data-testid="pipeline-dashboard">
+		<div class="stack" data-testid="pipeline-dashboard">
 			<div class="row row-between" style={{ "align-items": "center" }}>
 				<h2 style={{ margin: 0 }}>dashboard</h2>
 				<WindowSelector project_id={props.project_id} current_ms={props.window_ms} />

@@ -12,7 +12,7 @@ import {
 } from "@/utils/analytics";
 import { getClient } from "@/utils/client";
 import type { ProfileTimelineResponse } from "@/utils/types";
-import { ResourceState } from "../resource-state";
+import { ResourceState } from "@devpad/core/ui";
 import ActivityChart, { ActivityPreview } from "./activity-chart";
 import ContentTypeList from "./content-type-list";
 import DashboardStats from "./dashboard-stats";
@@ -68,7 +68,7 @@ function DashboardRoot(props: DashboardProps) {
 					title="No profile selected"
 					description="Select a profile from the dropdown above to view your dashboard."
 				>
-					<a href="/connections" class="btn">
+					<a href="/connections" class="btn btn-primary">
 						Manage Profiles
 					</a>
 				</Empty>
@@ -127,10 +127,10 @@ function DashboardContent(props: DashboardContentProps) {
 					title="No activity data yet"
 					description="Your dashboard will show analytics once you connect platforms and run a sync."
 				>
-					<a href="/connections" class="btn">
+					<a href="/connections" class="btn btn-primary">
 						Connect Platforms
 					</a>
-					<p class="text-sm muted" style={{ "margin-top": "1rem" }}>
+					<p class="text-sm text-faint" style={{ "margin-top": "1rem" }}>
 						Data syncs automatically every 5 minutes.
 					</p>
 				</Empty>

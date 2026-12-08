@@ -193,8 +193,8 @@ const PostEditorContent: Component<PostEditorProps> = (props) => {
 				<div
 					style={{
 						padding: "0.5rem 0.75rem",
-						background: "var(--item-red)",
-						border: "1px solid var(--item-red-border)",
+						background: "var(--error-bg)",
+						border: "1px solid var(--error-border)",
 						"border-radius": "4px",
 					}}
 				>
@@ -311,14 +311,14 @@ const PostEditorContent: Component<PostEditorProps> = (props) => {
 			<div class="editor-tabs">
 				<button
 					type="button"
-					class={`tab ${activeTab() === "write" ? "active" : ""}`}
+					class={`blog-editor-tab${activeTab() === "write" ? " blog-editor-tab-active" : ""}`}
 					onClick={() => setActiveTab("write")}
 				>
 					Write
 				</button>
 				<button
 					type="button"
-					class={`tab ${activeTab() === "preview" ? "active" : ""}`}
+					class={`blog-editor-tab${activeTab() === "preview" ? " blog-editor-tab-active" : ""}`}
 					onClick={() => setActiveTab("preview")}
 				>
 					Preview

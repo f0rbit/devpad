@@ -104,15 +104,15 @@ type Tone = { bg: string; fg: string };
 const NEUTRAL_TONE: Tone = { bg: "var(--bg-alt)", fg: "var(--fg-muted)" };
 const TONES: Record<RunStatus, Tone> = {
 	queued: NEUTRAL_TONE,
-	deploying: { bg: "var(--info-bg)", fg: "var(--info)" },
-	unconfirmed: { bg: "var(--warning-bg, var(--bg-alt))", fg: "var(--warning, var(--item-yellow))" },
-	baking: { bg: "var(--info-bg)", fg: "var(--info)" },
-	awaiting_approval: { bg: "var(--warning-bg, var(--bg-alt))", fg: "var(--warning, var(--item-yellow))" },
-	rolling_back: { bg: "var(--info-bg)", fg: "var(--info)" },
-	completed: { bg: "var(--success-bg)", fg: "var(--success)" },
-	rolled_back: { bg: "var(--success-bg)", fg: "var(--success)" },
-	failed: { bg: "var(--error-bg)", fg: "var(--error)" },
-	cancelled: { bg: "var(--error-bg)", fg: "var(--error)" },
+	deploying: { bg: "var(--info-bg)", fg: "var(--info-fg)" },
+	unconfirmed: { bg: "var(--warning-bg)", fg: "var(--warning-fg)" },
+	baking: { bg: "var(--info-bg)", fg: "var(--info-fg)" },
+	awaiting_approval: { bg: "var(--warning-bg)", fg: "var(--warning-fg)" },
+	rolling_back: { bg: "var(--info-bg)", fg: "var(--info-fg)" },
+	completed: { bg: "var(--success-bg)", fg: "var(--success-fg)" },
+	rolled_back: { bg: "var(--success-bg)", fg: "var(--success-fg)" },
+	failed: { bg: "var(--error-bg)", fg: "var(--error-fg)" },
+	cancelled: { bg: "var(--error-bg)", fg: "var(--error-fg)" },
 };
 const status_color = (status: string): Tone => (TONES as Record<string, Tone | undefined>)[status] ?? NEUTRAL_TONE;
 
@@ -126,7 +126,7 @@ const target_label = (run: PipelineRun): string => {
 
 <PageLayout title={`Pipeline - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<div class="stack stack-md">
+		<div class="stack">
 			<h5>project pipeline</h5>
 
 			{!has_shell ? (
@@ -135,13 +135,13 @@ const target_label = (run: PipelineRun): string => {
 					<p class="text-sm text-faint" style="margin: 0;">
 						This project doesn't have a pipeline package yet. Link one to track deployments, version sets, and approvals here.
 					</p>
-					<pre style="margin: 0; padding: 0.75rem; background: var(--bg-subtle, #1a1a1a); border-radius: var(--radius, 4px); font-size: 0.8rem; overflow: auto;"><code>{`devpad pipelines packages create --project ${project_id}`}</code></pre>
+					<pre style="margin: 0; padding: 0.75rem; background: var(--code-bg); border-radius: var(--radius, 4px); font-size: 0.8rem; overflow: auto;"><code>{`devpad pipelines packages create --project ${project_id}`}</code></pre>
 				</div>
 			) : (
 				<>
 					{degraded && (
-						<div data-testid="pipeline-degraded" role="alert" class="row row-sm" style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning, var(--item-yellow)); background: var(--warning-bg, var(--bg-alt)); border-radius: var(--radius, 4px);">
-							<span class="status-badge" style="padding: 0.15rem 0.6rem; border-radius: 0.25rem; font-size: 0.75rem; background: var(--warning-bg, var(--bg-alt)); color: var(--warning, var(--item-yellow)); border: 1px solid var(--warning, var(--item-yellow));">degraded</span>
+						<div data-testid="pipeline-degraded" role="alert" class="row row-sm" style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning-border); background: var(--warning-bg); border-radius: var(--radius, 4px);">
+							<span style="padding: 0.15rem 0.6rem; border-radius: 0.25rem; font-size: 0.75rem; background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border);">degraded</span>
 							<span class="text-sm">Pipeline service unavailable — package, run, grant and template data may be missing. The dashboard below still reflects recorded activity.</span>
 						</div>
 					)}
@@ -149,7 +149,8 @@ const target_label = (run: PipelineRun): string => {
 						{tabs.map(t => (
 							<a
 								href={`/project/${project_id}/pipeline${t.name === "runs" ? "" : `?tab=${t.name}`}`}
-								class={active_tab === t.name ? "active" : ""}
+								class={active_tab === t.name ? "nav-link active" : "nav-link"}
+								aria-current={active_tab === t.name ? "page" : undefined}
 								data-tab={t.name}
 								data-testid={`pipeline-tab-${t.name}`}
 							>
@@ -162,11 +163,11 @@ const target_label = (run: PipelineRun): string => {
 					{active_tab === "runs" && (
 						<div class="stack stack-lg">
 							{runs_error && (
-								<p class="text-sm" style="color: var(--error); margin: 0;">{runs_error}</p>
+								<p class="text-sm" style="color: var(--error-fg); margin: 0;">{runs_error}</p>
 							)}
 
 							{pkg && (
-								<div class="stack stack-md">
+								<div class="stack">
 									<h2>package</h2>
 									<div class="card card-flat stack stack-sm">
 										<div class="row row-sm">
@@ -176,7 +177,7 @@ const target_label = (run: PipelineRun): string => {
 										{pkg.repo_url && (
 											<div class="row row-sm">
 												<span class="text-sm text-faint" style="min-width: 120px;">Repo</span>
-												<a href={pkg.repo_url} style="color: var(--text-link);">{pkg.repo_url}</a>
+												<a href={pkg.repo_url} style="color: var(--accent); overflow-wrap: anywhere; min-width: 0;">{pkg.repo_url}</a>
 											</div>
 										)}
 										{pkg.default_template_ref && (
@@ -186,13 +187,13 @@ const target_label = (run: PipelineRun): string => {
 											</div>
 										)}
 										{EXT_PKG && (
-											<div class="row row-sm" data-testid="package-external">
+											<div class="cluster" data-testid="package-external">
 												<span class="text-sm text-faint" style="min-width: 120px;">Deploy</span>
-												<span class="status-badge" style="padding: 0.15rem 0.6rem; border-radius: 0.25rem; font-size: 0.75rem; background: var(--info-bg); color: var(--info); border: 1px solid var(--info);">external · deployed by CI</span>
+												<span style="padding: 0.15rem 0.6rem; border-radius: 0.25rem; font-size: 0.75rem; background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--info-border);">external · deployed by CI</span>
 												{external_target && (
 													<a
 														href={github_workflow_url(external_target)}
-														style="color: var(--text-link);"
+														style="color: var(--accent);"
 														data-testid="package-external-target"
 													>
 														<code style="font-family: monospace;">{external_target.repo} / {external_target.workflow}</code>
@@ -205,14 +206,14 @@ const target_label = (run: PipelineRun): string => {
 							)}
 
 							{in_flight_runs.length > 0 && (
-								<div class="stack stack-md">
+								<div class="stack">
 									<h2>in flight</h2>
 									<div class="stack stack-sm">
 										{in_flight_runs.map(run => {
 											const c = status_color(run.status);
 											return (
 												<a href={`/project/${project_id}/pipeline/runs/${run.id}`} style="text-decoration: none; color: inherit;">
-													<div class="card card-interactive stack stack-xs">
+													<div class="card card-interactive stack stack-sm">
 														<div class="row row-between">
 															<div style="flex: 1;">
 																<h3 style="margin: 0; font-size: 0.95rem;">{run.id.substring(0, 8)}</h3>
@@ -220,7 +221,7 @@ const target_label = (run: PipelineRun): string => {
 																	{run.kind} · {run.current_stage || "queued"} · {target_label(run)}
 																</p>
 															</div>
-															<span class="status-badge" style={`padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem; background: ${c.bg}; color: ${c.fg};`}>
+															<span style={`padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem; background: ${c.bg}; color: ${c.fg};`}>
 																{run.status}
 															</span>
 														</div>
@@ -232,7 +233,7 @@ const target_label = (run: PipelineRun): string => {
 								</div>
 							)}
 
-							<div class="stack stack-md">
+							<div class="stack">
 								<h2>recent runs</h2>
 								{recent_runs.length === 0 && in_flight_runs.length === 0 ? (
 									<p class="text-muted">No runs yet for this package.</p>
@@ -244,7 +245,7 @@ const target_label = (run: PipelineRun): string => {
 											const c = status_color(run.status);
 											return (
 												<a href={`/project/${project_id}/pipeline/runs/${run.id}`} style="text-decoration: none; color: inherit;">
-													<div class="card card-interactive stack stack-xs">
+													<div class="card card-interactive stack stack-sm">
 														<div class="row row-between">
 															<div style="flex: 1;">
 																<h3 style="margin: 0; font-size: 0.95rem;">{run.id.substring(0, 8)}</h3>
@@ -252,7 +253,7 @@ const target_label = (run: PipelineRun): string => {
 																	{run.kind} · {run.current_stage || "queued"} · {target_label(run)}
 																</p>
 															</div>
-															<span class="status-badge" style={`padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem; background: ${c.bg}; color: ${c.fg};`}>
+															<span style={`padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem; background: ${c.bg}; color: ${c.fg};`}>
 																{run.status}
 															</span>
 														</div>
@@ -267,27 +268,27 @@ const target_label = (run: PipelineRun): string => {
 					)}
 
 					{active_tab === "grants" && (
-						<div class="stack stack-md">
+						<div class="stack">
 							{grants_error && (
-								<p class="text-sm" style="color: var(--error); margin: 0;">{grants_error}</p>
+								<p class="text-sm" style="color: var(--error-fg); margin: 0;">{grants_error}</p>
 							)}
 							<GrantsList client:load grants={grants} />
 						</div>
 					)}
 
 					{active_tab === "templates" && (
-						<div class="stack stack-md">
+						<div class="stack">
 							{templates_error && (
-								<p class="text-sm" style="color: var(--error); margin: 0;">{templates_error}</p>
+								<p class="text-sm" style="color: var(--error-fg); margin: 0;">{templates_error}</p>
 							)}
 							<AnalysisTemplateList client:load templates={templates} owner_id={user.id} />
 						</div>
 					)}
 
 					{active_tab === "dashboard" && (
-						<div class="stack stack-md">
+						<div class="stack">
 							{dashboard_error && (
-								<p class="text-sm" style="color: var(--error); margin: 0;">{dashboard_error}</p>
+								<p class="text-sm" style="color: var(--error-fg); margin: 0;">{dashboard_error}</p>
 							)}
 							{dashboard_data && (
 								<PipelineDashboard client:load data={dashboard_data} project_id={project.id} window_ms={window_ms} />

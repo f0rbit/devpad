@@ -78,6 +78,7 @@ function ScopedKeysContent(props: ScopedKeysProps) {
 							New key (shown once — copy it now): <code data-testid="scoped-key-raw">{key()}</code>
 						</p>
 						<Button
+							variant="secondary"
 							size="sm"
 							data-testid="scoped-key-reveal-done"
 							onClick={() => {
@@ -99,6 +100,7 @@ function ScopedKeysContent(props: ScopedKeysProps) {
 					}}
 				/>
 				<Button
+					variant="primary"
 					data-testid="scoped-key-create"
 					disabled={creating()}
 					onClick={() => {

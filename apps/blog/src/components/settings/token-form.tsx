@@ -62,8 +62,8 @@ const TokenForm: Component<TokenFormProps> = (props) => {
 								<div
 									style={{
 										padding: "0.5rem 0.75rem",
-										background: "var(--item-green)",
-										border: "1px solid var(--item-green-border)",
+										background: "var(--success-bg)",
+										border: "1px solid var(--success-border)",
 										"border-radius": "4px",
 									}}
 								>
@@ -107,8 +107,8 @@ const TokenForm: Component<TokenFormProps> = (props) => {
 							<div
 								style={{
 									padding: "0.5rem 0.75rem",
-									background: "var(--item-red)",
-									border: "1px solid var(--item-red-border)",
+									background: "var(--error-bg)",
+									border: "1px solid var(--error-border)",
 									"border-radius": "4px",
 								}}
 							>

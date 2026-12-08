@@ -31,9 +31,9 @@ export default function YouTubeSettings(props: Props) {
 
 	return (
 		<div class="settings-section">
-			<h6 class="settings-title tertiary text-sm font-medium">Channel Settings</h6>
+			<h6 class="settings-title text-subtle text-sm font-medium">Channel Settings</h6>
 			<Show when={props.settings?.channel_name}>
-				<p class="muted text-sm">Channel: {props.settings?.channel_name}</p>
+				<p class="text-faint text-sm">Channel: {props.settings?.channel_name}</p>
 			</Show>
 			<div class="filter-toggles">
 				<Checkbox

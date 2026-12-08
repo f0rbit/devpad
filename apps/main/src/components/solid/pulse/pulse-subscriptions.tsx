@@ -118,20 +118,20 @@ function PulseSubscriptionsContent(props: PulseSubscriptionsProps) {
 	return (
 		<div class="stack stack-sm">
 			<Show when={props.error && subs().length === 0}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: 0 }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: 0 }}>
 					{props.error}
 				</p>
 			</Show>
 
 			<div class="row row-between" style={{ "align-items": "center" }}>
 				<h3 style={{ margin: 0 }}>subscriptions</h3>
-				<Button size="sm" onClick={() => setShowCreate(true)} data-testid="pulse-sub-create">
+				<Button variant="primary" size="sm" onClick={() => setShowCreate(true)} data-testid="pulse-sub-create">
 					<Plus size={16} /> create
 				</Button>
 			</div>
 
 			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: 0 }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: 0 }}>
 					{error()}
 				</p>
 			</Show>
@@ -158,7 +158,7 @@ function PulseSubscriptionsContent(props: PulseSubscriptionsProps) {
 									"border-radius": "var(--radius, 4px)",
 								}}
 							>
-								<div class="stack stack-xs" style={{ "min-width": 0, flex: 1 }}>
+								<div class="stack stack-sm" style={{ "min-width": 0, flex: 1 }}>
 									<div class="row" style={{ "align-items": "center", gap: "0.5rem" }}>
 										<span style={{ "font-weight": 500 }}>{sub.name ?? "(unnamed)"}</span>
 										<Badge variant="info">{sub.channel?.kind ?? "discord"}</Badge>
@@ -179,7 +179,8 @@ function PulseSubscriptionsContent(props: PulseSubscriptionsProps) {
 								</div>
 								<Button
 									size="sm"
-									variant="danger"
+									variant="secondary"
+									tone="error"
 									onClick={() => setDeleteTarget(sub)}
 									data-testid={`pulse-sub-delete-${sub.id}`}
 								>
@@ -248,6 +249,7 @@ function PulseSubscriptionsContent(props: PulseSubscriptionsProps) {
 							cancel
 						</Button>
 						<Button
+							variant="primary"
 							onClick={() => {
 								run_task(handleCreate(), { component: "pulse-subscriptions", action: "create" });
 							}}
@@ -276,7 +278,8 @@ function PulseSubscriptionsContent(props: PulseSubscriptionsProps) {
 							cancel
 						</Button>
 						<Button
-							variant="danger"
+							variant="primary"
+							tone="error"
 							onClick={() => {
 								run_task(handleDelete(), { component: "pulse-subscriptions", action: "delete" });
 							}}

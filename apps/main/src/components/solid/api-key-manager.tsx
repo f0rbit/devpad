@@ -122,13 +122,13 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 		<div class="stack stack-sm">
 			<div class="row row-between" style={{ "align-items": "center" }}>
 				<h3 style={{ margin: "0" }}>api keys</h3>
-				<Button size="sm" onClick={() => setShowCreate(true)}>
+				<Button variant="primary" size="sm" onClick={() => setShowCreate(true)}>
 					<Plus size={16} /> create key
 				</Button>
 			</div>
 
 			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: "0" }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
 					{error()}
 				</p>
 			</Show>
@@ -233,6 +233,7 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 						cancel
 					</Button>
 					<Button
+						variant="primary"
 						onClick={() => {
 							run_task(handleCreate(), { component: "api-key-manager", action: "create" });
 						}}
@@ -248,7 +249,7 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 					<ModalTitle>Key Created</ModalTitle>
 				</ModalHeader>
 				<ModalBody>
-					<p class="text-sm" style={{ margin: "0 0 0.75rem 0", color: "var(--item-red)" }}>
+					<p class="text-sm" style={{ margin: "0 0 0.75rem 0", color: "var(--error-fg)" }}>
 						Copy this key now. It won't be shown again.
 					</p>
 					<code
@@ -277,7 +278,9 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 							</>
 						)}
 					</Button>
-					<Button onClick={handleCloseCreated}>done</Button>
+					<Button variant="primary" onClick={handleCloseCreated}>
+						done
+					</Button>
 				</ModalFooter>
 			</Modal>
 
@@ -296,7 +299,8 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 						cancel
 					</Button>
 					<Button
-						variant="danger"
+						variant="primary"
+						tone="error"
 						onClick={() => {
 							run_task(handleDelete(), { component: "api-key-manager", action: "delete" });
 						}}

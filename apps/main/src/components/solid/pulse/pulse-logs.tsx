@@ -65,9 +65,9 @@ function PulseLogsContent(props: PulseLogsProps) {
 	});
 
 	return (
-		<div class="stack stack-md">
+		<div class="stack">
 			<Show when={props.error}>
-				<p class="text-sm" style={{ color: "var(--item-red)", margin: 0 }}>
+				<p class="text-sm" style={{ color: "var(--error-fg)", margin: 0 }}>
 					{props.error}
 				</p>
 			</Show>
@@ -98,7 +98,7 @@ function PulseLogsContent(props: PulseLogsProps) {
 				}
 			>
 				<div
-					class="stack stack-xs"
+					class="stack stack-sm"
 					data-testid="pulse-logs-list"
 					style={{ "font-family": "var(--font-mono, monospace)", "font-size": "0.8rem" }}
 				>

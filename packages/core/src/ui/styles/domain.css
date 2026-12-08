@@ -1,0 +1,159 @@
+/* ==========================================================================
+   @devpad/core/ui domain components (ui-system phase 2, task 2.2)
+   Token-only. Class names are component-prefixed and never restyle a
+   class @f0rbit/ui ships.
+   ========================================================================== */
+
+/* StatusBadge hue override: PR merged = --chart-6 (owner-approved). */
+.status-hue-chart-6 {
+	--badge-bg: color-mix(in oklab, var(--chart-6) 14%, var(--bg));
+	--badge-fg: var(--chart-6);
+	--badge-border: color-mix(in oklab, var(--chart-6) 40%, var(--bg));
+}
+
+/* ResourceState */
+.resource-loading {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-md);
+	padding: var(--space-xl);
+	color: var(--fg-faint);
+}
+
+.resource-error {
+	color: var(--error-fg);
+}
+
+/* ErrorState */
+.error-state {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--space-xs);
+	padding: var(--space-xl) var(--space-md);
+}
+
+.error-state-code {
+	font-size: var(--text-lg);
+}
+
+.error-state-actions {
+	justify-content: center;
+}
+
+/* SettingRow: label + description left, control right, error beneath. */
+.setting-row {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	column-gap: var(--space-md);
+	row-gap: var(--space-xs);
+	padding: var(--space-sm) 0;
+}
+
+.setting-row + .setting-row {
+	border-top: 1px solid var(--border);
+}
+
+.setting-row-text {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2xs);
+	min-width: 0;
+}
+
+.setting-row-control {
+	display: flex;
+	align-items: center;
+	gap: var(--space-sm);
+}
+
+.setting-row-error {
+	grid-column: 1 / -1;
+	color: var(--error-fg);
+}
+
+/* EditorShell (blog post editor pattern) */
+.editor-shell {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-lg);
+}
+
+.editor-shell-header {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-md);
+	padding: var(--space-md);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+}
+
+.editor-shell-title {
+	width: 100%;
+	padding: var(--space-sm);
+	border: none;
+	background: transparent;
+	color: var(--fg);
+	font-size: var(--text-xl);
+	font-weight: 500;
+}
+
+.editor-shell-title:focus {
+	outline: none;
+}
+
+.editor-shell-title:focus-visible {
+	box-shadow: inset 0 -1px 0 var(--focus);
+}
+
+.editor-shell-title::placeholder {
+	color: var(--fg-faint);
+}
+
+.editor-shell-meta {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+	gap: var(--space-md);
+}
+
+.editor-shell-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-xs);
+	min-width: 0;
+}
+
+.editor-shell-field--wide {
+	grid-column: 1 / -1;
+}
+
+.editor-shell-label {
+	font-size: var(--text-xs);
+	color: var(--fg-faint);
+}
+
+.editor-shell-status {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: var(--space-md);
+	padding-top: var(--space-sm);
+	border-top: 1px solid var(--border);
+	font-size: var(--text-xs);
+	color: var(--fg-faint);
+}
+
+.editor-shell-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--space-sm);
+	padding-top: var(--space-sm);
+	border-top: 1px solid var(--border);
+}
+
+.editor-shell-panel {
+	padding-top: var(--space-md);
+}
