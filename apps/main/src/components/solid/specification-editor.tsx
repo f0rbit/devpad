@@ -1,14 +1,13 @@
-// SpecificationEditor.jsx
-
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
+import { Banner, Button, Section, Textarea } from "@f0rbit/ui";
 import Pencil from "lucide-solid/icons/pencil";
 import RotateCcw from "lucide-solid/icons/rotate-ccw";
 import Save from "lucide-solid/icons/save";
 import X from "lucide-solid/icons/x";
 import { remark } from "remark";
 import remarkHtml from "remark-html";
-import { createEffect, createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import GithubIcon from "@/components/solid/github-icon";
 import { LoadingIndicator, type LoadingState } from "@/components/solid/loading-indicator";
 import { run_task } from "@/lib/run-task";
@@ -16,10 +15,12 @@ import { run_task } from "@/lib/run-task";
 type Props = {
 	project_id: string;
 	initial: string;
+	/** The specification already rendered to HTML server-side, so the first paint never flashes the empty state. */
+	initial_html: string;
 	has_github: boolean;
 };
 
-export default function SpecificationEditor(props: Parameters<typeof SpecificationEditorContent>[0]) {
+export default function SpecificationEditor(props: Props) {
 	return (
 		<IslandBoundary component="SpecificationEditor">
 			<SpecificationEditorContent {...props} />
@@ -27,11 +28,17 @@ export default function SpecificationEditor(props: Parameters<typeof Specificati
 	);
 }
 
-const SpecificationEditorContent = ({ project_id, initial, has_github }: Props) => {
-	const [current, setCurrent] = createSignal(initial);
+/** Markdown → HTML, the same pipeline the docs page runs server-side for `initial_html`. */
+export async function render_specification(md: string): Promise<string> {
+	const processed = await remark().use(remarkHtml).process(md);
+	return processed.toString();
+}
+
+function SpecificationEditorContent(props: Props) {
+	const [current, setCurrent] = createSignal(props.initial);
 	const [isEditing, setIsEditing] = createSignal(false);
-	const [markdown, setMarkdown] = createSignal(initial);
-	const [parsedMarkdown, setParsedMarkdown] = createSignal("");
+	const [markdown, setMarkdown] = createSignal(props.initial);
+	const [parsedMarkdown, setParsedMarkdown] = createSignal(props.initial_html);
 	const [error, setError] = createSignal("");
 	const [fetching, setFetching] = createSignal<LoadingState>("idle");
 	const [saving, setSaving] = createSignal<LoadingState>("idle");
@@ -40,44 +47,34 @@ const SpecificationEditorContent = ({ project_id, initial, has_github }: Props) 
 		setError("");
 		setSaving("idle");
 		setFetching("loading");
-		try {
-			const apiClient = getBrowserClient();
-			const result = await apiClient.projects.specification(project_id);
-			if (!result.ok) throw new Error(result.error.message);
-			setMarkdown(result.value);
-			setFetching("success");
-			setTimeout(() => {
-				setFetching("idle");
-			}, 1500);
-		} catch (err) {
-			setError((err as Error).message);
+		const result = await getBrowserClient().projects.specification(props.project_id);
+		if (!result.ok) {
+			setError(result.error.message);
 			setFetching("error");
+			return;
 		}
+		setMarkdown(result.value);
+		setFetching("success");
+		setTimeout(() => {
+			setFetching("idle");
+		}, 1500);
 	};
 
 	const save = async () => {
 		setError("");
 		setSaving("loading");
 		setFetching("idle");
-		try {
-			const apiClient = getBrowserClient();
-			const result = await apiClient.projects.update(project_id, {
-				specification: markdown(),
-			});
-			if (!result.ok) {
-				setError(result.error.message);
-				setSaving("error");
-				return;
-			}
-			setSaving("success");
-			setCurrent(markdown());
-			setTimeout(() => {
-				setSaving("idle");
-			}, 1500);
-		} catch (err) {
-			setError((err as Error).message);
+		const result = await getBrowserClient().projects.update(props.project_id, { specification: markdown() });
+		if (!result.ok) {
+			setError(result.error.message);
 			setSaving("error");
+			return;
 		}
+		setSaving("success");
+		setCurrent(markdown());
+		setTimeout(() => {
+			setSaving("idle");
+		}, 1500);
 	};
 
 	const resetMarkdown = () => {
@@ -87,80 +84,94 @@ const SpecificationEditorContent = ({ project_id, initial, has_github }: Props) 
 		setMarkdown(current());
 	};
 
+	const parseMarkdown = async (md: string) => {
+		const html = await render_specification(md).catch((err: unknown) => {
+			setError(err instanceof Error ? err.message : String(err));
+			return null;
+		});
+		if (html !== null) setParsedMarkdown(html);
+	};
+
 	const exitEditing = () => {
 		setError("");
-		resetMarkdown();
 		setIsEditing(false);
+		run_task(parseMarkdown(current()), { component: "specification-editor", action: "parse" });
+		setMarkdown(current());
 	};
 
-	const parseMarkdown = async (md: string) => {
-		try {
-			const processed = await remark().use(remarkHtml).process(md);
-			setParsedMarkdown(processed.toString());
-		} catch (err) {
-			setError((err as Error).message);
-		}
-	};
+	const editAction = (
+		<Button variant="ghost" size="sm" class="edit" onClick={() => setIsEditing(true)}>
+			<Pencil size={14} />
+			edit
+		</Button>
+	);
 
-	// Parse markdown when editing is turned off
-	createEffect(() => {
-		if (!isEditing()) {
-			run_task(parseMarkdown(markdown()), { component: "specification-editor", action: "parse" });
-		}
-	}, isEditing);
+	const emptyNote = (
+		<p class="text-sm text-faint">
+			No specification yet. {props.has_github ? "Edit to write one, or fetch the repo's README." : "Edit to write one."}
+		</p>
+	);
 
 	return (
 		<div class="specification-editor">
-			{isEditing() ? (
-				<>
-					<div class="controls">
-						<a
-							role="button"
-							onClick={() => {
-								run_task(save(), { component: "specification-editor", action: "save" });
-							}}
-						>
-							<LoadingIndicator state={saving} idle={<Save size={16} />} />
-							save
-						</a>
-						{has_github && (
-							<a
-								role="button"
+			<Show
+				when={isEditing()}
+				fallback={
+					<Section title="specification" actions={editAction} empty={emptyNote}>
+						<Show when={parsedMarkdown().trim() !== ""}>
+							<div class="prose" innerHTML={parsedMarkdown()} />
+						</Show>
+					</Section>
+				}
+			>
+				<Section title="specification">
+					<div class="stack stack-sm">
+						<div class="row row-sm specification-editor-controls">
+							<Button
+								variant="primary"
+								size="sm"
 								onClick={() => {
-									run_task(fetchSpecification(), { component: "specification-editor", action: "fetch" });
+									run_task(save(), { component: "specification-editor", action: "save" });
 								}}
 							>
-								<LoadingIndicator state={fetching} idle={<GithubIcon size={16} />} />
-								fetch
-							</a>
-						)}
-						<a role="button" onClick={resetMarkdown}>
-							<RotateCcw size={16} />
-							reset
-						</a>
-						<div style={{ flex: 1 }} />
-						<a role="button" onClick={exitEditing}>
-							<X size={16} style="margin-right: -3px;" />
-							<span>exit</span>
-						</a>
+								<LoadingIndicator state={saving} idle={<Save size={14} />} />
+								save
+							</Button>
+							<Show when={props.has_github}>
+								<Button
+									variant="secondary"
+									size="sm"
+									onClick={() => {
+										run_task(fetchSpecification(), { component: "specification-editor", action: "fetch" });
+									}}
+								>
+									<LoadingIndicator state={fetching} idle={<GithubIcon size={14} />} />
+									fetch README
+								</Button>
+							</Show>
+							<Button variant="ghost" size="sm" onClick={resetMarkdown}>
+								<RotateCcw size={14} />
+								reset
+							</Button>
+							<Button variant="ghost" size="sm" class="specification-editor-exit" onClick={exitEditing}>
+								<X size={14} />
+								close
+							</Button>
+						</div>
+						<Show when={error()}>
+							<Banner tone="error" size="compact">
+								{error()}
+							</Banner>
+						</Show>
+						<Textarea
+							class="specification-editor-input"
+							value={markdown()}
+							rows={30}
+							onInput={(e) => setMarkdown(e.currentTarget.value)}
+						/>
 					</div>
-					{error() && <p style={{ color: "var(--error-fg)" }}>{error()}</p>}
-					<textarea
-						value={markdown()}
-						rows={50}
-						onInput={(e) => setMarkdown(e.target.value)}
-						style={{ width: "100%", "font-family": "monospace", "font-size": "medium" }}
-					/>
-				</>
-			) : (
-				<>
-					<a role="button" class="edit row row-sm" onClick={() => setIsEditing(true)}>
-						<Pencil size={16} />
-						edit
-					</a>
-					<div innerHTML={parsedMarkdown()} />
-				</>
-			)}
+				</Section>
+			</Show>
 		</div>
 	);
-};
+}

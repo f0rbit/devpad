@@ -1,5 +1,4 @@
 {
-	"main:/docs": "API docs: unwrapped <pre> type blocks (e.g. Project.status union) (~782 @390px)",
 	"main:/project/e2e-outline-project": "mobile UA renders the outline list here; deep outline rows overflow (~427 @390px)",
 	"main:/project/e2e-outline-project?view=list": "outline list: deep outline rows overflow (~427 @390px)",
 	"blog:/": "blog index: post table wider than a phone (~695 @390px)",

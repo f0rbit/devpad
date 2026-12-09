@@ -1,4 +1,5 @@
 import { docs, projects } from "@devpad/core/services";
+import { doc_render_css } from "@devpad/core/ui/doc-render-css" with { type: "macro" };
 import {
 	create_thread_request,
 	push_doc_request,
@@ -14,6 +15,9 @@ import { requireAuth } from "../../middleware/auth.js";
 import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
+
+/** Inlined at bundle time (Bun macro) — @f0rbit/ui tokens + `color-scheme` + shared prose.css; see `doc-render-css.ts`. */
+const DOC_RENDER_CSS = doc_render_css();
 
 /**
  * phase 3 (task 3.4b) — a scope denial. The check principal gets a bare 404
@@ -225,9 +229,11 @@ app.get("/:id/render", requireAuth, async (c) => {
 	// text (see `signoff.ts`'s `push_interface_report`), so without
 	// `pre-wrap` a multi-line declaration list collapses to one unreadable
 	// line; other kinds keep normal HTML flow.
-	const white_space = doc_result.value.kind === "interface" ? "white-space:pre-wrap;" : "";
-	const body_style = `body{font:14px/1.6 system-ui,sans-serif;color:#1a1a1a;margin:16px;overflow-wrap:anywhere;${white_space}}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:4px 8px}mark{background:#fff3a3;color:inherit}mark.mark-flash{background:#ffd23f}`;
-	const body = `<!doctype html><html><head><meta charset="utf-8"><style>${body_style}</style></head><body>${marked}</body></html>`;
+	const white_space = doc_result.value.kind === "interface" ? "<style>body{white-space:pre-wrap}</style>" : "";
+	// ui-system 4.2 — the trusted theme + prose block comes first, so a stored
+	// doc `<style>` (already CSS-exfil-filtered on push) still wins where an
+	// author set explicit colours.
+	const body = `<!doctype html><html><head><meta charset="utf-8"><style>${DOC_RENDER_CSS}</style>${white_space}</head><body class="prose">${marked}</body></html>`;
 
 	c.header(
 		"Content-Security-Policy",

@@ -104,96 +104,6 @@ details.boxed {
 	padding: 5px 20px;
 }
 
-article {
-	h1,
-	h2,
-	h3,
-	h4,
-	h5,
-	h6 {
-		margin-top: 1rem;
-		margin-bottom: 0.25rem;
-	}
-
-	h2 {
-		font-size: large;
-		font-weight: bold;
-	}
-
-	hr {
-		height: 1rem;
-		border: none;
-	}
-
-	ul {
-		list-style-type: disc;
-		list-style-position: inside;
-	}
-
-	ol {
-		list-style-type: decimal;
-		list-style-position: inside;
-	}
-
-	ul > li > ul > li,
-	ol > li > ol > li {
-		margin-left: 1.5rem;
-	}
-
-	ul > li > ul > li > ul > li,
-	ol > li > ol > li > ol > li {
-		margin-left: 1.5rem;
-	}
-
-	.imageblock {
-		display: flex;
-		justify-content: center;
-	}
-
-	ul > li::marker,
-	ol > li::marker {
-		color: var(--fg);
-	}
-
-	a {
-		color: rgb(96 165 250);
-	}
-
-	a:hover {
-		color: rgb(59 130 246);
-	}
-
-	blockquote {
-		border-left: 4px solid var(--border);
-		padding-left: 0.5rem;
-	}
-
-	pre > code {
-		display: flex;
-		padding: 0.75rem;
-		border-radius: 0.25rem;
-		border: 1px solid var(--border);
-		overflow: auto;
-	}
-
-	pre {
-		padding: 0.25rem;
-		background: var(--bg);
-	}
-
-	code {
-		font-size: 0.75rem;
-		line-height: 1.25rem;
-		background: var(--accent);
-		padding: 2px 6px;
-		display: inline-flex;
-	}
-
-	p {
-		color: var(--fg-subtle);
-	}
-}
-
 .history-detail {
 	font-size: var(--text-sm);
 	color: var(--fg-subtle);
@@ -381,38 +291,17 @@ details[open] .down-arrow {
 	display: none;
 }
 
-.specification-editor {
-	position: relative;
-	display: flex;
-	flex-direction: column;
-	gap: 5px;
+.specification-editor-controls {
+	flex-wrap: wrap;
 }
 
-.specification-editor a.edit {
-	position: absolute;
-	right: 0;
-	top: 0;
+.specification-editor-exit {
+	margin-left: auto;
 }
 
-.specification-editor button svg {
-	width: 1rem;
-	height: 1rem;
-}
-
-.specification-editor .controls {
-	display: flex;
-	gap: 20px;
-	align-items: center;
-	justify-content: flex-end;
-	border: 1px solid var(--border);
-	padding: 5px 10px;
-	border-radius: 5px;
-}
-
-.specification-editor .controls a {
-	display: flex;
-	align-items: center;
-	gap: 5px;
+.specification-editor-input {
+	width: 100%;
+	font-family: var(--font-mono);
 }
 
 /* Task list filters: inline on wide screens, in a Popover on phones */
@@ -1628,8 +1517,15 @@ button.outline-row {
 
 .doc-viewer-header {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
+	justify-content: space-between;
 	gap: 8px;
+}
+
+.doc-viewer-heading {
+	flex-wrap: wrap;
+	min-width: 0;
 }
 
 .doc-viewer-title {
@@ -1637,41 +1533,14 @@ button.outline-row {
 }
 
 .doc-version-picker {
-	display: flex;
 	flex-wrap: wrap;
-	gap: 6px;
-	align-items: center;
-}
-
-.doc-version-chip-group {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-}
-
-.doc-version-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 12px;
-	padding: 3px 8px;
-	border-radius: var(--radius);
-	border: 1px solid var(--border);
-	background: var(--bg-alt);
-	color: var(--fg-muted);
-	cursor: pointer;
-}
-
-.doc-version-chip-active {
-	border-color: var(--accent);
-	color: var(--fg);
 }
 
 .doc-version-approved {
 	color: var(--success-fg);
 }
 
-/* Fast-follow #5 — transient save feedback on the freshly-minted head chip. */
+/* Fast-follow #5 — transient save feedback on the freshly-minted head item. */
 .doc-version-just-now {
 	color: var(--accent);
 	font-weight: 500;
@@ -1686,20 +1555,6 @@ button.outline-row {
 	50% {
 		opacity: 0.4;
 	}
-}
-
-.doc-version-diff-link {
-	font-size: 13px;
-	line-height: 1;
-	color: var(--fg-faint);
-	background: none;
-	border: none;
-	cursor: pointer;
-	padding: 0 2px;
-}
-
-.doc-version-diff-link:hover {
-	color: var(--fg-muted);
 }
 
 .doc-diff-panel {
@@ -1745,7 +1600,7 @@ button.outline-row {
 	height: 60vh;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
-	background: #fff;
+	background: var(--bg);
 }
 
 .doc-viewer-not-head-note {
@@ -2010,12 +1865,15 @@ button.outline-row {
 	margin: 0;
 }
 
-.docs-list {
-	margin-top: 24px;
+.docs-list__items {
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 
 .docs-list__item {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px;
 	padding: 4px 8px;
@@ -2043,6 +1901,7 @@ button.outline-row {
 
 .docs-list__title {
 	font-weight: 500;
+	overflow-wrap: anywhere;
 }
 
 .docs-list__updated {

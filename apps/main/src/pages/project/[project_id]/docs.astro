@@ -1,6 +1,6 @@
 ---
 import DocsTab from "@/components/solid/review/docs-tab";
-import SpecificationEditor from "@/components/solid/specification-editor";
+import SpecificationEditor, { render_specification } from "@/components/solid/specification-editor";
 import PageLayout from "@/layouts/PageLayout.astro";
 import ProjectLayout from "@/layouts/ProjectLayout.astro";
 import { getProject, rethrow } from "@/utils/api-client";
@@ -17,15 +17,22 @@ const docs = docs_result.value;
 
 // v2.4 (B3.3) — "Waiting on you" cards deep-link here via `?doc=<id>`.
 const initial_doc_id = Astro.url.searchParams.get("doc");
+
+const specification = project.specification ?? "";
+const specification_html = specification.trim() === "" ? "" : await render_specification(specification);
 ---
 
 <PageLayout title={`Docs - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<section class="docs-list">
-			<h5>specification</h5>
-			<SpecificationEditor project_id={project.id} initial={project.specification ?? ""} has_github={project.repo_url != null} client:load />
-		</section>
-
-		<DocsTab docs={docs} initialDocId={initial_doc_id} client:load />
+		<div class="stack stack-lg project-docs">
+			<SpecificationEditor
+				project_id={project.id}
+				initial={specification}
+				initial_html={specification_html}
+				has_github={project.repo_url != null}
+				client:load
+			/>
+			<DocsTab docs={docs} initialDocId={initial_doc_id} client:load />
+		</div>
 	</ProjectLayout>
 </PageLayout>
