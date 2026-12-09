@@ -63,7 +63,15 @@ const with_retry = async (action: () => Promise<void>, check: (timeout: number) 
 };
 
 const tab_selected = (page: Page, prefix: string, tab: string): Promise<void> =>
-	visible(page.locator(`[data-testid="${prefix}-tab-${tab}"][aria-current="page"]`));
+	// The testid sits on the tab's label span in some navs and on the link itself in others;
+	// `aria-current` is always on the link.
+	visible(
+		page
+			.locator(
+				`[data-testid="${prefix}-tab-${tab}"][aria-current="page"], [aria-current="page"]:has([data-testid="${prefix}-tab-${tab}"])`,
+			)
+			.first(),
+	);
 
 const tab_states = (prefix: "pipeline" | "pulse", on: StateTarget, tabs: readonly string[]): CensusState[] =>
 	tabs.map((tab) => ({
