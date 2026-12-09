@@ -1,5 +1,4 @@
 {
-	"blog:/": "blog index: post table wider than a phone (~695 @390px)",
 	"media:/dashboard": "media dashboard: activity heatmap is a fixed-width year grid (~562 @390px)",
 	"media:/dashboard?profile=render-crawl": "media dashboard: activity heatmap is a fixed-width year grid (~562 @390px)"
 }

@@ -12,7 +12,7 @@ export default function HowItWorks() {
 function HowItWorksContent() {
 	return (
 		<Stepper>
-			<Step title="connect" description="sign in with github" />
+			<Step title="connect" description="sign in with GitHub" />
 			<Step title="write" description="create and edit posts in markdown" />
 			<Step title="publish" description="go live instantly or schedule for later" />
 		</Stepper>

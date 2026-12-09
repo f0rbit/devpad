@@ -1,5 +1,6 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
+import { Banner, PageHeader } from "@f0rbit/ui";
 import CategoriesPage from "@/components/category/categories-page";
 import AppLayout from "@/layouts/app-layout.astro";
 
@@ -26,17 +27,15 @@ const catResult = await client.blog.categories.tree();
 if (catResult.ok) {
 	categories = flattenTree(catResult.value.categories ?? []);
 } else {
-	error = "Failed to load categories";
+	error = "The categories service didn't answer. Reload to try again.";
 }
 ---
 
-<AppLayout title="Categories">
+<AppLayout title="categories">
 	<section class="stack">
-		<header>
-			<h1 class="page-title">Categories</h1>
-		</header>
+		<PageHeader title="categories" description="Group posts into a tree; a post sits in one category." />
 		{error ? (
-			<div style="padding: 0.5rem 0.75rem; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: 4px">{error}</div>
+			<Banner tone="error" title="couldn't load categories">{error}</Banner>
 		) : (
 			<CategoriesPage client:load initialCategories={categories} />
 		)}

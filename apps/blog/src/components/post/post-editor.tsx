@@ -1,14 +1,17 @@
 import IslandBoundary from "@/lib/island-boundary";
+import { EditorShell, type EditorField, type EditorTab } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
-import { Button, ChipInput } from "@f0rbit/ui";
+import { Banner, Button, ChipInput, Input, Select, Textarea } from "@f0rbit/ui";
 import type { Component } from "solid-js";
-import { createSignal, For, onMount, Show } from "solid-js";
+import { createSignal, For, onMount, Show, untrack } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { unwrap } from "../../lib/client";
 import { date } from "../../lib/date-utils";
 import { form } from "../../lib/form-utils";
 import PostPreview from "./post-preview";
 import ProjectSelector from "./project-selector";
+
+type Format = "md" | "adoc";
 
 type Post = {
 	id: number;
@@ -17,7 +20,7 @@ type Post = {
 	title: string;
 	content: string;
 	description?: string;
-	format: "md" | "adoc";
+	format: Format;
 	category: string;
 	tags: string[];
 	project_ids?: string[];
@@ -35,7 +38,7 @@ type PostFormData = {
 	title: string;
 	content: string;
 	description?: string;
-	format: "md" | "adoc";
+	format: Format;
 	category: string;
 	tags: string[];
 	project_ids: string[];
@@ -54,9 +57,12 @@ type PostEditorProps = {
 	categories: Category[];
 	projects?: Project[];
 	initialProjectIds?: string[];
-	onSave?: (data: PostFormData) => Promise<void>;
-	onFormReady?: (getFormData: () => PostFormData) => void;
 };
+
+const FORMATS: { value: Format; label: string }[] = [
+	{ value: "md", label: "markdown" },
+	{ value: "adoc", label: "asciidoc" },
+];
 
 const generateSlug = (title: string): string =>
 	title
@@ -76,22 +82,28 @@ type CategoryNode = Category & { children?: CategoryNode[] };
 const flattenCategoryTree = (nodes: CategoryNode[]): Category[] =>
 	nodes.flatMap((n) => [{ name: n.name, parent: n.parent }, ...flattenCategoryTree(n.children ?? [])]);
 
-const saveNewPost = async (data: PostFormData) => {
+const createPost = async (data: PostFormData) => {
 	const post = unwrap(
 		await getBrowserClient().blog.posts.create({
-			slug: data.slug,
-			title: data.title,
-			content: data.content,
-			description: data.description,
-			format: data.format,
-			category: data.category,
-			tags: data.tags,
-			project_ids: data.project_ids,
+			...data,
 			publish_at: data.publish_at ?? undefined,
 		}),
 	);
-
 	window.location.href = `/posts/${post.slug}`;
+};
+
+const updatePost = async (uuid: string, previous_slug: string, data: PostFormData) => {
+	const post = unwrap(await getBrowserClient().blog.posts.update(uuid, data));
+	if (post.slug !== previous_slug) window.location.href = `/posts/${post.slug}`;
+};
+
+/**
+ * Solid skips property writes while hydrating and SSR renders `value` as an attribute,
+ * which a <textarea> ignores — so an SSR'd body would hydrate empty (and save empty).
+ * Write the value directly once the node exists.
+ */
+const hydrateValue = (value: () => string) => (el: HTMLTextAreaElement) => {
+	el.value = untrack(value);
 };
 
 const PostEditorContent: Component<PostEditorProps> = (props) => {
@@ -99,7 +111,7 @@ const PostEditorContent: Component<PostEditorProps> = (props) => {
 	const [slug, setSlug] = createSignal(props.post?.slug ?? "");
 	const [content, setContent] = createSignal(props.post?.content ?? "");
 	const [description, setDescription] = createSignal(props.post?.description ?? "");
-	const [format, setFormat] = createSignal<"md" | "adoc">(props.post?.format ?? "md");
+	const [format, setFormat] = createSignal<Format>(props.post?.format ?? "md");
 	const [category, setCategory] = createSignal(props.post?.category ?? "root");
 	const [tags, setTags] = createSignal<string[]>(props.post?.tags ?? []);
 	const [projectIds, setProjectIds] = createSignal<string[]>(props.post?.project_ids ?? props.initialProjectIds ?? []);
@@ -107,11 +119,10 @@ const PostEditorContent: Component<PostEditorProps> = (props) => {
 		props.post?.publish_at ? new Date(props.post.publish_at) : null,
 	);
 	const [categories, setCategories] = createSignal<Category[]>(props.categories);
+	const [savedAt, setSavedAt] = createSignal(props.post?.updated_at ?? null);
 
 	const formState = form.create();
-	const [activeTab, setActiveTab] = createSignal<"write" | "preview">("write");
 
-	// Expose form data getter for external save button
 	const getFormData = (): PostFormData => ({
 		slug: slug(),
 		title: title(),
@@ -124,220 +135,212 @@ const PostEditorContent: Component<PostEditorProps> = (props) => {
 		publish_at: publishAt(),
 	});
 
-	// Fetch categories on mount if not provided, and notify parent that form is ready
-	const initPostEditor = async () => {
-		// Notify parent that form is ready (for external save button)
-		if (props.onFormReady) {
-			props.onFormReady(getFormData);
-		}
-		const win = window as Window & { postEditorReady?: (fn: typeof getFormData) => void };
-		if (win.postEditorReady) {
-			win.postEditorReady(getFormData);
-		}
-
-		// Fetch categories if not provided
+	const loadCategories = async () => {
 		if (props.categories.length > 0) return;
 		try {
 			const data = unwrap(await getBrowserClient().blog.categories.tree());
-			const flatCategories = flattenCategoryTree(data.categories);
-			setCategories(flatCategories);
+			setCategories(flattenCategoryTree(data.categories));
 		} catch (e) {
 			console.error("[PostEditor] Failed to fetch categories:", e);
 		}
 	};
 	onMount(() => {
-		run_task(initPostEditor(), { component: "post-editor", action: "init" });
+		run_task(loadCategories(), { component: "post-editor", action: "init" });
 	});
 
 	const isEditing = () => !!props.post;
 
 	const handleTitleChange = (newTitle: string) => {
 		setTitle(newTitle);
-		if (!isEditing() && !slug()) {
-			setSlug(generateSlug(newTitle));
-		}
-	};
-
-	const handlePublishAtChange = (value: string) => {
-		if (!value) {
-			setPublishAt(null);
-		} else {
-			setPublishAt(new Date(value));
-		}
+		if (!isEditing() && !slug()) setSlug(generateSlug(newTitle));
 	};
 
 	const handleSave = async () => {
 		formState.setError(null);
 		if (!title().trim()) {
-			formState.setError("Title is required");
+			formState.setError("a title is required");
 			return;
 		}
 		if (!slug().trim()) {
-			formState.setError("Slug is required");
+			formState.setError("a slug is required");
 			return;
 		}
 
 		await formState.handleSubmit(async () => {
 			const data = getFormData();
-			if (props.onSave) {
-				await props.onSave(data);
-			} else if (!props.post) {
-				await saveNewPost(data);
+			const post = props.post;
+			if (!post) {
+				await createPost(data);
+				return;
 			}
+			await updatePost(post.uuid, post.slug, data);
+			setSavedAt(new Date().toISOString());
 		});
 	};
 
-	return (
-		<div class="post-editor">
-			<Show when={formState.error()}>
-				<div
-					style={{
-						padding: "0.5rem 0.75rem",
-						background: "var(--error-bg)",
-						border: "1px solid var(--error-border)",
-						"border-radius": "4px",
+	const otherCategories = () => categories().filter((c) => c.name !== "root");
+
+	const fields: EditorField[] = [
+		{
+			label: "slug",
+			id: "post-slug",
+			control: (
+				<Input id="post-slug" value={slug()} onInput={(e) => setSlug(e.currentTarget.value)} placeholder="post-slug" />
+			),
+		},
+		{
+			label: "category",
+			id: "post-category",
+			control: (
+				<Select id="post-category" onChange={(e) => setCategory(e.currentTarget.value)}>
+					<option value="root" selected={category() === "root"}>
+						root
+					</option>
+					<For each={otherCategories()}>
+						{(c) => (
+							<option value={c.name} selected={category() === c.name}>
+								{c.parent ? `${c.parent}/${c.name}` : c.name}
+							</option>
+						)}
+					</For>
+				</Select>
+			),
+		},
+		{
+			label: "format",
+			id: "post-format",
+			control: (
+				<Select
+					id="post-format"
+					onChange={(e) => {
+						const next = FORMATS.find((f) => f.value === e.currentTarget.value);
+						if (next) setFormat(next.value);
 					}}
 				>
-					{formState.error()}
-				</div>
-			</Show>
-
-			{/* Title + Metadata section with border */}
-			<div class="post-editor__header">
-				<input
-					type="text"
-					class="post-editor__title-input"
-					placeholder="Post title..."
-					value={title()}
+					<For each={FORMATS}>
+						{(f) => (
+							<option value={f.value} selected={format() === f.value}>
+								{f.label}
+							</option>
+						)}
+					</For>
+				</Select>
+			),
+		},
+		{
+			label: "publish at",
+			id: "post-publish-at",
+			control: (
+				<Input
+					id="post-publish-at"
+					type="datetime-local"
+					value={formatDateForInput(publishAt())}
 					onInput={(e) => {
-						handleTitleChange(e.currentTarget.value);
+						const value = e.currentTarget.value;
+						setPublishAt(value ? new Date(value) : null);
 					}}
 				/>
+			),
+		},
+		{
+			label: "description",
+			id: "post-description",
+			wide: true,
+			control: (
+				<Input
+					id="post-description"
+					value={description()}
+					onInput={(e) => setDescription(e.currentTarget.value)}
+					placeholder="one line on what this post is about"
+				/>
+			),
+		},
+		{
+			label: "tags",
+			wide: true,
+			control: (
+				<ChipInput
+					value={tags()}
+					onChange={setTags}
+					transform={(s) => s.trim().toLowerCase()}
+					placeholder="add tag…"
+					layout="below"
+				/>
+			),
+		},
+		{
+			label: "projects",
+			wide: true,
+			control: <ProjectSelector selectedIds={projectIds()} onChange={setProjectIds} initialProjects={props.projects} />,
+		},
+	];
 
-				{/* Metadata grid */}
-				<div class="post-editor__metadata">
-					<div class="post-editor__field">
-						<label>Slug</label>
-						<input type="text" value={slug()} onInput={(e) => setSlug(e.currentTarget.value)} placeholder="post-slug" />
-					</div>
-
-					<div class="post-editor__field">
-						<label>Category</label>
-						<select value={category()} onChange={(e) => setCategory(e.currentTarget.value)}>
-							<option value="root">root</option>
-							<For each={categories().filter((c) => c.name !== "root")}>
-								{(c) => <option value={c.name}>{c.parent ? `${c.parent}/${c.name}` : c.name}</option>}
-							</For>
-						</select>
-					</div>
-
-					<div class="post-editor__field">
-						<label>Format</label>
-						<select value={format()} onChange={(e) => setFormat(e.currentTarget.value as "md" | "adoc")}>
-							<option value="md">Markdown</option>
-							<option value="adoc">AsciiDoc</option>
-						</select>
-					</div>
-
-					<div class="post-editor__field">
-						<label>Publish at</label>
-						<input
-							type="datetime-local"
-							value={formatDateForInput(publishAt())}
-							onInput={(e) => {
-								handlePublishAtChange(e.currentTarget.value);
-							}}
-						/>
-					</div>
-
-					<div class="post-editor__field post-editor__field--wide">
-						<label>Description</label>
-						<input
-							type="text"
-							value={description()}
-							onInput={(e) => setDescription(e.currentTarget.value)}
-							placeholder="Brief description..."
-						/>
-					</div>
-
-					<div class="post-editor__field post-editor__field--wide">
-						<label>Tags</label>
-						<ChipInput
-							value={tags()}
-							onChange={setTags}
-							transform={(s) => s.trim().toLowerCase()}
-							placeholder="Add tag..."
-							layout="below"
-						/>
-					</div>
-
-					<div class="post-editor__field post-editor__field--wide">
-						<label>Projects</label>
-						<ProjectSelector selectedIds={projectIds()} onChange={setProjectIds} initialProjects={props.projects} />
-					</div>
-				</div>
-
-				{/* Version info - only show when editing existing post */}
-				<Show when={isEditing() && props.post?.updated_at} keyed>
-					{(updatedAt) => (
-						<div class="post-editor__version-info">
-							<span class="post-editor__last-saved">Last saved {date.relative(updatedAt)}</span>
-							<a href={`/posts/${props.post?.uuid ?? ""}/versions`} class="post-editor__history-link">
-								View History →
-							</a>
-						</div>
-					)}
-				</Show>
-
-				{/* Actions - show for new posts or when onSave is provided */}
-				<Show when={props.onSave || !props.post}>
-					<div class="post-editor__actions">
-						<Button
-							variant="primary"
-							onClick={() => {
-								run_task(handleSave(), { component: "post-editor", action: "save" });
-							}}
-							disabled={formState.submitting()}
-							loading={formState.submitting()}
-						>
-							{isEditing() ? "Update" : "Create"}
-						</Button>
-					</div>
-				</Show>
-			</div>
-
-			{/* Content editor with tabs - could migrate to @f0rbit/ui Tabs, but keeping custom implementation
-			   to preserve SolidJS Show-based conditional rendering and ensure textarea state is maintained */}
-			<div class="editor-tabs">
-				<button
-					type="button"
-					class={`blog-editor-tab${activeTab() === "write" ? " blog-editor-tab-active" : ""}`}
-					onClick={() => setActiveTab("write")}
-				>
-					Write
-				</button>
-				<button
-					type="button"
-					class={`blog-editor-tab${activeTab() === "preview" ? " blog-editor-tab-active" : ""}`}
-					onClick={() => setActiveTab("preview")}
-				>
-					Preview
-				</button>
-			</div>
-
-			<Show when={activeTab() === "write"}>
-				<textarea
-					class="post-editor__content"
-					placeholder="Write your content..."
+	const tabs: EditorTab[] = [
+		{
+			value: "write",
+			label: "write",
+			content: (
+				<Textarea
+					ref={hydrateValue(content)}
+					class="post-editor-body"
+					aria-label="post content"
+					placeholder="write your content…"
 					value={content()}
 					onInput={(e) => setContent(e.currentTarget.value)}
 				/>
-			</Show>
+			),
+		},
+		{
+			value: "preview",
+			label: "preview",
+			content: <PostPreview content={content()} format={format()} />,
+		},
+	];
 
-			<Show when={activeTab() === "preview"}>
-				<PostPreview content={content()} format={format()} />
-			</Show>
-		</div>
+	const status = (
+		<Show when={savedAt()} keyed fallback={isEditing() ? undefined : "new post · not saved yet"}>
+			{(at) => `last saved ${date.relative(at)}`}
+		</Show>
+	);
+
+	const history = (
+		<Show when={props.post}>{(post) => <a href={`/posts/${post().uuid}/versions`}>view history →</a>}</Show>
+	);
+
+	const error = (
+		<Show when={formState.error()}>
+			<Banner tone="error" title="couldn't save the post">
+				{formState.error()}
+			</Banner>
+		</Show>
+	);
+
+	const actions = (
+		<Button
+			variant="primary"
+			onClick={() => {
+				run_task(handleSave(), { component: "post-editor", action: "save" });
+			}}
+			disabled={formState.submitting()}
+			loading={formState.submitting()}
+		>
+			{isEditing() ? "update" : "create"}
+		</Button>
+	);
+
+	return (
+		<EditorShell
+			title={title()}
+			onTitleInput={handleTitleChange}
+			titleLabel="post title"
+			titlePlaceholder="post title…"
+			fields={fields}
+			status={status}
+			statusAside={history}
+			actions={actions}
+			error={error}
+			tabs={tabs}
+		/>
 	);
 };
 

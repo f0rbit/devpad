@@ -1,4 +1,5 @@
-import { Button, Empty } from "@f0rbit/ui";
+import { SettingRow } from "@devpad/core/ui";
+import { Button, Empty, Toggle } from "@f0rbit/ui";
 import { type Component, For, Show } from "solid-js";
 import { date } from "../../lib/date-utils";
 
@@ -16,50 +17,44 @@ type TokenListProps = {
 	onDelete: (id: string) => void;
 };
 
+const tokenMeta = (token: Token): string =>
+	[token.note, `created ${date.format(token.created_at)}`, token.enabled ? "enabled" : "disabled"]
+		.filter(Boolean)
+		.join(" · ");
+
 const TokenList: Component<TokenListProps> = (props) => {
 	return (
-		<div class="token-list">
-			<Show when={props.tokens.length === 0}>
-				<Empty title="No API tokens yet" description="Create a token to get started" />
-			</Show>
-			<For each={props.tokens}>
-				{(token) => (
-					<div class="token-item" classList={{ "card-inactive": !token.enabled }}>
-						<div class="token-item__info">
-							<span class="token-item__name">{token.name}</span>
-							<div class="token-item__meta">
-								<Show when={token.note}>
-									<span>{token.note}</span>
-									<span> · </span>
-								</Show>
-								<span>Created {date.format(token.created_at)}</span>
-								<span> · </span>
-								<span>{token.enabled ? "Enabled" : "Disabled"}</span>
-							</div>
-						</div>
-						<div class="token-item__actions">
-							<Button
-								variant="secondary"
-								onClick={() => {
+		<Show
+			when={props.tokens.length > 0}
+			fallback={<Empty size="sm" title="no api tokens" description="A token lets a site read your published posts." />}
+		>
+			<div>
+				<For each={props.tokens}>
+					{(token) => (
+						<SettingRow label={token.name ?? "unnamed token"} description={tokenMeta(token)}>
+							<Toggle
+								size="sm"
+								checked={token.enabled}
+								aria-label={`${token.enabled ? "disable" : "enable"} ${token.name ?? "token"}`}
+								onChange={() => {
 									props.onToggle(token.id, !token.enabled);
 								}}
-							>
-								{token.enabled ? "Disable" : "Enable"}
-							</Button>
+							/>
 							<Button
-								variant="secondary"
+								variant="ghost"
+								size="sm"
 								tone="error"
 								onClick={() => {
 									props.onDelete(token.id);
 								}}
 							>
-								Delete
+								delete
 							</Button>
-						</div>
-					</div>
-				)}
-			</For>
-		</div>
+						</SettingRow>
+					)}
+				</For>
+			</div>
+		</Show>
 	);
 };
 

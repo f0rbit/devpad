@@ -1,7 +1,7 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
 import type { Post } from "@devpad/schema/blog";
-import { Button } from "@f0rbit/ui";
+import { Banner, Empty, PageHeader } from "@f0rbit/ui";
 import AppLayout from "@/layouts/app-layout.astro";
 import { date } from "@/lib/date-utils";
 
@@ -15,7 +15,7 @@ const [postsResult, projectsResult] = await Promise.all([client.blog.posts.list(
 if (postsResult.ok) {
 	posts = postsResult.value.posts ?? [];
 } else {
-	error = "Failed to load posts";
+	error = "The posts service didn't answer. Reload to try again.";
 }
 
 if (projectsResult.ok) {
@@ -25,55 +25,47 @@ if (projectsResult.ok) {
 const projectName = (id: string): string => projectMap[id] ?? id;
 ---
 
-<AppLayout title="Posts">
-  <section class="stack">
-    <header>
-      <h1 class="page-title">Posts</h1>
-      <a href="/posts/new" style="text-decoration: none;">
-        <Button variant="primary">New Post</Button>
-      </a>
-    </header>
+<AppLayout title="posts">
+	<section class="stack">
+		<PageHeader title="posts">
+			<a slot="actions" href="/posts/new" class="btn btn-primary btn-sm">new post</a>
+		</PageHeader>
 
-    <div id="posts-container">
-      {error ? (
-        <div style="padding: 0.5rem 0.75rem; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: 4px">{error}</div>
-      ) : posts.length === 0 ? (
-        <div class="empty-state">
-          <p>No posts yet.</p>
-          <a href="/posts/new" style="text-decoration: none;">
-            <Button variant="secondary">Create your first post</Button>
-          </a>
-        </div>
-      ) : (
-        <div class="posts-grid">
-          {posts.map((post) => {
-            const post_date = post.publish_at ?? post.updated_at;
-            const dateStr = post_date instanceof Date ? post_date.toISOString() : String(post_date);
-            return (
-              <div class="post-card">
-                <a href={`/posts/${post.slug}`} class="post-card__link">
-                  <span class="post-card__title">{post.title}</span>
-                  {post.description && <p class="post-card__description">{post.description}</p>}
-                </a>
-                {post.project_ids.length > 0 && (
-                  <div class="post-card__projects">
-                    {post.project_ids.map(id => (
-                      <a href={`https://devpad.tools/project/${projectName(id)}`} class="post-card__project">{projectName(id)}</a>
-                    ))}
-                  </div>
-                )}
-                <div class="post-card__footer">
-                  <span class="post-card__meta">
-                    <span class="post-card__category">{post.category}</span>
-                    <span class="post-card__date">{date.relative(dateStr)}</span>
-                  </span>
-                  <a href={`/posts/${post.uuid}/versions`} class="post-card__history">History</a>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  </section>
+		{error ? (
+			<Banner tone="error" title="couldn't load posts">{error}</Banner>
+		) : posts.length === 0 ? (
+			<Empty title="no posts yet" description="Write your first post in markdown; it stays a draft until you publish it.">
+				<a href="/posts/new" class="btn btn-secondary">write a post</a>
+			</Empty>
+		) : (
+			<div class="post-grid">
+				{posts.map((post) => {
+					const post_date = post.publish_at ?? post.updated_at;
+					const dateStr = post_date instanceof Date ? post_date.toISOString() : String(post_date);
+					return (
+						<article class="card card-outline card-interactive post-card">
+							<a href={`/posts/${post.slug}`} class="post-card-link">
+								<h3 class="card-title post-card-clamp">{post.title}</h3>
+								{post.description && <p class="card-description post-card-clamp">{post.description}</p>}
+							</a>
+							{post.project_ids.length > 0 && (
+								<div class="cluster post-card-projects">
+									{post.project_ids.map(id => (
+										<a href={`https://devpad.tools/project/${projectName(id)}`} class="post-card-pill">{projectName(id)}</a>
+									))}
+								</div>
+							)}
+							<div class="card-footer">
+								<span class="post-card-meta">
+									<span class="post-card-category">{post.category}</span>
+									<span class="text-faint">{date.relative(dateStr)}</span>
+								</span>
+								<a href={`/posts/${post.uuid}/versions`} class="post-card-history">history</a>
+							</div>
+						</article>
+					);
+				})}
+			</div>
+		)}
+	</section>
 </AppLayout>
