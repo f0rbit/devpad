@@ -1,35 +1,19 @@
 import IslandBoundary from "@/lib/island-boundary";
-import { Badge, Button, Empty } from "@f0rbit/ui";
+import { ErrorDisplay, format_short_date, ResourceState, StatusBadge } from "@devpad/core/ui";
+import { Badge, Button, Clamp, Empty, Timeline, type TimelineItem as EventItem } from "@f0rbit/ui";
 import ArrowBigUp from "lucide-solid/icons/arrow-big-up";
-import ChevronDown from "lucide-solid/icons/chevron-down";
-import ChevronRight from "lucide-solid/icons/chevron-right";
+import Circle from "lucide-solid/icons/circle";
 import GitCommit from "lucide-solid/icons/git-commit-horizontal";
 import GitPullRequest from "lucide-solid/icons/git-pull-request";
 import MessageSquareText from "lucide-solid/icons/message-square-text";
 import Reply from "lucide-solid/icons/reply";
-import { createContext, createResource, createSignal, For, Match, Show, Switch, useContext } from "solid-js";
+import { createResource, createSignal, For, type JSX, Show } from "solid-js";
 import { isServer } from "solid-js/web";
 import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
 import { format } from "@/utils/formatters";
-import type {
-	CommitGroup,
-	PRCommit,
-	ProfileTimelineResponse,
-	PullRequestPayload,
-	TimelineGroup,
-	TimelineItem,
-} from "@/utils/types";
-import { ErrorDisplay, ResourceState } from "@devpad/core/ui";
-
-const GithubUsernamesContext = createContext<string[]>([]);
-
-const stripOwnerPrefix = (repo: string, usernames: string[]): string => {
-	const [owner, name] = repo.split("/");
-	if (!owner || !name) return repo;
-	if (usernames.some((u) => u.toLowerCase() === owner.toLowerCase())) return name;
-	return repo;
-};
+import PlatformIcon from "./platform-icon";
+import type { CommitGroup, ProfileTimelineResponse, TimelineGroup, TimelineItem } from "@/utils/types";
 
 /** One fetched slice of the profile timeline: whole date groups plus the cursor for the next (older) slice. */
 export type TimelinePage = {
@@ -41,6 +25,9 @@ export const page_of = (response: ProfileTimelineResponse): TimelinePage => ({
 	groups: response.data.groups,
 	next_before: response.meta.has_more ? response.meta.next_before : null,
 });
+
+/** Nested commit lists longer than this start collapsed behind their disclosure. */
+const OPEN_LIMIT = 8;
 
 type TimelineListProps = {
 	profileSlug?: string | null;
@@ -97,57 +84,60 @@ function TimelineListContent(props: TimelineListProps) {
 		setOlder((pages) => [...pages, page_of(result.value)]);
 	};
 
-	const profileSlug = () => props.profileSlug;
-
 	return (
-		<Show when={profileSlug()} fallback={<NoProfileSelected />}>
-			<div class="media-timeline">
-				<ResourceState resource={data} loadingMessage="Loading timeline..." errorPrefix="Failed to load timeline">
-					{(first) => (
-						<GithubUsernamesContext.Provider value={[]}>
-							<div class="stack">
-								<TimelineGroups groups={[...first.groups, ...older().flatMap((page) => page.groups)]} />
-								<Show when={moreError()}>
-									{(message) => <ErrorDisplay message={message()} prefix="Failed to load older activity" />}
-								</Show>
-								<Show when={nextBefore()}>
-									<div class="row" style={{ "justify-content": "center" }}>
-										<Button
-											data-testid="media-timeline-load-older"
-											variant="secondary"
-											size="sm"
-											loading={loadingMore()}
-											disabled={loadingMore()}
-											onClick={() => {
-												run_task(loadOlder(), { component: "timeline-list", action: "load-older" });
-											}}
-										>
-											Load older activity
-										</Button>
-									</div>
-								</Show>
+		<Show when={props.profileSlug} fallback={<NoProfileSelected />}>
+			<ResourceState resource={data} loadingMessage="loading timeline…" errorPrefix="couldn't load the timeline">
+				{(first) => (
+					<div class="stack stack-lg">
+						<TimelineGroups groups={[...first.groups, ...older().flatMap((page) => page.groups)]} />
+						<Show when={moreError()}>
+							{(message) => <ErrorDisplay message={message()} prefix="couldn't load older activity" />}
+						</Show>
+						<Show when={nextBefore()}>
+							<div class="row media-center">
+								<Button
+									data-testid="media-timeline-load-older"
+									variant="secondary"
+									size="sm"
+									loading={loadingMore()}
+									disabled={loadingMore()}
+									onClick={() => {
+										run_task(loadOlder(), { component: "timeline-list", action: "load-older" });
+									}}
+								>
+									load older activity
+								</Button>
 							</div>
-						</GithubUsernamesContext.Provider>
-					)}
-				</ResourceState>
-			</div>
+						</Show>
+					</div>
+				)}
+			</ResourceState>
 		</Show>
 	);
 }
 
 function NoProfileSelected() {
 	return (
-		<div class="media-timeline">
-			<Empty title="No profile selected" description="Please select a profile to view your timeline.">
-				<a href="/connections">Go to Connections</a>
-			</Empty>
-		</div>
+		<Empty title="no profile selected" description="Pick a profile to see what it publishes.">
+			<a href="/connections" class="btn btn-secondary btn-sm">
+				go to connections
+			</a>
+		</Empty>
 	);
 }
 
-type TimelineGroupsProps = {
-	groups: TimelineGroup[];
-};
+function EmptyTimeline() {
+	return (
+		<Empty
+			title="no activity yet"
+			description="Connect a platform and include a repository; data syncs automatically every few minutes."
+		>
+			<a href="/connections" class="btn btn-primary btn-sm">
+				connect platforms
+			</a>
+		</Empty>
+	);
+}
 
 const entry_time = (entry: TimelineItem | CommitGroup): number =>
 	new Date(entry.type === "commit_group" ? (entry.commits[0]?.timestamp ?? entry.date) : entry.timestamp).getTime();
@@ -155,461 +145,244 @@ const entry_time = (entry: TimelineItem | CommitGroup): number =>
 const newest_first = (items: (TimelineItem | CommitGroup)[]): (TimelineItem | CommitGroup)[] =>
 	items.toSorted((a, b) => entry_time(b) - entry_time(a));
 
-/** Date groups render as `display: contents` wrappers so the flat timeline layout is unchanged. */
-function TimelineGroups(props: TimelineGroupsProps) {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** `YYYY-MM-DD` → "today" / "yesterday" / "monday", with the short date beside it. */
+const day_heading = (date: string, now: Date): { title: string; date: string } => {
+	const [year, month, day] = date.split("-").map(Number);
+	const at = new Date(year, month - 1, day);
+	if (Number.isNaN(at.getTime())) return { title: date, date: "" };
+	const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+	const days = Math.round((midnight - at.getTime()) / DAY_MS);
+	const short = format_short_date(at, now);
+	if (days === 0) return { title: "today", date: short };
+	if (days === 1) return { title: "yesterday", date: short };
+	if (days > 1 && days < 7)
+		return { title: at.toLocaleDateString("en-GB", { weekday: "long" }).toLowerCase(), date: short };
+	return { title: short, date: "" };
+};
+
+function TimelineGroups(props: { groups: TimelineGroup[] }) {
 	const hasItems = () => props.groups.some((group) => group.items.length > 0);
+	const now = new Date();
 
 	return (
 		<Show when={hasItems()} fallback={<EmptyTimeline />}>
-			<div class="media-timeline-flat">
+			<div class="media-timeline">
 				<For each={props.groups}>
-					{(group) => (
-						<div data-testid="media-timeline-group" data-date={group.date} style={{ display: "contents" }}>
-							<For each={newest_first(group.items)}>{(item) => <TimelineEntry item={item} />}</For>
-						</div>
-					)}
+					{(group) => {
+						const heading = day_heading(group.date, now);
+						return (
+							<section data-testid="media-timeline-group" data-date={group.date} class="media-timeline-day">
+								<h2 class="media-timeline-day-title">
+									{heading.title}
+									<Show when={heading.date}>
+										<span class="media-timeline-day-date">{heading.date}</span>
+									</Show>
+								</h2>
+								<Timeline items={newest_first(group.items).map(event_item)} />
+							</section>
+						);
+					}}
 				</For>
 			</div>
 		</Show>
 	);
 }
 
-function EmptyTimeline() {
-	return (
-		<Empty
-			title="No timeline data yet"
-			description="Your timeline will populate once you connect platforms and run a sync."
-		>
-			<a href="/connections" class="btn btn-primary">
-				Connect Platforms
-			</a>
-			<p class="text-sm text-faint" style={{ "margin-top": "1rem" }}>
-				Data syncs automatically every 5 minutes.
-			</p>
-		</Empty>
-	);
-}
+const WEEK_MS = 7 * DAY_MS;
 
-type TimelineEntryProps = {
-	item: TimelineItem | CommitGroup;
+const when = (timestamp: string): JSX.Element => <time datetime={timestamp}>{format.relative(timestamp)}</time>;
+
+/** Inside a day group the date is already the heading: older entries show their time of day instead. */
+const at = (timestamp: string): JSX.Element => {
+	const age = Date.now() - new Date(timestamp).getTime();
+	const label = age < WEEK_MS ? format.relative(timestamp) : format.time(timestamp).toLowerCase();
+	return <time datetime={timestamp}>{label}</time>;
 };
 
-function TimelineEntry(props: TimelineEntryProps) {
+const external = (href: string, label: JSX.Element, extra = ""): JSX.Element => (
+	<a
+		href={href}
+		target="_blank"
+		rel="noopener noreferrer"
+		class={["media-timeline-link", extra].filter(Boolean).join(" ")}
+	>
+		{label}
+	</a>
+);
+
+const first_line = (message: string): string => {
+	const line = message.split("\n")[0] ?? "";
+	return line.length > 72 ? `${line.slice(0, 69)}...` : line;
+};
+
+function NestedCommits(props: { commits: { sha: string; message: string; url: string }[] }) {
 	return (
-		<Switch>
-			<Match when={props.item.type === "commit_group"}>
-				<CommitGroupRow group={props.item as CommitGroup} />
-			</Match>
-			<Match when={props.item.type === "pull_request"}>
-				<PullRequestRow item={props.item as TimelineItem} />
-			</Match>
-			<Match when={props.item.type === "commit"}>
-				<CommitRow item={props.item as TimelineItem} />
-			</Match>
-			<Match when={props.item.type === "post" && props.item.platform === "reddit"}>
-				<RedditPostRow item={props.item as TimelineItem} />
-			</Match>
-			<Match when={props.item.type === "comment" && props.item.platform === "reddit"}>
-				<RedditCommentRow item={props.item as TimelineItem} />
-			</Match>
-			<Match when={true}>
-				<GenericRow item={props.item as TimelineItem} />
-			</Match>
-		</Switch>
+		<ul class="media-timeline-commits">
+			<For each={props.commits}>
+				{(commit) => (
+					<li>
+						<code class="font-mono text-xs text-faint">{commit.sha.slice(0, 7)}</code>
+						{external(commit.url, first_line(commit.message), "truncate")}
+					</li>
+				)}
+			</For>
+		</ul>
 	);
 }
 
-function CommitGroupRow(props: { group: CommitGroup }) {
-	const [expanded, setExpanded] = createSignal(false);
-	const githubUsernames = useContext(GithubUsernamesContext);
-	const firstCommit = () => props.group.commits[0];
-	const shouldCollapse = () => props.group.commits.length > 8;
-	const displayRepo = () => stripOwnerPrefix(props.group.repo, githubUsernames);
+const commit_sha = (item: TimelineItem): string => (item.payload.type === "commit" ? item.payload.sha : "");
 
-	return (
-		<div class="media-timeline-row">
-			<div class="media-timeline-icon">
-				<GitCommit size={16} />
-			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs text-faint shrink-0" style={{ "white-space": "nowrap" }}>
-					{format.relative(firstCommit().timestamp)}
+/** One timeline entry → one library Timeline item (icon, title, meta, description, nested children). */
+const event_item = (entry: TimelineItem | CommitGroup): EventItem => {
+	if (entry.type === "commit_group") {
+		const latest = entry.commits[0]?.timestamp ?? entry.date;
+		return {
+			id: `${entry.repo}:${entry.branch}:${latest}`,
+			icon: <GitCommit aria-hidden />,
+			title: (
+				<span>
+					{entry.repo}
+					<span class="text-faint">:{entry.branch}</span>
 				</span>
-				<div class="row row-between items-start" style={{ gap: "1rem" }}>
-					<span class="inline-flex items-baseline">
-						<span class="text-muted font-medium">{displayRepo()}</span>
-						<Show when={props.group.branch}>
-							<span class="text-faint font-medium">{`:${props.group.branch}`}</span>
-						</Show>
-					</span>
-				</div>
-				<Show
-					when={shouldCollapse()}
-					fallback={
-						<div class="media-timeline-nested-list">
-							<For each={props.group.commits}>{(commit) => <NestedCommitRow commit={commit} />}</For>
-						</div>
-					}
-				>
-					<button
-						class="inline-flex text-xs text-faint"
-						style={{
-							background: "none",
-							border: "none",
-							padding: "0",
-							font: "inherit",
-							cursor: "pointer",
-							gap: "0.25rem",
-						}}
-						onClick={() => setExpanded(!expanded())}
-					>
-						<Show when={expanded()} fallback={<ChevronRight size={16} />}>
-							<ChevronDown size={16} />
-						</Show>
-						<span>{props.group.commits.length} commits</span>
-					</button>
-					<Show when={expanded()}>
-						<div class="media-timeline-nested-list">
-							<For each={props.group.commits}>{(commit) => <NestedCommitRow commit={commit} />}</For>
-						</div>
-					</Show>
-				</Show>
-			</div>
-		</div>
-	);
-}
+			),
+			meta: at(latest),
+			description: entry.commits.length > OPEN_LIMIT ? `${String(entry.commits.length)} commits` : undefined,
+			children: (
+				<NestedCommits
+					commits={entry.commits.map((commit) => ({ sha: commit_sha(commit), message: commit.title, url: commit.url }))}
+				/>
+			),
+			defaultExpanded: entry.commits.length <= OPEN_LIMIT,
+		};
+	}
 
-function NestedCommitRow(props: { commit: TimelineItem }) {
-	const payload = () => props.commit.payload as { sha?: string };
+	const payload = entry.payload;
 
-	return (
-		<div class="row items-baseline" style={{ padding: "0.125rem 0.5rem", "font-size": "0.8125rem" }}>
-			<code class="text-xs text-faint font-mono shrink-0">{payload().sha?.slice(0, 7)}</code>
-			<Show when={props.commit.url} fallback={<span class="text-muted truncate">{props.commit.title}</span>}>
-				<a href={props.commit.url} target="_blank" rel="noopener noreferrer" class="text-muted truncate">
-					{props.commit.title}
-				</a>
-			</Show>
-		</div>
-	);
-}
-
-function PullRequestRow(props: { item: TimelineItem }) {
-	const [expanded, setExpanded] = createSignal(false);
-	const githubUsernames = useContext(GithubUsernamesContext);
-	const payload = () => props.item.payload as PullRequestPayload;
-	const commits = () => payload().commits;
-	const hasCommits = () => commits().length > 0;
-	const displayRepo = () => stripOwnerPrefix(payload().repo, githubUsernames);
-
-	const stateClass = () => {
-		switch (payload().state) {
-			case "merged":
-				return "media-timeline-state-merged";
-			case "open":
-				return "media-timeline-state-open";
-			case "closed":
-				return "media-timeline-state-closed";
-			default:
-				return "";
-		}
-	};
-
-	return (
-		<div class="media-timeline-row">
-			<div class="media-timeline-icon media-timeline-icon-pr">
-				<GitPullRequest size={16} />
-			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<div class="row row-sm items-center text-xs" style={{ gap: "0.375rem" }}>
-					<span class="text-faint shrink-0" style={{ "white-space": "nowrap" }}>
-						{format.relative(props.item.timestamp)}
-					</span>
-					<span class="text-faint">·</span>
-					<span class={`media-timeline-state ${stateClass()}`}>{payload().state}</span>
-				</div>
-				<div class="row row-between items-start" style={{ gap: "1rem" }}>
-					<div class="row items-center flex-wrap min-w-0">
-						<Show when={props.item.url} fallback={<span class="text-muted font-medium">{props.item.title}</span>}>
-							<a href={props.item.url} target="_blank" rel="noopener noreferrer" class="text-muted font-medium">
-								{props.item.title}
-							</a>
-						</Show>
-					</div>
-				</div>
-				<div class="row items-baseline text-xs text-faint">
-					<span>{displayRepo()}</span>
-					<span>·</span>
-					<span>#{payload().number}</span>
-					<span>·</span>
+	if (payload.type === "pull_request") {
+		const commits = payload.commits;
+		return {
+			id: entry.id,
+			icon: <GitPullRequest aria-hidden />,
+			title: (
+				<span class="media-timeline-title">
+					<span>{entry.title}</span>
+					<StatusBadge kind="pr" value={payload.state} size="sm" />
+				</span>
+			),
+			meta: at(entry.timestamp),
+			description: (
+				<span class="media-timeline-detail">
+					{external(entry.url, `${payload.repo} #${String(payload.number)}`)}
 					<span class="font-mono">
-						{payload().head_ref} → {payload().base_ref}
+						{payload.head_ref} → {payload.base_ref}
 					</span>
-				</div>
-				<Show when={hasCommits()}>
-					<Show
-						when={commits().length > 8}
-						fallback={
-							<div class="media-timeline-nested-list">
-								<For each={commits()}>{(commit) => <PRCommitRow commit={commit} />}</For>
-							</div>
-						}
-					>
-						<button
-							class="inline-flex text-xs text-faint"
-							style={{
-								background: "none",
-								border: "none",
-								padding: "0",
-								font: "inherit",
-								cursor: "pointer",
-								gap: "0.25rem",
-							}}
-							onClick={() => setExpanded(!expanded())}
-						>
-							<Show when={expanded()} fallback={<ChevronRight size={16} />}>
-								<ChevronDown size={16} />
-							</Show>
-							<span>{commits().length} commits</span>
-						</button>
-						<Show when={expanded()}>
-							<div class="media-timeline-nested-list">
-								<For each={commits()}>{(commit) => <PRCommitRow commit={commit} />}</For>
-							</div>
-						</Show>
-					</Show>
-				</Show>
-			</div>
-		</div>
-	);
-}
-
-function PRCommitRow(props: { commit: PRCommit }) {
-	const truncatedMessage = () => {
-		const firstLine = props.commit.message.split("\n")[0] ?? "";
-		return firstLine.length > 72 ? `${firstLine.slice(0, 69)}...` : firstLine;
-	};
-
-	return (
-		<div class="row items-baseline" style={{ padding: "0.125rem 0.5rem", "font-size": "0.8125rem" }}>
-			<code class="text-xs text-faint font-mono shrink-0">{props.commit.sha.slice(0, 7)}</code>
-			<Show when={props.commit.url} fallback={<span class="text-muted truncate">{truncatedMessage()}</span>}>
-				<a href={props.commit.url} target="_blank" rel="noopener noreferrer" class="text-muted truncate">
-					{truncatedMessage()}
-				</a>
-			</Show>
-		</div>
-	);
-}
-
-function CommitRow(props: { item: TimelineItem }) {
-	const githubUsernames = useContext(GithubUsernamesContext);
-	const payload = () => props.item.payload as { sha?: string; repo?: string };
-	const displayRepo = () => {
-		const repo = payload().repo;
-		return repo ? stripOwnerPrefix(repo, githubUsernames) : undefined;
-	};
-
-	return (
-		<div class="media-timeline-row">
-			<div class="media-timeline-icon">
-				<GitCommit size={16} />
-			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<div class="row row-between items-start" style={{ gap: "1rem" }}>
-					<div class="row items-center min-w-0">
-						<code class="text-xs text-faint font-mono shrink-0">{payload().sha?.slice(0, 7)}</code>
-						<Show when={props.item.url} fallback={<span class="text-muted truncate">{props.item.title}</span>}>
-							<a href={props.item.url} target="_blank" rel="noopener noreferrer" class="text-muted truncate">
-								{props.item.title}
-							</a>
-						</Show>
-					</div>
-					<span class="text-xs text-faint shrink-0" style={{ "white-space": "nowrap" }}>
-						{format.relative(props.item.timestamp)}
-					</span>
-				</div>
-				<Show when={displayRepo()}>
-					<span class="text-xs text-faint">{displayRepo()}</span>
-				</Show>
-			</div>
-		</div>
-	);
-}
-
-function RedditPostRow(props: { item: TimelineItem }) {
-	const payload = () =>
-		props.item.payload as {
-			type: "post";
-			content: string;
-			subreddit?: string;
-			like_count?: number;
-			reply_count?: number;
-			has_media?: boolean;
-		};
-	const score = () => payload().like_count ?? 0;
-	const commentCount = () => payload().reply_count ?? 0;
-
-	return (
-		<div class="media-timeline-row">
-			<div class="media-timeline-icon media-timeline-icon-reddit">
-				<MessageSquareText size={16} />
-			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs text-faint" style={{ "white-space": "nowrap" }}>
-					{format.relative(props.item.timestamp)}
 				</span>
-				<div class="row items-start">
-					<Show when={props.item.url} fallback={<span class="text-muted font-medium">{props.item.title}</span>}>
-						<a href={props.item.url} target="_blank" rel="noopener noreferrer" class="text-muted font-medium">
-							{props.item.title}
-						</a>
-					</Show>
-				</div>
-				<div class="row items-center text-xs text-faint">
-					<Show when={payload().subreddit}>
-						<span>r/{payload().subreddit}</span>
-						<span>·</span>
-					</Show>
-					<span class="inline-flex items-center" style={{ gap: "0.25rem" }}>
-						<ArrowBigUp size={16} />
-						<span>{score()}</span>
-					</span>
-					<span>·</span>
-					<span>
-						{commentCount()} {commentCount() === 1 ? "comment" : "comments"}
-					</span>
-					<Show when={payload().has_media}>
-						<span>·</span>
-						<Badge variant="info">media</Badge>
-					</Show>
-				</div>
-			</div>
-		</div>
-	);
-}
-
-function RedditCommentRow(props: { item: TimelineItem }) {
-	const payload = () =>
-		props.item.payload as {
-			type: "comment";
-			content: string;
-			parent_title: string;
-			parent_url: string;
-			subreddit: string;
-			score: number;
-			is_op: boolean;
+			),
+			children: commits.length > 0 ? <NestedCommits commits={commits} /> : undefined,
+			defaultExpanded: commits.length <= OPEN_LIMIT,
 		};
+	}
 
-	// Check if content is long enough to need collapsing (roughly 4 lines worth)
-	const isLongContent = () => payload().content.length > 280 || payload().content.split("\n").length > 4;
+	if (payload.type === "commit") {
+		return {
+			id: entry.id,
+			icon: <GitCommit aria-hidden />,
+			title: external(entry.url, entry.title),
+			meta: at(entry.timestamp),
+			description: (
+				<span class="media-timeline-detail">
+					<code class="font-mono text-xs">{payload.sha.slice(0, 7)}</code>
+					<span>{payload.repo}</span>
+				</span>
+			),
+		};
+	}
 
-	const [expanded, setExpanded] = createSignal(false);
-
-	const CommentText = () => <span>{payload().content}</span>;
-
-	const ExpandLink = () => (
-		<div class="row row-sm items-center text-xs" style={{ gap: "0.375rem" }}>
-			<button
-				type="button"
-				class="reddit-expand-label"
-				onClick={() => setExpanded(!expanded())}
-				style={{ "margin-top": "-0.15rem" }}
-			>
-				{expanded() ? "show less" : "show more"}
-			</button>
-			<Show when={props.item.url}>
-				<span class="text-faint">·</span>
-				<a href={props.item.url} target="_blank" rel="noopener noreferrer" class="reddit-expand-label">
-					see comment
-				</a>
-			</Show>
-		</div>
-	);
-
-	return (
-		<div class="media-timeline-row">
-			<div class="media-timeline-icon media-timeline-icon-reddit-comment">
-				<Reply size={16} />
-			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<div class="row row-sm items-center text-xs" style={{ gap: "0.375rem" }}>
-					<span class="text-faint shrink-0" style={{ "white-space": "nowrap" }}>
-						{format.relative(props.item.timestamp)}
-					</span>
-					<Show when={payload().is_op}>
-						<Badge variant="accent">OP</Badge>
-					</Show>
-				</div>
-				<Show
-					when={isLongContent()}
-					fallback={
-						<>
-							<div class="reddit-comment-text">
-								<CommentText />
-							</div>
-							<Show when={props.item.url}>
-								<div class="row row-sm items-center text-xs" style={{ gap: "0.375rem" }}>
-									<a href={props.item.url} target="_blank" rel="noopener noreferrer" class="reddit-expand-label">
-										see comment
-									</a>
-								</div>
-							</Show>
-						</>
-					}
-				>
-					<div class={`reddit-comment-text ${expanded() ? "" : "reddit-comment-clamped"}`}>
-						<CommentText />
-					</div>
-					<ExpandLink />
-				</Show>
-				<div class="row items-center text-xs text-faint" style={{ "flex-wrap": "wrap" }}>
-					<span>r/{payload().subreddit}</span>
-					<span>·</span>
-					<span class="inline-flex items-center" style={{ gap: "0.25rem" }}>
-						<ArrowBigUp size={16} />
-						<span>{payload().score}</span>
-					</span>
-					<span>·</span>
-					<span>
-						on{" "}
-						<a
-							href={payload().parent_url}
-							target="_blank"
-							rel="noopener noreferrer"
-							class="text-faint truncate"
-							style={{ "max-width": "250px" }}
-						>
-							"{payload().parent_title}"
-						</a>
-					</span>
-				</div>
-			</div>
-		</div>
-	);
-}
-
-function GenericRow(props: { item: TimelineItem }) {
-	return (
-		<div class="media-timeline-row">
-			<div class="media-timeline-icon">
-				<div class="media-timeline-dot" />
-			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<div class="row row-between items-start" style={{ gap: "1rem" }}>
-					<div class="row items-center">
-						<Badge>{props.item.type}</Badge>
-						<Show when={props.item.url} fallback={<span>{props.item.title}</span>}>
-							<a href={props.item.url} target="_blank" rel="noopener noreferrer">
-								{props.item.title}
-							</a>
+	if (payload.type === "comment") {
+		return {
+			id: entry.id,
+			icon: <Reply class="media-icon-reddit" aria-hidden />,
+			title: <span>comment on {external(payload.parent_url, `“${payload.parent_title}”`)}</span>,
+			meta: at(entry.timestamp),
+			description: (
+				<div class="stack stack-sm">
+					<Clamp lines={4} showMoreText="show more" showLessText="show less">
+						<p class="media-timeline-quote">{payload.content}</p>
+					</Clamp>
+					<span class="media-timeline-detail">
+						<span>r/{payload.subreddit}</span>
+						<span class="row row-sm">
+							<ArrowBigUp size={14} aria-hidden />
+							{payload.score}
+						</span>
+						<Show when={payload.is_op}>
+							<Badge variant="accent" size="sm">
+								op
+							</Badge>
 						</Show>
-					</div>
-					<span class="text-xs text-faint shrink-0" style={{ "white-space": "nowrap" }}>
-						{format.relative(props.item.timestamp)}
+						{external(entry.url, "see comment")}
 					</span>
 				</div>
-			</div>
-		</div>
-	);
-}
+			),
+		};
+	}
+
+	if (payload.type === "post" && entry.platform === "reddit") {
+		return {
+			id: entry.id,
+			icon: <MessageSquareText class="media-icon-reddit" aria-hidden />,
+			title: external(entry.url, entry.title),
+			meta: at(entry.timestamp),
+			description: (
+				<span class="media-timeline-detail">
+					<Show when={payload.subreddit}>{(subreddit) => <span>r/{subreddit()}</span>}</Show>
+					<span class="row row-sm">
+						<ArrowBigUp size={14} aria-hidden />
+						{payload.like_count}
+					</span>
+					<span>
+						{payload.reply_count} {payload.reply_count === 1 ? "comment" : "comments"}
+					</span>
+					<Show when={payload.has_media}>
+						<Badge variant="info" size="sm">
+							media
+						</Badge>
+					</Show>
+				</span>
+			),
+		};
+	}
+
+	return {
+		id: entry.id,
+		icon: <Circle aria-hidden />,
+		title: external(entry.url, entry.title),
+		meta: at(entry.timestamp),
+		description: <Badge size="sm">{entry.type.replace("_", " ")}</Badge>,
+	};
+};
+
+const summary_title = (entry: TimelineItem | CommitGroup): string =>
+	entry.type === "commit_group"
+		? `${String(entry.commits.length)} ${entry.commits.length === 1 ? "commit" : "commits"} to ${entry.repo}`
+		: entry.title;
+
+const summary_time = (entry: TimelineItem | CommitGroup): string =>
+	entry.type === "commit_group" ? (entry.commits[0]?.timestamp ?? entry.date) : entry.timestamp;
+
+/** A one-line entry for the dashboard's lists: platform icon, title, relative time. */
+export const summary_item = (entry: TimelineItem | CommitGroup, index: number): EventItem => {
+	const platform = entry.type === "commit_group" ? "github" : entry.platform;
+	return {
+		id: `${String(index)}:${summary_time(entry)}`,
+		icon: (
+			<span class={`media-platform-tint platform-${platform}`}>
+				<PlatformIcon platform={platform} size={12} />
+			</span>
+		),
+		title: <span class="truncate">{summary_title(entry)}</span>,
+		meta: when(summary_time(entry)),
+	};
+};

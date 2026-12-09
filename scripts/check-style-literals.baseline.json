@@ -1,68 +1,28 @@
 {
-	"literals": {
-		"apps/blog/src/pages/index.astro:rgba(0, 0, 0, 0.15)": 1,
-		"apps/blog/src/pages/index.astro:oklch(0.18 0.01 285)": 1,
-		"apps/blog/src/pages/index.astro:#ff5f57": 1,
-		"apps/blog/src/pages/index.astro:#febc2e": 1,
-		"apps/blog/src/pages/index.astro:#28c840": 1,
-		"apps/blog/src/styles/global.css:rgba(0, 0, 0, 0.06)": 1,
-		"apps/main/src/main.css:oklch(from var(--border) 23% 0.017 h)": 1,
-		"apps/media/src/components/landing/timeline-preview.tsx:oklch(55% 0.15 230)": 1,
-		"apps/media/src/main.css:#8957e5": 1,
-		"apps/media/src/main.css:#3fb950": 1,
-		"apps/media/src/main.css:#f85149": 1,
-		"apps/media/src/main.css:#ff4500": 1
-	},
 	"style_attrs": {
-		"apps/blog/src/components/category/categories-page.tsx": 4,
-		"apps/blog/src/components/post/post-editor.tsx": 1,
-		"apps/blog/src/components/post/project-selector.tsx": 3,
-		"apps/blog/src/components/settings/devpad-connection.tsx": 2,
-		"apps/blog/src/components/settings/settings-page.tsx": 2,
-		"apps/blog/src/components/settings/token-form.tsx": 5,
-		"apps/blog/src/pages/categories/index.astro": 1,
-		"apps/blog/src/pages/index.astro": 23,
-		"apps/blog/src/pages/posts/[slug].astro": 3,
-		"apps/blog/src/pages/posts/[uuid]/versions.astro": 4,
-		"apps/blog/src/pages/posts/index.astro": 3,
-		"apps/blog/src/pages/posts/new.astro": 1,
-		"apps/main/src/components/LinkedCode.astro": 1,
-		"apps/main/src/components/solid/canvas/canvas-node.tsx": 2,
-		"apps/main/src/components/solid/canvas/canvas-surface.tsx": 1,
-		"apps/main/src/components/solid/loading-indicator.tsx": 2,
-		"apps/main/src/components/solid/milestones-manager.tsx": 11,
-		"apps/main/src/components/solid/pipelines/pipeline-dashboard.tsx": 1,
-		"apps/main/src/components/solid/review/checkpoints.tsx": 2,
-		"apps/main/src/components/solid/tag-editor.tsx": 1,
-		"apps/main/src/components/solid/task-quick-add.tsx": 6,
-		"apps/main/src/components/solid/update-diff.tsx": 12,
-		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id].astro": 2,
-		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id]/goal/[goal_id].astro": 6,
-		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id]/goal/new.astro": 3,
-		"apps/main/src/pages/project/[project_id]/milestone/new.astro": 2,
-		"apps/main/src/pages/todo/index.astro": 17,
-		"apps/media/src/components/landing/CTASection.astro": 2,
-		"apps/media/src/components/landing/FeaturesSection.astro": 1,
-		"apps/media/src/components/landing/HeroSection.astro": 2,
-		"apps/media/src/components/landing/TimelinePreviewSection.astro": 1,
-		"apps/media/src/components/landing/timeline-preview.tsx": 13,
-		"apps/media/src/components/solid/Dashboard/activity-chart.tsx": 1,
-		"apps/media/src/components/solid/Dashboard/dashboard.tsx": 2,
-		"apps/media/src/components/solid/Dashboard/platform-distribution.tsx": 1,
-		"apps/media/src/components/solid/PlatformSettings/git-hub-settings.tsx": 11,
-		"apps/media/src/components/solid/PlatformSettings/reddit-settings.tsx": 1,
-		"apps/media/src/components/solid/PlatformSettings/twitter-settings.tsx": 1,
-		"apps/media/src/components/solid/connection-actions.tsx": 1,
-		"apps/media/src/components/solid/platform-card.tsx": 3,
-		"apps/media/src/components/solid/platform-setup-form.tsx": 1,
-		"apps/media/src/components/solid/profile-editor.tsx": 1,
-		"apps/media/src/components/solid/profile-list.tsx": 9,
-		"apps/media/src/components/solid/reddit-credentials-form.tsx": 5,
-		"apps/media/src/components/solid/timeline-list.tsx": 32,
-		"apps/media/src/pages/connections/index.astro": 1,
-		"apps/media/src/pages/dashboard/index.astro": 1,
-		"apps/media/src/pages/timeline/index.astro": 1,
-		"packages/core/src/ui/devpad-logo.tsx": 2,
-		"packages/core/src/ui/island-boundary.tsx": 2
+		"apps/main/src/components/solid/canvas/canvas-node.tsx": {
+			"count": 2,
+			"why": "per-node world position and size from the dagre layout (left/top/width/height) plus culling (display), for the card and its detail overlay"
+		},
+		"apps/main/src/components/solid/canvas/canvas-surface.tsx": {
+			"count": 1,
+			"why": "the camera transform (translate/scale) and the --canvas-scale custom property, recomputed every frame"
+		},
+		"apps/main/src/components/solid/pipelines/pipeline-dashboard.tsx": {
+			"count": 1,
+			"why": "verdict bar segment width: flex-grow is the segment's run count"
+		},
+		"apps/main/src/components/solid/tag-editor.tsx": {
+			"count": 1,
+			"why": "data-driven tag colour: the user picks each tag's colour, and tag_style() sets --tag-bg/--tag-fg/--tag-border from the TAG_COLOURS palette"
+		},
+		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id]/goal/[goal_id].astro": {
+			"count": 1,
+			"why": "goal progress bar fill width is the completion percentage"
+		},
+		"packages/core/src/ui/devpad-logo.tsx": {
+			"count": 1,
+			"why": "logo box width/height come from the size prop"
+		}
 	}
 }

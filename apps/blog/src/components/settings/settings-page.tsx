@@ -1,7 +1,8 @@
 import IslandBoundary from "@/lib/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { AuthUser } from "@devpad/schema/bindings";
-import { Button } from "@f0rbit/ui";
+import { SettingRow } from "@devpad/core/ui";
+import { Banner, Button, Fieldset, KeyValue, type KeyValueItem, Spinner } from "@f0rbit/ui";
 import { type Component, createSignal, For, Show } from "solid-js";
 import { unwrap } from "@/lib/client";
 import { run_task } from "@/lib/run-task";
@@ -45,8 +46,15 @@ const integrations: IntegrationDisplay[] = [
 ];
 
 const handleIntegrationClick = (integration: IntegrationDisplay) => {
-	alert(`${integration.name} integration coming soon!`);
+	alert(`${integration.name} publishing isn't available yet.`);
 };
+
+const profileItems = (userData: User): KeyValueItem[] => [
+	{ label: "username", value: userData.username ?? userData.name },
+	{ label: "email", value: userData.email ?? "not set" },
+	{ label: "user id", value: userData.id, mono: true },
+	...(userData.created_at ? [{ label: "created", value: date.format(userData.created_at) }] : []),
+];
 
 const SettingsPageContent: Component<SettingsPageProps> = (props) => {
 	const [user] = createSignal<User | null>(props.initialUser ?? null);
@@ -63,7 +71,7 @@ const SettingsPageContent: Component<SettingsPageProps> = (props) => {
 			setTokens(data.tokens);
 		} catch (error) {
 			console.error("[settings] token fetch failed:", error);
-			setTokensError("Failed to fetch tokens");
+			setTokensError("The token list didn't load.");
 		} finally {
 			setTokensLoading(false);
 		}
@@ -82,7 +90,7 @@ const SettingsPageContent: Component<SettingsPageProps> = (props) => {
 			refetchTokens();
 		} catch (error) {
 			console.error("[settings] token update failed:", error);
-			setTokensError("Failed to update token");
+			setTokensError("The token wasn't updated.");
 		}
 	};
 
@@ -93,7 +101,7 @@ const SettingsPageContent: Component<SettingsPageProps> = (props) => {
 			refetchTokens();
 		} catch (error) {
 			console.error("[settings] token delete failed:", error);
-			setTokensError("Failed to delete token");
+			setTokensError("The token wasn't deleted.");
 		}
 	};
 
@@ -104,134 +112,72 @@ const SettingsPageContent: Component<SettingsPageProps> = (props) => {
 	};
 
 	return (
-		<div class="stack" style={{ gap: "24px" }}>
-			<section class="settings-section">
-				<h3 class="settings-section__title">Profile</h3>
-				<div class="settings-section__content">
-					<Show when={user()} keyed fallback={<p class="text-muted text-sm">Not signed in</p>}>
-						{(userData) => (
-							<>
-								<div class="profile-row">
-									<span class="profile-row__label">Username</span>
-									<span class="profile-row__value">{userData.username ?? userData.name}</span>
-								</div>
-								<div class="profile-row">
-									<span class="profile-row__label">Email</span>
-									<span class="profile-row__value">{userData.email ?? "Not set"}</span>
-								</div>
-								<div class="profile-row">
-									<span class="profile-row__label">User ID</span>
-									<span class="profile-row__value font-mono text-sm">{userData.id}</span>
-								</div>
-								<Show when={userData.created_at} keyed>
-									{(createdAt) => (
-										<div class="profile-row">
-											<span class="profile-row__label">Created</span>
-											<span class="profile-row__value">{date.format(createdAt)}</span>
-										</div>
-									)}
-								</Show>
-								<div class="profile-note">
-									<p class="text-sm text-muted">Profile is managed by DevPad.</p>
-									<a href="https://devpad.tools/settings" target="_blank" rel="noopener noreferrer" class="text-sm">
-										Go to DevPad Settings →
-									</a>
-								</div>
-							</>
-						)}
-					</Show>
-				</div>
-			</section>
+		<div class="stack stack-lg">
+			<Fieldset legend="profile" description="managed by devpad">
+				<Show when={user()} keyed fallback={<p class="text-sm text-muted">Not signed in.</p>}>
+					{(userData) => <KeyValue bare items={profileItems(userData)} />}
+				</Show>
+				<a href="https://devpad.tools/settings" target="_blank" rel="noopener noreferrer" class="text-sm">
+					devpad settings →
+				</a>
+			</Fieldset>
 
-			<section class="settings-section">
-				<h3 class="settings-section__title">Integrations</h3>
-				<div class="settings-section__content">
+			<Fieldset legend="integrations">
+				<div>
 					<For each={integrations}>
 						{(integration) => (
-							<div class="integration-row">
-								<span class="integration-row__name">{integration.name}</span>
-								<Show
-									when={integration.connected}
-									fallback={
-										<>
-											<span class="integration-row__status text-muted">Not connected</span>
-											<Button
-												variant="secondary"
-												onClick={() => {
-													handleIntegrationClick(integration);
-												}}
-											>
-												Connect
-											</Button>
-										</>
-									}
+							<SettingRow
+								label={integration.name}
+								description={integration.connected ? `@${integration.username ?? ""}` : "not connected"}
+							>
+								<Button
+									variant="secondary"
+									size="sm"
+									onClick={() => {
+										handleIntegrationClick(integration);
+									}}
 								>
-									<span class="integration-row__status">
-										<span class="integration-connected">✓</span> @{integration.username}
-									</span>
-									<Button
-										variant="secondary"
-										onClick={() => {
-											handleIntegrationClick(integration);
-										}}
-									>
-										Disconnect
-									</Button>
-								</Show>
-							</div>
+									{integration.connected ? "disconnect" : "connect"}
+								</Button>
+							</SettingRow>
 						)}
 					</For>
 				</div>
-			</section>
+			</Fieldset>
 
-			<section class="settings-section">
-				<h3 class="settings-section__title">DevPad Integration</h3>
-				<div class="settings-section__content">
-					<DevpadConnection />
+			<Fieldset legend="devpad">
+				<DevpadConnection />
+			</Fieldset>
+
+			<Fieldset legend="api tokens" count={tokens().length}>
+				<Show when={tokensError()}>
+					{(message) => (
+						<Banner tone="error" title="couldn't change tokens">
+							{message()}
+						</Banner>
+					)}
+				</Show>
+
+				<Show when={tokensLoading()}>
+					<Spinner size="sm" />
+				</Show>
+
+				<TokenList
+					tokens={tokens()}
+					onToggle={(id, enabled) => {
+						run_task(handleToggle(id, enabled), { component: "settings-page", action: "toggle" });
+					}}
+					onDelete={(id) => {
+						run_task(handleDelete(id), { component: "settings-page", action: "delete" });
+					}}
+				/>
+
+				<div class="row">
+					<Button variant="primary" onClick={() => setShowModal(true)}>
+						create token
+					</Button>
 				</div>
-			</section>
-
-			<section class="settings-section">
-				<h3 class="settings-section__title">API Tokens</h3>
-				<div class="settings-section__content">
-					<Show when={tokensError()}>
-						<div
-							style={{
-								padding: "0.5rem 0.75rem",
-								background: "var(--error-bg)",
-								border: "1px solid var(--error-border)",
-								"border-radius": "4px",
-							}}
-						>
-							<p class="text-sm">{tokensError()}</p>
-						</div>
-					</Show>
-
-					<Show when={tokensLoading()}>
-						<p class="text-muted text-sm">Loading tokens...</p>
-					</Show>
-
-					<Show when={tokens()} keyed>
-						{(tokenList) => (
-							<TokenList
-								tokens={tokenList}
-								onToggle={(id, enabled) => {
-									run_task(handleToggle(id, enabled), { component: "settings-page", action: "toggle" });
-								}}
-								onDelete={(id) => {
-									run_task(handleDelete(id), { component: "settings-page", action: "delete" });
-								}}
-							/>
-						)}
-					</Show>
-
-					<div class="settings-section__actions">
-						<Button variant="primary" onClick={() => setShowModal(true)}>
-							+ Create Token
-						</Button>
-					</div>
-				</div>
-			</section>
+			</Fieldset>
 
 			<TokenForm isOpen={showModal()} onSubmit={handleCreate} onClose={() => setShowModal(false)} />
 		</div>

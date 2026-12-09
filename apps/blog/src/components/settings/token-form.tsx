@@ -1,4 +1,16 @@
-import { Button, Input, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, Textarea } from "@f0rbit/ui";
+import {
+	Banner,
+	Button,
+	CodeBlock,
+	FormField,
+	Input,
+	Modal,
+	ModalBody,
+	ModalFooter,
+	ModalHeader,
+	ModalTitle,
+	Textarea,
+} from "@f0rbit/ui";
 import { type Component, createSignal, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { form } from "../../lib/form-utils";
@@ -41,106 +53,82 @@ const TokenForm: Component<TokenFormProps> = (props) => {
 		if (result) setGeneratedKey(result.key);
 	};
 
-	const copyToClipboard = async () => {
-		const key = generatedKey();
-		if (key) {
-			await navigator.clipboard.writeText(key);
-		}
+	const submit = (e: Event) => {
+		run_task(handleSubmit(e), { component: "token-form", action: "submit" });
 	};
 
 	return (
 		<Modal open={props.isOpen} onClose={handleClose}>
 			<ModalHeader>
-				<ModalTitle>New API Token</ModalTitle>
+				<ModalTitle>new api token</ModalTitle>
 			</ModalHeader>
 			<Show
-				when={!generatedKey()}
+				when={generatedKey()}
+				keyed
 				fallback={
 					<>
 						<ModalBody>
-							<div class="modal-form">
-								<div
-									style={{
-										padding: "0.5rem 0.75rem",
-										background: "var(--success-bg)",
-										border: "1px solid var(--success-border)",
-										"border-radius": "4px",
-									}}
-								>
-									<p class="text-sm font-medium">Token created successfully!</p>
-								</div>
-								<div class="form-row">
-									<label>API Key (copy now - shown only once)</label>
-									<div class="row" style={{ gap: "8px" }}>
-										<input type="text" value={generatedKey() ?? ""} readonly class="font-mono" style={{ flex: 1 }} />
-										<Button
-											variant="secondary"
-											onClick={() => {
-												run_task(copyToClipboard(), { component: "token-form", action: "copy" });
-											}}
-										>
-											Copy
-										</Button>
-									</div>
-								</div>
-								<p class="text-xs text-muted">
-									This key will not be shown again. Please copy it now and store it securely.
-								</p>
-							</div>
+							<form id="token-form" class="stack" onSubmit={submit}>
+								<Show when={formState.error()}>
+									<Banner tone="error" title="couldn't create the token">
+										{formState.error()}
+									</Banner>
+								</Show>
+								<FormField label="name" id="token-name" required>
+									<Input
+										id="token-name"
+										value={name()}
+										onInput={(e) => setName(e.currentTarget.value)}
+										placeholder="e.g. forbit.dev reader"
+										disabled={formState.submitting()}
+									/>
+								</FormField>
+								<FormField label="note" id="token-note" description="optional">
+									<Textarea
+										id="token-note"
+										value={note()}
+										onInput={(e) => setNote(e.currentTarget.value)}
+										placeholder="what is this token for?"
+										rows={3}
+										disabled={formState.submitting()}
+									/>
+								</FormField>
+							</form>
 						</ModalBody>
 						<ModalFooter>
-							<Button variant="primary" onClick={handleClose}>
-								Done
+							<Button variant="secondary" onClick={handleClose} disabled={formState.submitting()}>
+								cancel
+							</Button>
+							<Button
+								type="submit"
+								form="token-form"
+								variant="primary"
+								loading={formState.submitting()}
+								disabled={formState.submitting() || !name().trim()}
+							>
+								create token
 							</Button>
 						</ModalFooter>
 					</>
 				}
 			>
-				<ModalBody>
-					<form
-						onSubmit={(e) => {
-							run_task(handleSubmit(e), { component: "token-form", action: "submit" });
-						}}
-						class="modal-form"
-					>
-						<Show when={formState.error()}>
-							<div
-								style={{
-									padding: "0.5rem 0.75rem",
-									background: "var(--error-bg)",
-									border: "1px solid var(--error-border)",
-									"border-radius": "4px",
-								}}
-							>
-								<p class="text-sm">{formState.error()}</p>
+				{(key) => (
+					<>
+						<ModalBody>
+							<div class="stack">
+								<Banner tone="success" title="token created">
+									Copy it now: it won't be shown again.
+								</Banner>
+								<CodeBlock language="api key" code={key} />
 							</div>
-						</Show>
-						<div class="form-row">
-							<label for="token-name">
-								Name <span style={{ color: "var(--error-fg)" }}>*</span>
-							</label>
-							<Input value={name()} onInput={setName} placeholder="Token name" disabled={formState.submitting()} />
-						</div>
-						<div class="form-row">
-							<label for="token-note">Note (optional)</label>
-							<Textarea
-								value={note()}
-								onInput={setNote}
-								placeholder="What is this token for?"
-								rows={3}
-								disabled={formState.submitting()}
-							/>
-						</div>
-					</form>
-				</ModalBody>
-				<ModalFooter>
-					<Button variant="secondary" onClick={handleClose} disabled={formState.submitting()}>
-						Cancel
-					</Button>
-					<Button type="submit" variant="primary" disabled={formState.submitting() || !name().trim()}>
-						{formState.submitting() ? "Creating..." : "Create Token"}
-					</Button>
-				</ModalFooter>
+						</ModalBody>
+						<ModalFooter>
+							<Button variant="primary" onClick={handleClose}>
+								done
+							</Button>
+						</ModalFooter>
+					</>
+				)}
 			</Show>
 		</Modal>
 	);

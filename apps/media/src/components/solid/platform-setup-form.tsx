@@ -1,4 +1,5 @@
-import { FormField, Input } from "@f0rbit/ui";
+import { ErrorDisplay } from "@devpad/core/ui";
+import { Button, FormField, Input } from "@f0rbit/ui";
 import { createSignal, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
@@ -24,25 +25,25 @@ type ManualSetupPlatform = "bluesky" | "youtube" | "devpad";
 
 const PLATFORM_CONFIG: Record<ManualSetupPlatform, PlatformConfig> = {
 	bluesky: {
-		tokenLabel: "App Password",
+		tokenLabel: "app password",
 		tokenPlaceholder: "xxxx-xxxx-xxxx-xxxx",
-		usernameLabel: "Handle",
+		usernameLabel: "handle",
 		usernamePlaceholder: "user.bsky.social",
 		helpText: "Create an app password in Settings > App Passwords",
 	},
 	youtube: {
-		tokenLabel: "API Key",
+		tokenLabel: "API key",
 		tokenPlaceholder: "AIzaSy...",
-		usernameLabel: "Channel ID",
+		usernameLabel: "channel id",
 		usernamePlaceholder: "UC...",
 		helpText: "Get an API key from console.developers.google.com",
 	},
 	devpad: {
-		tokenLabel: "API Token",
+		tokenLabel: "API token",
 		tokenPlaceholder: "dp_...",
-		usernameLabel: "Username",
+		usernameLabel: "username",
 		usernamePlaceholder: "your-username",
-		helpText: "Generate a token in your Devpad settings",
+		helpText: "Generate a token in your devpad settings",
 	},
 };
 
@@ -81,7 +82,7 @@ export default function PlatformSetupForm(props: Props) {
 			onSubmit={(e) => {
 				run_task(handleSubmit(e), { component: "platform-setup-form", action: "submit" });
 			}}
-			class="setup-form"
+			class="platform-card-setup stack"
 		>
 			<FormField label={config().tokenLabel} id="platform-token" required>
 				<Input
@@ -100,14 +101,12 @@ export default function PlatformSetupForm(props: Props) {
 					placeholder={config().usernamePlaceholder}
 				/>
 			</FormField>
-			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--error-fg)" }}>
-					{error()}
-				</p>
-			</Show>
-			<button type="submit" disabled={submitting() || !token()}>
-				{submitting() ? "Connecting..." : `Connect ${format.platform(props.platform)}`}
-			</button>
+			<Show when={error()}>{(message) => <ErrorDisplay class="text-sm" message={message()} />}</Show>
+			<div class="row row-end">
+				<Button variant="secondary" type="submit" loading={submitting()} disabled={submitting() || !token()}>
+					{`connect ${format.platform(props.platform)}`}
+				</Button>
+			</div>
 		</form>
 	);
 }

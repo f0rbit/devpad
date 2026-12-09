@@ -1,5 +1,6 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
+import { Breadcrumb, PageHeader } from "@f0rbit/ui";
 import PostEditor from "@/components/post/post-editor";
 import AppLayout from "@/layouts/app-layout.astro";
 
@@ -41,32 +42,12 @@ if (projResult.ok) {
 }
 ---
 
-<AppLayout title="New Post">
+<AppLayout title="new post">
 	<section class="stack">
-		<header>
-			<h1 class="page-title row">
-				<a href="/posts" title="Back to posts" class="back-arrow">
-					<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 1.1rem; height: 1.1rem"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
-				</a>
-				New Post
-			</h1>
-		</header>
+		<PageHeader title="new post">
+			<Breadcrumb slot="breadcrumb" items={[{ label: "posts", href: "/posts" }, { label: "new post" }]} />
+		</PageHeader>
 
-		<div id="editor-container">
-			<PostEditor client:load categories={categories} projects={projects} initialProjectIds={initialProjectIds} />
-		</div>
+		<PostEditor client:load categories={categories} projects={projects} initialProjectIds={initialProjectIds} />
 	</section>
 </AppLayout>
-
-<style>
-	.back-arrow {
-		display: flex;
-		align-items: center;
-		color: var(--fg-faint);
-	}
-	.back-arrow:hover {
-		color: var(--accent);
-	}
-</style>
-
-

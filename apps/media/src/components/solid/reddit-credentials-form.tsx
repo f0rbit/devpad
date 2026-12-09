@@ -1,3 +1,4 @@
+import { ErrorDisplay } from "@devpad/core/ui";
 import { Button, FormField, Input } from "@f0rbit/ui";
 import { createSignal, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
@@ -51,26 +52,13 @@ export default function RedditCredentialsForm(props: RedditCredentialsFormProps)
 
 	return (
 		<div>
-			<p class="text-faint text-sm">Reddit requires you to create your own app for API access.</p>
-			<button
-				type="button"
-				class="text-sm"
-				style={{
-					background: "none",
-					border: "none",
-					padding: "0",
-					font: "inherit",
-					cursor: "pointer",
-					color: "var(--accent)",
-					"text-decoration": "underline",
-				}}
-				onClick={() => setShowHelp(!showHelp())}
-			>
-				{showHelp() ? "Hide instructions" : "How to get credentials"}
+			<p class="text-subtle text-sm">Reddit requires you to create your own app for API access.</p>
+			<button type="button" class="media-link-button text-sm" onClick={() => setShowHelp(!showHelp())}>
+				{showHelp() ? "hide instructions" : "how to get credentials"}
 			</button>
 
 			<Show when={showHelp()}>
-				<ol class="text-sm text-faint" style={{ "padding-left": "1.25rem", margin: "0.5rem 0" }}>
+				<ol class="media-steps text-sm text-subtle">
 					<li>
 						Go to{" "}
 						<a href="https://www.reddit.com/prefs/apps" target="_blank" rel="noopener noreferrer">
@@ -90,10 +78,9 @@ export default function RedditCredentialsForm(props: RedditCredentialsFormProps)
 				onSubmit={(e) => {
 					run_task(handleSubmit(e), { component: "reddit-credentials-form", action: "submit" });
 				}}
-				class="stack stack-sm"
-				style={{ gap: "12px", "margin-top": "12px" }}
+				class="stack media-form"
 			>
-				<FormField label="Your Reddit Username" id="reddit-username">
+				<FormField label="your Reddit username" id="reddit-username">
 					<Input
 						id="reddit-username"
 						value={redditUsername()}
@@ -103,7 +90,7 @@ export default function RedditCredentialsForm(props: RedditCredentialsFormProps)
 					/>
 				</FormField>
 
-				<FormField label="Client ID" id="client-id">
+				<FormField label="client id" id="client-id">
 					<Input
 						id="client-id"
 						value={clientId()}
@@ -113,26 +100,24 @@ export default function RedditCredentialsForm(props: RedditCredentialsFormProps)
 					/>
 				</FormField>
 
-				<FormField label="Client Secret" id="client-secret">
+				<FormField label="client secret" id="client-secret">
 					<Input
 						id="client-secret"
 						type="password"
 						value={clientSecret()}
 						onInput={(e) => setClientSecret(e.currentTarget.value)}
-						placeholder="Enter your client secret"
+						placeholder="enter your client secret"
 						disabled={submitting()}
 					/>
 				</FormField>
 
-				<Show when={error()}>
-					<p class="text-sm" style={{ color: "var(--error-fg)" }}>
-						{error()}
-					</p>
-				</Show>
+				<Show when={error()}>{(message) => <ErrorDisplay class="text-sm" message={message()} />}</Show>
 
-				<Button variant="secondary" type="submit" loading={submitting()} style={{ "margin-top": "4px" }}>
-					Connect Reddit
-				</Button>
+				<div class="row row-end">
+					<Button variant="secondary" type="submit" loading={submitting()}>
+						connect Reddit
+					</Button>
+				</div>
 			</form>
 		</div>
 	);

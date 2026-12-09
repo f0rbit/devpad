@@ -1,133 +1,88 @@
-import { Checkbox, Collapsible } from "@f0rbit/ui";
+import { AsyncState, error_of, SettingRow } from "@devpad/core/ui";
+import { Toggle } from "@f0rbit/ui";
 import { createResource, createSignal, For, Show } from "solid-js";
-import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
-import { AsyncState, error_of } from "@devpad/core/ui";
-import { useSettings } from "./use-settings";
+import { SettingToggle, SettingsGroup } from "./setting-toggle";
+import { type SettingsProps, type SettingValue, use_connection_settings } from "./use-settings";
 
-type RedditSettingsData = {
-	hidden_subreddits?: string[];
-	hide_comments?: boolean;
-	hide_nsfw?: boolean;
+const DEFAULTS = { hide_comments: false, hide_nsfw: true, hidden_subreddits: [] };
+
+const HIDDEN = "hidden_subreddits";
+
+const toggled = (current: SettingValue, subreddit: string): string[] => {
+	const hidden = Array.isArray(current) ? current : [];
+	return hidden.includes(subreddit) ? hidden.filter((name) => name !== subreddit) : [...hidden, subreddit];
 };
 
-type Props = {
-	accountId: string;
-	settings: RedditSettingsData | null;
-	onUpdate: () => void;
-};
-
-export default function RedditSettings(props: Props) {
-	const { updateSetting } = useSettings(props.accountId, props.onUpdate);
-	const [subredditUpdating, setSubredditUpdating] = createSignal<string | null>(null);
+export default function RedditSettings(props: SettingsProps) {
+	const settings = use_connection_settings(props, DEFAULTS, "reddit-settings");
 
 	const [subreddits] = createResource(async () => {
 		const result = await getClient().media.connections.subreddits(props.accountId);
-		if (!result.ok) return [];
+		if (!result.ok) throw new Error(result.error.message);
 		return result.value;
 	});
 
-	const hiddenSubreddits = () => new Set(props.settings?.hidden_subreddits ?? []);
-	const hideComments = () => props.settings?.hide_comments ?? false;
-	const hideNsfw = () => props.settings?.hide_nsfw ?? true;
-
-	const toggleSubreddit = async (subreddit: string) => {
-		setSubredditUpdating(subreddit);
-		const hidden = new Set(hiddenSubreddits());
-
-		if (hidden.has(subreddit)) {
-			hidden.delete(subreddit);
-		} else {
-			hidden.add(subreddit);
-		}
-
-		await updateSetting<RedditSettingsData>("hidden_subreddits", Array.from(hidden), props.settings);
-		setSubredditUpdating(null);
-	};
-
-	const toggleHideComments = () => {
-		run_task(updateSetting<RedditSettingsData>("hide_comments", !hideComments(), props.settings), {
-			component: "reddit-settings",
-		});
-	};
-
-	const toggleHideNsfw = () => {
-		run_task(updateSetting<RedditSettingsData>("hide_nsfw", !hideNsfw(), props.settings), {
-			component: "reddit-settings",
-		});
-	};
-
-	const visibleCount = () => {
-		const allSubreddits = subreddits() ?? [];
-		const hidden = hiddenSubreddits();
-		return allSubreddits.filter((s: string) => !hidden.has(s)).length;
-	};
-
-	const triggerContent = (
-		<>
-			<span class="settings-title text-subtle text-sm font-medium">Reddit Settings</span>
-			<Show when={subreddits()?.length} keyed>
-				{(count) => (
-					<span class="text-faint text-xs">
-						({visibleCount()}/{count} subreddits visible)
-					</span>
-				)}
-			</Show>
-		</>
-	);
+	// The list is one setting, so only the row last toggled shows the spinner while it saves.
+	const [last, setLast] = createSignal<string | null>(null);
+	const hidden = () => new Set(settings.list(HIDDEN));
+	const shownCount = (all: string[]) => all.filter((name) => !hidden().has(name)).length;
 
 	return (
-		<Collapsible trigger={triggerContent}>
-			<div class="settings-content">
-				<div class="filter-toggles">
-					<Checkbox checked={hideComments()} onChange={toggleHideComments} label="Hide comments (show posts only)" />
-					<Checkbox checked={hideNsfw()} onChange={toggleHideNsfw} label="Hide NSFW content" />
-				</div>
+		<>
+			<SettingsGroup title="what this account shows">
+				<SettingToggle settings={settings} name="hide_comments" label="hide comments" description="Show posts only." />
+				<SettingToggle settings={settings} name="hide_nsfw" label="hide nsfw content" />
+			</SettingsGroup>
 
-				<div class="stack stack-sm">
-					<h6 class="text-subtle text-xs font-medium" style={{ "margin-top": "8px" }}>
-						Subreddit Visibility
-					</h6>
-					<AsyncState
-						loading={subreddits.loading}
-						error={error_of(subreddits)}
-						data={subreddits()}
-						loadingFallback={<p class="text-faint text-sm">Loading subreddits...</p>}
-						errorPrefix="Failed to load subreddits"
+			<AsyncState
+				loading={subreddits.loading}
+				error={error_of(subreddits)}
+				data={subreddits()}
+				loadingFallback={<p class="text-faint text-sm">loading subreddits…</p>}
+				errorPrefix="couldn't load subreddits"
+			>
+				{(all) => (
+					<SettingsGroup
+						title={
+							all.length > 0 ? `subreddits · ${String(shownCount(all))} of ${String(all.length)} shown` : "subreddits"
+						}
 					>
-						{(subredditList) => (
-							<Show
-								when={subredditList.length > 0}
-								fallback={<p class="text-faint text-sm">No subreddits found yet. Refresh to fetch data.</p>}
-							>
-								<div class="repo-list">
-									<For each={subredditList}>
-										{(subreddit) => {
-											const isHidden = () => hiddenSubreddits().has(subreddit);
-											const isUpdating = () => subredditUpdating() === subreddit;
-											return (
-												<div class={`repo-item ${isHidden() ? "repo-hidden" : ""}`}>
-													<Checkbox
-														checked={!isHidden()}
-														onChange={() => {
-															run_task(toggleSubreddit(subreddit), { component: "reddit-settings" });
-														}}
-														disabled={isUpdating()}
-														label={`r/${subreddit}`}
-													/>
-													<Show when={isHidden()}>
-														<span class="text-faint text-xs">(hidden)</span>
-													</Show>
-												</div>
-											);
-										}}
-									</For>
-								</div>
+						<Show
+							when={all.length > 0}
+							fallback={<p class="text-faint text-sm">No subreddits yet. Refresh to fetch them.</p>}
+						>
+							<Show when={settings.error(HIDDEN)}>
+								{(message) => (
+									<p class="resource-error text-xs" role="alert">
+										couldn't save, reverted · {message()}
+									</p>
+								)}
 							</Show>
-						)}
-					</AsyncState>
-				</div>
-			</div>
-		</Collapsible>
+							<div class="platform-settings-scroll">
+								<For each={all}>
+									{(subreddit) => (
+										<SettingRow
+											label={<span class="text-sm">r/{subreddit}</span>}
+											pending={settings.pending(HIDDEN) && last() === subreddit}
+										>
+											<Toggle
+												size="sm"
+												aria-label={`show r/${subreddit}`}
+												checked={!hidden().has(subreddit)}
+												onChange={() => {
+													setLast(subreddit);
+													settings.update(HIDDEN, (current) => toggled(current, subreddit));
+												}}
+											/>
+										</SettingRow>
+									)}
+								</For>
+							</div>
+						</Show>
+					</SettingsGroup>
+				)}
+			</AsyncState>
+		</>
 	);
 }

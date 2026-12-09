@@ -1,5 +1,5 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
-import { Button, MultiSelect, type MultiSelectOption } from "@f0rbit/ui";
+import { Button, MultiSelect, type MultiSelectOption, Tooltip } from "@f0rbit/ui";
 import { createResource, createSignal, For, Show } from "solid-js";
 import { unwrap } from "@/lib/client";
 import { run_task } from "@/lib/run-task";
@@ -23,6 +23,26 @@ const fetchProjects = async (): Promise<Project[]> => {
 	if (!result.ok) return [];
 	return result.value;
 };
+
+const IconRefresh = () => (
+	<svg
+		xmlns="http://www.w3.org/2000/svg"
+		width={16}
+		height={16}
+		viewBox="0 0 24 24"
+		fill="none"
+		stroke="currentColor"
+		stroke-width="2"
+		stroke-linecap="round"
+		stroke-linejoin="round"
+		aria-hidden="true"
+	>
+		<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+		<path d="M21 3v5h-5" />
+		<path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+		<path d="M8 16H3v5" />
+	</svg>
+);
 
 const ProjectSelector = (props: ProjectSelectorProps) => {
 	const [fetchTrigger, setFetchTrigger] = createSignal(0);
@@ -67,38 +87,42 @@ const ProjectSelector = (props: ProjectSelectorProps) => {
 	};
 
 	return (
-		<div style={{ display: "flex", "flex-direction": "column", gap: "4px" }}>
+		<div class="stack stack-sm">
 			<div class="row">
 				<MultiSelect
+					class="text-sm"
 					options={options()}
 					value={props.selectedIds}
 					onChange={props.onChange}
-					placeholder="No projects linked"
-					addLabel="Add Project"
-					doneLabel="Done"
-					emptyMessage="No more projects to add"
+					placeholder="no projects linked"
+					addLabel="add project"
+					doneLabel="done"
+					emptyMessage="no more projects to add"
 				/>
-				<Button
-					variant="ghost"
-					size="sm"
-					onClick={() => {
-						run_task(handleRefresh(), { component: "project-selector", action: "refresh" });
-					}}
-					disabled={refreshing()}
-					label="Refresh projects from DevPad"
-				>
-					{refreshing() ? "..." : "↻"}
-				</Button>
+				<Tooltip content="refresh projects">
+					<Button
+						variant="ghost"
+						size="sm"
+						icon
+						label="refresh projects"
+						loading={refreshing()}
+						onClick={() => {
+							run_task(handleRefresh(), { component: "project-selector", action: "refresh" });
+						}}
+					>
+						<IconRefresh />
+					</Button>
+				</Tooltip>
 			</div>
 			<Show when={selectedProjects().length > 0}>
-				<div style={{ display: "flex", "flex-wrap": "wrap", gap: "6px", "padding-left": "2px" }}>
+				<div class="cluster">
 					<For each={selectedProjects()}>
 						{(p) => (
 							<a
 								href={`https://devpad.tools/project/${p.name}`}
 								target="_blank"
 								rel="noopener noreferrer"
-								style={{ "font-size": "0.75rem", color: "var(--fg-faint)", "text-decoration": "none" }}
+								class="text-xs text-faint"
 							>
 								{p.name} ↗
 							</a>

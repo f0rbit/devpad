@@ -1,6 +1,6 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
-import { Button } from "@f0rbit/ui";
+import { Banner, Breadcrumb, PageHeader } from "@f0rbit/ui";
 import PostEditor from "@/components/post/post-editor";
 import AppLayout from "@/layouts/app-layout.astro";
 
@@ -64,20 +64,14 @@ const projectMap: Record<string, string> = Object.fromEntries(projects.map(p => 
 const projectName = (id: string): string => projectMap[id] ?? id;
 ---
 
-<AppLayout title="Edit Post">
+<AppLayout title="edit post">
 	<section class="stack">
-		<header>
-			<h1 class="page-title row">
-				<a href="/posts" title="Back to posts" class="back-arrow">
-					<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 1.1rem; height: 1.1rem"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
-				</a>
-				Edit Post
-			</h1>
-			{post && <Button type="button" id="save-btn" variant="primary" disabled>Update</Button>}
-		</header>
+		<PageHeader title="edit post">
+			<Breadcrumb slot="breadcrumb" items={[{ label: "posts", href: "/posts" }, { label: post?.title ?? slug ?? "post" }]} />
+		</PageHeader>
 
-		{post && post.project_ids && post.project_ids.length > 0 && (
-			<div class="post-project-links">
+		{post && post.project_ids.length > 0 && (
+			<div class="cluster">
 				{post.project_ids.map(id => (
 					<a href={`https://devpad.tools/project/${projectName(id)}`} class="post-project-pill" target="_blank" rel="noopener noreferrer">
 						{projectName(id)}
@@ -86,117 +80,10 @@ const projectName = (id: string): string => projectMap[id] ?? id;
 			</div>
 		)}
 
-		{error ? (
-		<div style="padding: 0.5rem 0.75rem; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: 4px">{error}</div>
-	) : post ? (
-		<div id="editor-container" data-uuid={post.uuid}>
-			<PostEditor client:load post={post} categories={categories} projects={projects} onFormReady={() => {}} />
-		</div>
-	) : (
-		<div style="padding: 0.5rem 0.75rem; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: 4px">Post not found</div>
+		{post ? (
+			<PostEditor client:load post={post} categories={categories} projects={projects} />
+		) : (
+			<Banner tone="error" title="post not found">{error ?? "This post doesn't exist, or it isn't yours."}</Banner>
 		)}
 	</section>
 </AppLayout>
-
-<style>
-	.back-arrow {
-		display: flex;
-		align-items: center;
-		color: var(--fg-faint);
-	}
-	.back-arrow:hover {
-		color: var(--accent);
-	}
-</style>
-
-<script is:inline define:vars={{ API_BASE: "/api/v1/blog" }}>
-	// Define postEditorReady BEFORE DOMContentLoaded to avoid race condition
-	// PostEditor will call this when it's ready
-	var postEditorState = {
-		getFormData: null,
-		saveBtn: null,
-		uuid: null
-	};
-
-	window.postEditorReady = function(getFormData) {
-		postEditorState.getFormData = getFormData;
-		// If DOM is already ready, enable button immediately
-		if (postEditorState.saveBtn) {
-			postEditorState.saveBtn.disabled = false;
-		}
-	};
-
-	var handleSave = function(uuid, data) {
-		return fetch(API_BASE + "/posts/" + uuid, {
-			method: "PUT",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				slug: data.slug,
-				title: data.title,
-				content: data.content,
-				description: data.description,
-				format: data.format,
-				category: data.category,
-				tags: data.tags,
-				project_ids: data.project_ids,
-				publish_at: data.publish_at ? data.publish_at.toISOString() : null,
-			}),
-		}).then(function(response) {
-			if (!response.ok) {
-				return response.json().catch(function() { return { message: "Unknown error" }; }).then(function(error) {
-					throw new Error(error.message || "Failed to update post");
-				});
-			}
-			return response.json();
-		}).then(function(post) {
-			if (post.slug !== data.slug) {
-				window.location.href = "/posts/" + post.slug;
-			}
-		});
-	};
-
-	document.addEventListener("DOMContentLoaded", function() {
-		var saveBtn = document.getElementById("save-btn");
-		var container = document.getElementById("editor-container");
-		if (!saveBtn || !container) return;
-
-		var uuid = container.dataset.uuid;
-		if (!uuid) return;
-
-		postEditorState.saveBtn = saveBtn;
-		postEditorState.uuid = uuid;
-
-		// If PostEditor already called postEditorReady, enable button now
-		if (postEditorState.getFormData) {
-			saveBtn.disabled = false;
-		}
-
-		saveBtn.addEventListener("click", function() {
-			if (!postEditorState.getFormData) return;
-
-			var data = postEditorState.getFormData();
-			if (!data.title.trim()) {
-				alert("Title is required");
-				return;
-			}
-			if (!data.slug.trim()) {
-				alert("Slug is required");
-				return;
-			}
-
-			saveBtn.disabled = true;
-			saveBtn.textContent = "Saving...";
-
-			handleSave(uuid, data)
-				.then(function() {
-					saveBtn.textContent = "Update";
-					saveBtn.disabled = false;
-				})
-				.catch(function(e) {
-					alert(e.message || "Failed to save");
-					saveBtn.textContent = "Update";
-					saveBtn.disabled = false;
-				});
-		});
-	});
-</script>

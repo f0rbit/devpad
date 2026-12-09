@@ -68,17 +68,7 @@ export default function IslandBoundary(props: IslandBoundaryProps) {
 			fallback={(error, reset) => {
 				report_island_error(props, error);
 				return (
-					<div
-						data-testid="island-error"
-						role="alert"
-						class="stack stack-sm"
-						style={{
-							padding: "0.6rem 0.9rem",
-							border: "1px solid var(--error-border)",
-							background: "var(--error-bg, var(--bg-alt))",
-							"border-radius": "var(--radius, 4px)",
-						}}
-					>
+					<div data-testid="island-error" role="alert" class="stack stack-sm island-error">
 						<span class="text-sm">
 							This section failed to render — {error instanceof Error ? error.message : String(error)}
 						</span>
@@ -87,15 +77,7 @@ export default function IslandBoundary(props: IslandBoundaryProps) {
 							onClick={() => {
 								reset();
 							}}
-							class="text-sm"
-							style={{
-								color: "var(--accent)",
-								background: "none",
-								border: "none",
-								padding: 0,
-								cursor: "pointer",
-								"text-align": "left",
-							}}
+							class="text-sm island-error-retry"
 						>
 							retry
 						</button>

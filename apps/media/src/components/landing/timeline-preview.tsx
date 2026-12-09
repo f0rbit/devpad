@@ -66,11 +66,9 @@ function CommitGroupRow(props: { item: MockTimelineItem }) {
 			<div class="media-timeline-icon">
 				<GitCommit size={16} />
 			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs text-faint shrink-0" style={{ "white-space": "nowrap" }}>
-					{props.item.timestamp}
-				</span>
-				<div class="row row-between items-start" style={{ gap: "1rem" }}>
+			<div class="stack media-timeline-body">
+				<span class="text-xs text-faint shrink-0 media-timeline-time">{props.item.timestamp}</span>
+				<div class="row row-between items-start media-timeline-head">
 					<span class="inline-flex items-baseline">
 						<span class="text-muted font-medium">{props.item.repo}</span>
 						<span class="text-faint font-medium">{`:${props.item.branch ?? ""}`}</span>
@@ -79,7 +77,7 @@ function CommitGroupRow(props: { item: MockTimelineItem }) {
 				<div class="media-timeline-nested-list">
 					<For each={props.item.commits}>
 						{(commit) => (
-							<div class="row items-baseline" style={{ padding: "0.125rem 0.5rem", "font-size": "0.8125rem" }}>
+							<div class="row items-baseline media-timeline-commit">
 								<code class="text-xs text-faint font-mono shrink-0">{commit.sha}</code>
 								<span class="text-muted truncate">{commit.message}</span>
 							</div>
@@ -97,17 +95,15 @@ function RedditPostRow(props: { item: MockTimelineItem }) {
 			<div class="media-timeline-icon media-timeline-icon-reddit">
 				<MessageSquareText size={16} />
 			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs text-faint" style={{ "white-space": "nowrap" }}>
-					{props.item.timestamp}
-				</span>
+			<div class="stack media-timeline-body">
+				<span class="text-xs text-faint media-timeline-time">{props.item.timestamp}</span>
 				<div class="row items-start">
 					<span class="text-muted font-medium">{props.item.title}</span>
 				</div>
 				<div class="row items-center text-xs text-faint">
 					<span>r/{props.item.subreddit}</span>
 					<span>·</span>
-					<span class="inline-flex items-center" style={{ gap: "0.25rem" }}>
+					<span class="inline-flex items-center media-timeline-score">
 						<ArrowBigUp size={12} />
 						<span>{props.item.score}</span>
 					</span>
@@ -122,13 +118,11 @@ function RedditPostRow(props: { item: MockTimelineItem }) {
 function TweetRow(props: { item: MockTimelineItem }) {
 	return (
 		<div class="media-timeline-row">
-			<div class="media-timeline-icon" style={{ color: "var(--fg)" }}>
+			<div class="media-timeline-icon media-timeline-icon-fg">
 				<PlatformIcon platform="twitter" size={16} />
 			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs text-faint" style={{ "white-space": "nowrap" }}>
-					{props.item.timestamp}
-				</span>
+			<div class="stack media-timeline-body">
+				<span class="text-xs text-faint media-timeline-time">{props.item.timestamp}</span>
 				<span class="text-muted">{props.item.content}</span>
 			</div>
 		</div>
@@ -138,13 +132,11 @@ function TweetRow(props: { item: MockTimelineItem }) {
 function BlueskyPostRow(props: { item: MockTimelineItem }) {
 	return (
 		<div class="media-timeline-row">
-			<div class="media-timeline-icon" style={{ color: "oklch(55% 0.15 230)" }}>
+			<div class="media-timeline-icon media-timeline-icon-bluesky">
 				<PlatformIcon platform="bluesky" size={16} />
 			</div>
-			<div class="stack stack-sm" style={{ gap: "0.25rem", flex: 1, "min-width": 0 }}>
-				<span class="text-xs text-faint" style={{ "white-space": "nowrap" }}>
-					{props.item.timestamp}
-				</span>
+			<div class="stack media-timeline-body">
+				<span class="text-xs text-faint media-timeline-time">{props.item.timestamp}</span>
 				<span class="text-muted">{props.item.content}</span>
 			</div>
 		</div>

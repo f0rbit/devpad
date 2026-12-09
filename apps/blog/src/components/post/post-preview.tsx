@@ -17,7 +17,7 @@ const PostPreview = (props: Props) => {
 			const rendered = await markdown.render(props.content);
 			setHtml(rendered);
 		} else {
-			setHtml(`<p><em>Asciidoc preview not yet supported</em></p><pre>${escapeHtml(props.content)}</pre>`);
+			setHtml(`<p><em>asciidoc preview isn't supported yet</em></p><pre>${escapeHtml(props.content)}</pre>`);
 		}
 		setLoading(false);
 	});

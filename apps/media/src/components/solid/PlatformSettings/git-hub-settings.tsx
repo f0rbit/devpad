@@ -1,11 +1,12 @@
-import { Badge, Button, Checkbox, Collapsible, FormField, Input, Toggle } from "@f0rbit/ui";
-import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { err, ok, type Result } from "@f0rbit/corpus";
+import { Badge, Banner, Button, Checkbox, Collapsible, FormField, Input, Toggle } from "@f0rbit/ui";
+import { createSignal, For, onMount, Show } from "solid-js";
 import IslandBoundary from "@/lib/island-boundary";
 import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
 import { format } from "@/utils/formatters";
 import type { ProfileRepoVisibility, SetRepoVisibilityInput } from "@/utils/types";
-import { ErrorDisplay, Loading } from "@devpad/core/ui";
+import { ErrorDisplay, format_short_date, Loading, SettingRow, use_optimistic } from "@devpad/core/ui";
 
 type Props = {
 	profileId: string;
@@ -17,7 +18,6 @@ type Change = Pick<SetRepoVisibilityInput, "visible" | "commits" | "pull_request
 type RepoMap = Partial<Record<string, ProfileRepoVisibility>>;
 
 const FILTER_THRESHOLD = 10;
-const MOBILE_QUERY = "(max-width: 639px)";
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
@@ -36,6 +36,13 @@ const apply_change = (repo: ProfileRepoVisibility, change: Change): ProfileRepoV
 	},
 });
 
+/** The rule write a projected repo stands for — the exact `set_repo` input the panel always sent. */
+const change_of = (repo: ProfileRepoVisibility): Change => ({
+	visible: repo.visible,
+	commits: repo.commits.enabled,
+	pull_requests: repo.pull_requests.enabled,
+});
+
 const toggle_visible = (repo: ProfileRepoVisibility): Change =>
 	repo.visible
 		? { visible: false, commits: false, pull_requests: false }
@@ -52,10 +59,8 @@ const plural = (count: number, one: string, many: string): string => `${String(c
 
 const short_push_date = (iso: string): string => {
 	const pushed = new Date(iso);
-	const now = new Date();
-	if (now.getTime() - pushed.getTime() < WEEK_MS) return format.relative(iso);
-	const same_year = pushed.getFullYear() === now.getFullYear();
-	return pushed.toLocaleDateString("en", { month: "short", day: "numeric", year: same_year ? undefined : "numeric" });
+	if (Date.now() - pushed.getTime() < WEEK_MS) return format.relative(iso);
+	return format_short_date(pushed);
 };
 
 const matches = (full_name: string, query: string): boolean =>
@@ -77,12 +82,24 @@ function GitHubVisibilityPanel(props: Props) {
 	const [placedShown, setPlacedShown] = createSignal<ReadonlySet<string>>(new Set());
 	const [loading, setLoading] = createSignal(true);
 	const [loadError, setLoadError] = createSignal<string | null>(null);
-	const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set());
-	const [rowErrors, setRowErrors] = createSignal<Readonly<Record<string, string>>>({});
 	const [query, setQuery] = createSignal("");
 	const [hiddenOpen, setHiddenOpen] = createSignal(false);
 	const [highlighted, setHighlighted] = createSignal<string | null>(null);
-	const [mobile, setMobile] = createSignal(false);
+
+	/** Writes the repo's rule, then re-reads the listing for the server's exact counts. */
+	const write = async (
+		full_name: string,
+		next: ProfileRepoVisibility,
+	): Promise<Result<ProfileRepoVisibility, string>> => {
+		const client = getClient().media.profiles.visibility;
+		const result = await client.set_repo(props.profileId, { repo: full_name, ...change_of(next) });
+		if (!result.ok) return err(result.error.message);
+		const listing = await client.get(props.profileId);
+		if (!listing.ok) return ok(next);
+		return ok(listing.value.repos.find((repo) => repo.full_name === full_name) ?? next);
+	};
+
+	const repos = use_optimistic<string, ProfileRepoVisibility, string>((full_name) => byName()[full_name], write);
 
 	const load = async () => {
 		setLoading(true);
@@ -93,85 +110,30 @@ function GitHubVisibilityPanel(props: Props) {
 			setLoadError(result.error.message);
 			return;
 		}
-		const repos = result.value.repos;
-		setByName(Object.fromEntries(repos.map((repo) => [repo.full_name, repo])));
-		setOrder(repos.map((repo) => repo.full_name));
-		setPlacedShown(new Set(repos.filter((repo) => repo.visible).map((repo) => repo.full_name)));
+		const listed = result.value.repos;
+		setByName(Object.fromEntries(listed.map((repo) => [repo.full_name, repo])));
+		setOrder(listed.map((repo) => repo.full_name));
+		setPlacedShown(new Set(listed.filter((repo) => repo.visible).map((repo) => repo.full_name)));
+		repos.sync();
 	};
 
 	const reload = () => {
 		run_task(load(), { component: "git-hub-settings", action: "load" });
 	};
 
-	onMount(() => {
-		reload();
-		const media = window.matchMedia(MOBILE_QUERY);
-		setMobile(media.matches);
-		const on_change = (event: MediaQueryListEvent) => {
-			setMobile(event.matches);
-		};
-		media.addEventListener("change", on_change);
-		onCleanup(() => {
-			media.removeEventListener("change", on_change);
-		});
-	});
+	onMount(reload);
 
-	const repoOf = (full_name: string): ProfileRepoVisibility | undefined => byName()[full_name];
 	const allRepos = (): ProfileRepoVisibility[] =>
 		order().flatMap((full_name) => {
-			const repo = repoOf(full_name);
+			const repo = repos.value(full_name);
 			return repo ? [repo] : [];
 		});
 
-	const replaceRepo = (next: ProfileRepoVisibility) => {
-		setByName((current) => ({ ...current, [next.full_name]: next }));
-	};
-
-	const setPendingFor = (full_name: string, on: boolean) => {
-		setPending((current) => {
-			const next = new Set(current);
-			if (on) next.add(full_name);
-			else next.delete(full_name);
-			return next;
-		});
-	};
-
-	const setRowError = (full_name: string, message: string | null) => {
-		setRowErrors((current) => {
-			const { [full_name]: _previous, ...rest } = current;
-			return message === null ? rest : { ...rest, [full_name]: message };
-		});
-	};
-
-	const save = async (previous: ProfileRepoVisibility, change: Change) => {
-		const full_name = previous.full_name;
-		replaceRepo(apply_change(previous, change));
-		setPendingFor(full_name, true);
-		setRowError(full_name, null);
-
-		const result = await getClient().media.profiles.visibility.set_repo(props.profileId, {
-			repo: full_name,
-			...change,
-		});
-
-		if (!result.ok) {
-			replaceRepo(previous);
-			setPendingFor(full_name, false);
-			setRowError(full_name, `Couldn't save — ${result.error.message}`);
-			return;
-		}
-
-		const listing = await getClient().media.profiles.visibility.get(props.profileId);
-		setPendingFor(full_name, false);
-		if (!listing.ok) return;
-		const fresh = listing.value.repos.find((repo) => repo.full_name === full_name);
-		if (fresh) replaceRepo(fresh);
-	};
-
 	const change = (full_name: string, next: (repo: ProfileRepoVisibility) => Change) => {
-		const repo = repoOf(full_name);
-		if (!repo) return;
-		run_task(save(repo, next(repo)), { component: "git-hub-settings", action: "set-repo" });
+		run_task(
+			repos.run(full_name, (repo) => apply_change(repo, next(repo))),
+			{ component: "git-hub-settings", action: "set-repo" },
+		);
 	};
 
 	const jumpTo = (full_name: string) => {
@@ -182,7 +144,7 @@ function GitHubVisibilityPanel(props: Props) {
 			const row = document.querySelector(`[data-testid="media-visibility-row"][data-repo="${CSS.escape(full_name)}"]`);
 			if (!(row instanceof HTMLElement)) return;
 			row.scrollIntoView({ block: "nearest", behavior: "smooth" });
-			row.querySelector("input")?.focus({ preventScroll: true });
+			row.querySelector<HTMLInputElement>('input[role="switch"]')?.focus({ preventScroll: true });
 		});
 	};
 
@@ -191,17 +153,15 @@ function GitHubVisibilityPanel(props: Props) {
 	const shownNames = () => order().filter((name) => placedShown().has(name) && matches(name, query()));
 	const hiddenNames = () => order().filter((name) => !placedShown().has(name) && matches(name, query()));
 	const previewHref = () => `/timeline?profile=${encodeURIComponent(props.profileSlug)}`;
-	const listStyle = () => (mobile() ? { "max-height": "none" } : { "max-height": "480px" });
 
 	const row = (full_name: string) => (
-		<Show when={repoOf(full_name)}>
+		<Show when={repos.value(full_name)}>
 			{(repo) => (
 				<RepoRow
 					repo={repo()}
-					pending={pending().has(full_name)}
-					error={rowErrors()[full_name] ?? null}
+					pending={repos.pending(full_name)}
+					error={repos.error(full_name) ?? null}
 					highlighted={highlighted() === full_name}
-					mobile={mobile()}
 					onToggleVisible={() => {
 						change(full_name, toggle_visible);
 					}}
@@ -218,33 +178,36 @@ function GitHubVisibilityPanel(props: Props) {
 			<Collapsible
 				trigger={
 					<span class="row row-sm">
-						<span class="settings-title">What this profile shows</span>
+						<span class="platform-settings-title">what this profile shows</span>
 						<Show when={order().length > 0}>
-							<span class="text-muted text-xs">
+							<span class="text-faint text-xs">
 								{visibleCount()} of {plural(order().length, "repo", "repos")} shown
 							</span>
 						</Show>
 					</span>
 				}
 			>
-				<div class="settings-content stack stack-sm" style={mobile() ? { "padding-left": "0" } : {}}>
-					<div class="row row-between" style={{ "flex-wrap": "wrap" }}>
-						<p class="text-muted text-sm">New repositories are hidden until you include them.</p>
+				<div class="media-visibility-body stack stack-sm">
+					<div class="row row-between media-wrap">
+						<p class="text-subtle text-sm">New repositories are hidden until you include them.</p>
 						<a href={previewHref()} class="text-sm">
-							Preview what this profile publishes →
+							preview what this profile publishes →
 						</a>
 					</div>
 
 					<Show when={privateShown().length > 0}>
-						<div data-testid="media-visibility-private-warning" class="row row-sm" style={{ "flex-wrap": "wrap" }}>
-							<Badge variant="warning">Private repos shown on forbit.dev:</Badge>
+						<Banner
+							data-testid="media-visibility-private-warning"
+							tone="warning"
+							size="compact"
+							title="private repos shown on forbit.dev"
+						>
 							<For each={privateShown()}>
 								{(repo, index) => (
 									<span class="text-sm">
 										<button
 											type="button"
-											class="font-mono text-sm interactive-color"
-											style={{ background: "none", border: "none", padding: "0", cursor: "pointer", color: "inherit" }}
+											class="media-link-button font-mono text-sm"
 											onClick={() => {
 												jumpTo(repo.full_name);
 											}}
@@ -255,19 +218,19 @@ function GitHubVisibilityPanel(props: Props) {
 									</span>
 								)}
 							</For>
-						</div>
+						</Banner>
 					</Show>
 
 					<Show when={loading()}>
-						<Loading size="sm" message="Loading repositories..." />
+						<Loading size="sm" message="loading repositories…" />
 					</Show>
 
 					<Show when={!loading() && loadError()}>
 						{(message) => (
-							<div class="row row-sm" style={{ "flex-wrap": "wrap" }}>
-								<ErrorDisplay prefix="Failed to load repositories" message={message()} />
+							<div class="row row-sm media-wrap">
+								<ErrorDisplay prefix="couldn't load repositories" message={message()} />
 								<Button variant="secondary" size="sm" onClick={reload}>
-									Retry
+									retry
 								</Button>
 							</div>
 						)}
@@ -277,13 +240,13 @@ function GitHubVisibilityPanel(props: Props) {
 						<Show
 							when={order().length > 0}
 							fallback={
-								<p class="text-muted text-sm">
+								<p class="text-subtle text-sm">
 									No repositories synced yet. Use the refresh button at the top of this card to fetch them.
 								</p>
 							}
 						>
 							<Show when={order().length > FILTER_THRESHOLD}>
-								<FormField label="Filter repositories" id="media-visibility-filter">
+								<FormField label="filter repositories" id="media-visibility-filter">
 									<Input
 										id="media-visibility-filter"
 										type="search"
@@ -295,12 +258,12 @@ function GitHubVisibilityPanel(props: Props) {
 							</Show>
 
 							<div class="stack stack-sm">
-								<h6 class="text-muted font-medium text-sm">Shown ({shownNames().length})</h6>
+								<h4 class="platform-settings-subtitle">shown ({shownNames().length})</h4>
 								<Show
 									when={shownNames().length > 0}
 									fallback={<p class="text-faint text-sm">Nothing shown — include a repository below.</p>}
 								>
-									<div class="repo-list" style={listStyle()}>
+									<div class="media-repo-list">
 										<For each={shownNames()}>{row}</For>
 									</div>
 								</Show>
@@ -310,9 +273,9 @@ function GitHubVisibilityPanel(props: Props) {
 								<Collapsible
 									open={hiddenOpen() || query() !== ""}
 									onOpenChange={setHiddenOpen}
-									trigger={<span class="text-muted font-medium text-sm">Hidden ({hiddenNames().length})</span>}
+									trigger={<span class="platform-settings-subtitle">hidden ({hiddenNames().length})</span>}
 								>
-									<div class="repo-list" style={listStyle()}>
+									<div class="media-repo-list">
 										<For each={hiddenNames()}>{row}</For>
 									</div>
 								</Collapsible>
@@ -330,7 +293,6 @@ type RepoRowProps = {
 	pending: boolean;
 	error: string | null;
 	highlighted: boolean;
-	mobile: boolean;
 	onToggleVisible: () => void;
 	onToggleType: (type: "commits" | "pull_requests") => void;
 };
@@ -338,66 +300,63 @@ type RepoRowProps = {
 function RepoRow(props: RepoRowProps) {
 	const commits = () => props.repo.commits;
 	const prs = () => props.repo.pull_requests;
+	const pushed = () => (props.repo.pushed_at ? `pushed ${short_push_date(props.repo.pushed_at)}` : null);
+	const totals = () => `${plural(commits().total, "commit", "commits")} · ${plural(prs().total, "PR", "PRs")}`;
 
 	return (
 		<div
 			data-testid="media-visibility-row"
 			data-repo={props.repo.full_name}
-			class="stack stack-sm"
-			style={{
-				padding: "6px 4px",
-				"border-radius": "4px",
-				outline: props.highlighted ? "1px solid var(--accent)" : "none",
-			}}
+			data-highlighted={props.highlighted ? "true" : undefined}
+			class="media-repo-row"
 		>
-			<div class="row row-between" style={{ "flex-wrap": "wrap" }}>
-				<div class="row row-sm">
-					<Toggle
-						size="sm"
-						checked={props.repo.visible}
-						disabled={props.pending}
-						label={props.repo.full_name}
-						onChange={props.onToggleVisible}
-					/>
-					<Show when={props.repo.is_private}>
-						<Badge variant={props.repo.visible ? "warning" : "default"}>private</Badge>
-					</Show>
-				</div>
-				<Show when={props.repo.pushed_at}>
-					{(pushed_at) => <span class="text-faint text-xs">pushed {short_push_date(pushed_at())}</span>}
-				</Show>
-			</div>
-			<Show
-				when={props.repo.visible}
-				fallback={
-					<p class="text-faint text-xs" style={{ "padding-left": props.mobile ? "1rem" : "2.5rem" }}>
-						{plural(commits().total, "commit", "commits")} · {plural(prs().total, "PR", "PRs")}
-					</p>
+			<SettingRow
+				label={
+					<span class="row row-sm media-wrap">
+						<span class="text-sm">{props.repo.full_name}</span>
+						<Show when={props.repo.is_private}>
+							<Badge variant={props.repo.visible ? "warning" : "default"} size="sm">
+								{props.repo.visible ? "private · shown" : "private"}
+							</Badge>
+						</Show>
+					</span>
 				}
+				description={
+					<span class="text-faint text-xs">
+						{[props.repo.visible ? null : totals(), pushed()].filter(Boolean).join(" · ")}
+					</span>
+				}
+				pending={props.pending}
+				error={<Show when={props.error}>{(message) => <>couldn't save, reverted · {message()}</>}</Show>}
 			>
-				<div
-					class={props.mobile ? "row row-sm" : "row row-lg"}
-					style={{ "padding-left": props.mobile ? "1rem" : "2.5rem", "flex-wrap": "wrap" }}
-				>
-					<Checkbox
-						checked={commits().enabled}
-						disabled={props.pending}
-						label={`${String(commits().visible)} of ${plural(commits().total, "commit", "commits")}`}
-						onChange={() => {
-							props.onToggleType("commits");
-						}}
-					/>
-					<Checkbox
-						checked={prs().enabled}
-						disabled={props.pending}
-						label={`${String(prs().visible)} of ${plural(prs().total, "PR", "PRs")}`}
-						onChange={() => {
-							props.onToggleType("pull_requests");
-						}}
-					/>
-				</div>
-			</Show>
-			<Show when={props.error}>{(message) => <ErrorDisplay class="text-xs" message={message()} />}</Show>
+				<Show when={props.repo.visible}>
+					<span class="row row-sm media-wrap media-repo-types">
+						<Checkbox
+							checked={commits().enabled}
+							disabled={props.pending}
+							label={`${String(commits().visible)} of ${plural(commits().total, "commit", "commits")}`}
+							onChange={() => {
+								props.onToggleType("commits");
+							}}
+						/>
+						<Checkbox
+							checked={prs().enabled}
+							disabled={props.pending}
+							label={`${String(prs().visible)} of ${plural(prs().total, "PR", "PRs")}`}
+							onChange={() => {
+								props.onToggleType("pull_requests");
+							}}
+						/>
+					</span>
+				</Show>
+				<Toggle
+					size="sm"
+					aria-label={`show ${props.repo.full_name}`}
+					checked={props.repo.visible}
+					disabled={props.pending}
+					onChange={props.onToggleVisible}
+				/>
+			</SettingRow>
 		</div>
 	);
 }

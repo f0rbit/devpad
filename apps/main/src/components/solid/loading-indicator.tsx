@@ -9,8 +9,8 @@ export function LoadingIndicator({ state, idle }: { state: Accessor<LoadingState
 	return (
 		<>
 			{state() === "loading" && <Loader class="animate-spin" />}
-			{state() === "success" && <Check style={{ color: "var(--success-fg)" }} />}
-			{state() === "error" && <X style={{ color: "var(--error-fg)" }} />}
+			{state() === "success" && <Check class="text-success" />}
+			{state() === "error" && <X class="text-error" />}
 			{state() !== "loading" && state() !== "success" && state() !== "error" && idle}
 		</>
 	);

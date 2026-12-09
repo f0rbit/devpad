@@ -1,5 +1,5 @@
 import IslandBoundary from "@/lib/island-boundary";
-import { Empty } from "@f0rbit/ui";
+import { Empty, Section } from "@f0rbit/ui";
 import { createResource, createSignal, Show } from "solid-js";
 import {
 	calculateActivityByWeek,
@@ -11,6 +11,7 @@ import {
 	type DashboardStats as Stats,
 } from "@/utils/analytics";
 import { getClient } from "@/utils/client";
+import { fetch_timeline_pages } from "@/utils/timeline-pages";
 import type { ProfileTimelineResponse } from "@/utils/types";
 import { ResourceState } from "@devpad/core/ui";
 import ActivityChart, { ActivityPreview } from "./activity-chart";
@@ -52,7 +53,10 @@ function DashboardRoot(props: DashboardProps) {
 		},
 		async (slug): Promise<ProfileTimelineResponse | null> => {
 			if (!slug) return null;
-			const result = await getClient().media.profiles.timeline(slug);
+			const client = getClient();
+			const result = await fetch_timeline_pages((before) =>
+				client.media.profiles.timeline(slug, before ? { before } : undefined),
+			);
 			if (!result.ok) throw new Error(result.error.message);
 			return result.value;
 		},
@@ -64,18 +68,15 @@ function DashboardRoot(props: DashboardProps) {
 	return (
 		<div class="dashboard">
 			<Show when={!props.profileSlug}>
-				<Empty
-					title="No profile selected"
-					description="Select a profile from the dropdown above to view your dashboard."
-				>
-					<a href="/connections" class="btn btn-primary">
-						Manage Profiles
+				<Empty title="no profile selected" description="Pick a profile from the menu above to see its dashboard.">
+					<a href="/connections" class="btn btn-secondary btn-sm">
+						manage profiles
 					</a>
 				</Empty>
 			</Show>
 
 			<Show when={props.profileSlug}>
-				<ResourceState resource={data} loadingMessage="Loading dashboard..." errorPrefix="Failed to load dashboard">
+				<ResourceState resource={data} loadingMessage="loading dashboard…" errorPrefix="couldn't load the dashboard">
 					{(response) => <DashboardContent response={response} />}
 				</ResourceState>
 			</Show>
@@ -124,26 +125,23 @@ function DashboardContent(props: DashboardContentProps) {
 		<>
 			<Show when={stats().totalEntries === 0}>
 				<Empty
-					title="No activity data yet"
-					description="Your dashboard will show analytics once you connect platforms and run a sync."
+					title="no activity yet"
+					description="The dashboard fills in once a platform is connected; data syncs automatically every few minutes."
 				>
-					<a href="/connections" class="btn btn-primary">
-						Connect Platforms
+					<a href="/connections" class="btn btn-primary btn-sm">
+						connect platforms
 					</a>
-					<p class="text-sm text-faint" style={{ "margin-top": "1rem" }}>
-						Data syncs automatically every 5 minutes.
-					</p>
 				</Empty>
 			</Show>
 
 			<Show when={stats().totalEntries > 0}>
-				<section class="dashboard-section">
-					<DashboardStats stats={stats()} />
-				</section>
+				<DashboardStats stats={stats()} partial={props.response.meta.has_more} />
 
 				<Show when={activity().length > 0}>
-					<section class="dashboard-section" style={{ display: "flex", "align-items": "center" }}>
-						<h3>Activity</h3>
+					<Section
+						title="activity"
+						description="One square per day over the last year. Pick a day to see what happened."
+					>
 						<ActivityChart
 							activity={activity()}
 							onSelectDate={handleDateSelect}
@@ -153,30 +151,27 @@ function DashboardContent(props: DashboardContentProps) {
 						<Show when={selectedDate()} keyed>
 							{(date) => <ActivityPreview date={date} items={selectedDateItems()} />}
 						</Show>
-					</section>
+					</Section>
 				</Show>
 
 				<Show when={platforms().length > 0}>
-					<section class="dashboard-section">
-						<h3>Platforms</h3>
+					<Section title="platforms">
 						<PlatformDistribution platforms={platforms()} />
-					</section>
+					</Section>
 				</Show>
 
 				<Show when={contentTypes().length > 0 || recentItems().length > 0}>
 					<div class="dashboard-two-column">
 						<Show when={contentTypes().length > 0}>
-							<section class="dashboard-section">
-								<h3>Content Types</h3>
+							<Section title="content types">
 								<ContentTypeList types={contentTypes()} />
-							</section>
+							</Section>
 						</Show>
 
 						<Show when={recentItems().length > 0}>
-							<section class="dashboard-section">
-								<h3>Recent Activity</h3>
+							<Section title="recent activity">
 								<RecentActivity items={recentItems()} />
-							</section>
+							</Section>
 						</Show>
 					</div>
 				</Show>

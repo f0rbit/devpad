@@ -1,13 +1,15 @@
 ---
-import { Button } from "@f0rbit/ui";
+const signedIn = !!Astro.locals.user;
 ---
 
-<section class="landing-section" style="align-items: center; text-align: center;">
-	<h2 class="section-title">Ready to see your story?</h2>
-	<p class="text-muted">Updated Live. Free API. Endless possibilities.</p>
-	<a href="/connections" style="text-decoration: none;">
-		<Button client:load variant="secondary">Get Started</Button>
-	</a>
+<section class="landing-section">
+	<h2 class="section-title">ready to see your story?</h2>
+	<p class="text-muted">Updated live. A free API. Endless possibilities.</p>
+	{signedIn ? (
+		<a href="/dashboard" class="btn btn-secondary">go to dashboard →</a>
+	) : (
+		<a href="/connections" class="btn btn-secondary">get started</a>
+	)}
 </section>
 
 <style>
@@ -20,6 +22,8 @@ import { Button } from "@f0rbit/ui";
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-lg);
+		align-items: center;
+		text-align: center;
 	}
 
 	.section-title {

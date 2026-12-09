@@ -1,4 +1,3 @@
-import { bind_value } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PullDocResponse } from "@devpad/api";
 import type { Signoff, ThreadMarker } from "@devpad/schema";
@@ -153,7 +152,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 				<Show when={replyingTo() === thread.id}>
 					<div class="thread-reply-box">
 						<Textarea
-							ref={bind_value(() => replyBody(thread.id))}
+							value={replyBody(thread.id)}
 							onInput={(e) => {
 								setReplyBody(thread.id, e.currentTarget.value);
 							}}
@@ -295,7 +294,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 					<Textarea
 						class="verdict-reason"
 						placeholder="reason (optional)"
-						ref={bind_value(verdictReason)}
+						value={verdictReason()}
 						onInput={(e) => {
 							setVerdictReason(e.currentTarget.value);
 						}}
@@ -353,9 +352,10 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 							<p class="thread-quote">"{anchor().quote}"</p>
 							<Textarea
 								placeholder="add a note…"
-								ref={bind_value(composerBody, (el) => {
+								value={composerBody()}
+								ref={(el) => {
 									bodyRef = el;
-								})}
+								}}
 								onKeyDown={(e) => {
 									if (e.key === "Escape") setPendingAnchor(null);
 								}}

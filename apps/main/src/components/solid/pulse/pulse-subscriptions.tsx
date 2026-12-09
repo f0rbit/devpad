@@ -219,13 +219,7 @@ function PulseSubscriptionsContent(props: PulseSubscriptionsProps) {
 										}}
 									>
 										<For each={LEVELS}>
-											{(lv) => (
-												// `selected`, not just the select's `value`: SSR has no select value attribute, and
-												// Solid sets `value` before the options exist, so the stored level never showed.
-												<option value={lv} selected={lv === (levels.value(sub.id) ?? "any")}>
-													{lv === "any" ? "any level" : `${lv}+`}
-												</option>
-											)}
+											{(lv) => <option value={lv}>{lv === "any" ? "any level" : `${lv}+`}</option>}
 										</For>
 									</Select>
 									<Button
@@ -278,13 +272,7 @@ function PulseSubscriptionsContent(props: PulseSubscriptionsProps) {
 						</FormField>
 						<FormField label="minimum level" id="pulse-sub-level">
 							<Select id="pulse-sub-level" value={minLevel()} onChange={(e: Event) => setMinLevel(field_value(e))}>
-								<For each={LEVELS}>
-									{(lv) => (
-										<option value={lv} selected={lv === minLevel()}>
-											{lv === "any" ? "any level" : `${lv}+`}
-										</option>
-									)}
-								</For>
+								<For each={LEVELS}>{(lv) => <option value={lv}>{lv === "any" ? "any level" : `${lv}+`}</option>}</For>
 							</Select>
 						</FormField>
 						<FormField label="cooldown (seconds)" id="pulse-sub-cooldown">

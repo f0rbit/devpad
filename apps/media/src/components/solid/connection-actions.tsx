@@ -1,6 +1,7 @@
 import { Button } from "@f0rbit/ui";
 import { Pause, Play, RefreshCw, Trash2 } from "lucide-solid";
 import { createSignal, Show } from "solid-js";
+import { ErrorDisplay } from "@devpad/core/ui";
 import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
 
@@ -61,7 +62,7 @@ export default function ConnectionActions(props: Props) {
 					<Button
 						icon
 						variant="ghost"
-						label="Refresh data"
+						label="refresh data"
 						onClick={() => {
 							run_task(handleRefresh(), { component: "connection-actions", action: "refresh" });
 						}}
@@ -72,7 +73,7 @@ export default function ConnectionActions(props: Props) {
 					<Button
 						icon
 						variant="ghost"
-						label="Pause syncing"
+						label="pause syncing"
 						onClick={() => {
 							run_task(handleToggle(), { component: "connection-actions", action: "toggle" });
 						}}
@@ -85,7 +86,7 @@ export default function ConnectionActions(props: Props) {
 					<Button
 						icon
 						variant="ghost"
-						label="Resume syncing"
+						label="resume syncing"
 						onClick={() => {
 							run_task(handleToggle(), { component: "connection-actions", action: "toggle" });
 						}}
@@ -97,7 +98,7 @@ export default function ConnectionActions(props: Props) {
 				<Button
 					icon
 					variant="ghost"
-					label="Remove connection"
+					label="remove connection"
 					onClick={() => {
 						run_task(handleDelete(), { component: "connection-actions", action: "delete" });
 					}}
@@ -106,9 +107,7 @@ export default function ConnectionActions(props: Props) {
 					<Trash2 size={16} />
 				</Button>
 			</div>
-			<Show when={error()}>
-				<small style={{ color: "var(--error-fg)" }}>{error()}</small>
-			</Show>
+			<Show when={error()}>{(message) => <ErrorDisplay class="text-xs" message={message()} />}</Show>
 		</>
 	);
 }

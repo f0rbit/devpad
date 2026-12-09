@@ -1,6 +1,6 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
-import { Button } from "@f0rbit/ui";
+import { Banner, Breadcrumb, Button, Empty, PageHeader } from "@f0rbit/ui";
 import AppLayout from "@/layouts/app-layout.astro";
 import { date } from "@/lib/date-utils";
 
@@ -15,6 +15,7 @@ type VersionInfo = {
 
 type PostInfo = {
 	slug: string;
+	title: string;
 	corpus_version: string | null;
 };
 
@@ -48,6 +49,7 @@ if (versions.length > 0) {
 		if (post) {
 			postInfo = {
 				slug: post.slug,
+				title: post.title,
 				corpus_version: post.corpus_version ? normalizeHash(post.corpus_version) : null,
 			};
 		}
@@ -58,23 +60,18 @@ const currentHash = postInfo?.corpus_version ?? (versions.length > 0 ? versions[
 const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 ---
 
-<AppLayout title="Version History">
+<AppLayout title="version history">
 	<section class="stack">
-		<header>
-			<h1 class="page-title row">
-				<a href={backUrl} title="Back to post" class="back-arrow">
-					<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 1.1rem; height: 1.1rem"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
-				</a>
-				Version History
-			</h1>
-		</header>
+		<PageHeader title="version history">
+			<Breadcrumb slot="breadcrumb" items={[{ label: "posts", href: "/posts" }, { label: postInfo?.title ?? "post", href: backUrl }, { label: "history" }]} />
+		</PageHeader>
 
 		{error ? (
-			<div style="padding: 0.5rem 0.75rem; background: var(--error-bg); border: 1px solid var(--error-border); border-radius: 4px">{error}</div>
+			<Banner tone="error" title="post not found">This post doesn't exist, or it isn't yours.</Banner>
 		) : versions.length > 0 ? (
 			<div class="versions-layout" data-uuid={uuid} data-current-hash={currentHash} data-post-slug={postInfo?.slug ?? ""}>
 				<aside class="versions-sidebar">
-					<h6 class="sidebar-title">Versions</h6>
+					<h2 class="sidebar-title">versions</h2>
 					<ul class="version-list">
 						{versions.map((version, index) => {
 							const isCurrent = version.hash === currentHash;
@@ -102,7 +99,7 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 				</aside>
 				<main class="preview-pane">
 					<div class="preview-header">
-						<h6 class="preview-title">Preview</h6>
+						<h2 class="preview-title">preview</h2>
 						<div class="preview-meta text-xs text-muted">
 							<span id="preview-size"></span>
 							<span id="preview-hash"></span>
@@ -110,25 +107,22 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 					</div>
 					<div class="preview-content">
 						<div id="preview-loading" class="preview-loading">
-							<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="animate-spin" style="width: 1.1rem; height: 1.1rem"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
-							Loading...
+							<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="animate-spin"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+							loading…
 						</div>
 						<pre id="preview-text" class="preview-text"></pre>
 					</div>
 					<div class="preview-actions">
 						<Button type="button" id="restore-btn" variant="primary" disabled>
-							Restore this version
+							restore this version
 						</Button>
 					</div>
 				</main>
 			</div>
 		) : (
-			<div class="empty-state">
-				<p class="text-muted">No version history available for this post.</p>
-				<a href={backUrl} style="text-decoration: none;">
-					<Button variant="secondary">Back</Button>
-				</a>
-			</div>
+			<Empty title="no versions yet" description="Every save of this post becomes a version you can restore.">
+				<a href={backUrl} class="btn btn-secondary">back to the post</a>
+			</Empty>
 		)}
 	</section>
 </AppLayout>
@@ -179,7 +173,7 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 				previewSize.textContent = formatBytes(new Blob([content]).size);
 				previewHash.textContent = truncateHash(hash);
 			} catch (e) {
-				previewText.textContent = "Failed to load version content";
+				previewText.textContent = "This version didn't load.";
 			} finally {
 				previewLoading.style.display = "none";
 			}
@@ -194,7 +188,7 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 			});
 
 			restoreBtn.disabled = selectedIsCurrent;
-			restoreBtn.textContent = selectedIsCurrent ? "Current version" : "Restore this version";
+			restoreBtn.textContent = selectedIsCurrent ? "current version" : "restore this version";
 
 			loadVersion(hash);
 		};
@@ -209,7 +203,7 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 			if (!selectedHash || selectedIsCurrent) return;
 
 			restoreBtn.disabled = true;
-			restoreBtn.textContent = "Restoring...";
+			restoreBtn.textContent = "restoring…";
 
 			try {
 				const res = await fetch(`${API_URL}/posts/${uuid}/restore/${selectedHash}`, {
@@ -220,9 +214,9 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 
 				window.location.href = `/posts/${postSlug}`;
 			} catch (e) {
-				alert("Failed to restore version");
+				alert("The version wasn't restored.");
 				restoreBtn.disabled = false;
-				restoreBtn.textContent = "Restore this version";
+				restoreBtn.textContent = "restore this version";
 			}
 		});
 
@@ -235,15 +229,6 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 </script>
 
 <style>
-	.back-arrow {
-		display: flex;
-		align-items: center;
-		color: var(--fg-muted);
-	}
-	.back-arrow:hover {
-		color: var(--accent);
-	}
-
 	.versions-layout {
 		display: grid;
 		grid-template-columns: 240px 1fr;
@@ -261,6 +246,12 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
+	}
+
+	.sidebar-title,
+	.preview-title {
+		font-size: var(--text-sm);
+		font-weight: 500;
 	}
 
 	.sidebar-title {

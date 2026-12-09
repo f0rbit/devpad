@@ -214,9 +214,10 @@ jobs:
 
   # Screenshot census (ui-system phase 0): every crawled page of the BUILT
   # bundle in workerd, mobile × both themes, via Playwright Chromium.
-  # `census:check` fails on mobile overflow not in tests/census/overflow-allowlist.json,
-  # stale allowlist entries, island/render errors and console errors.
-  # Non-blocking like e2e: not a required check.
+  # `census:check` fails on ANY mobile page overflow (there is no allowlist),
+  # island/render errors, console errors, unreached states, unexpected statuses
+  # and invisible page height. Not yet a required check: it joins protect-main
+  # after 5 consecutive green main runs with no reruns (same rule as e2e).
   census:
     # Same Playwright/ubuntu-26.04 constraint as the e2e job.
     runs-on: ubuntu-24.04

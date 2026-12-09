@@ -249,8 +249,11 @@
 	   FOOTER
 	   ========================================================================== */
 
+	/* One gap above the shared footer for every app: margin-top: auto only
+	   pins it down on short pages; the padding keeps it off the last card. */
 	footer {
 		margin-top: auto;
+		padding-top: var(--space-xl);
 		display: flex;
 		justify-content: left;
 		align-items: center;

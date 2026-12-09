@@ -105,13 +105,7 @@ export function ScanningFieldset(props: {
 									setConfig("branch", e.currentTarget.value);
 								}}
 							>
-								<For each={branches()}>
-									{(branch) => (
-										<option value={branch.name} selected={branch.name === config.branch}>
-											{branch.name}
-										</option>
-									)}
-								</For>
+								<For each={branches()}>{(branch) => <option value={branch.name}>{branch.name}</option>}</For>
 							</Select>
 						</FormField>
 					)}

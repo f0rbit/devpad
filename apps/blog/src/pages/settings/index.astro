@@ -1,5 +1,6 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
+import { PageHeader } from "@f0rbit/ui";
 import SettingsPage from "@/components/settings/settings-page";
 import AppLayout from "@/layouts/app-layout.astro";
 
@@ -16,11 +17,9 @@ if (tokensResult.ok) {
 }
 ---
 
-<AppLayout title="Settings">
+<AppLayout title="settings">
 	<section class="stack">
-		<header>
-			<h1 class="page-title">Settings</h1>
-		</header>
+		<PageHeader title="settings" />
 		<SettingsPage client:load initialUser={user} initialTokens={tokens} />
 	</section>
 </AppLayout>

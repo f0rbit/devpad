@@ -23,9 +23,9 @@ type ConnectionListProps = {
 
 function NoProfileSelectedError() {
 	return (
-		<Empty title="No profile selected" description="Please select a profile or create one.">
-			<a href="/connections" class="btn btn-primary">
-				Manage Profiles
+		<Empty title="no profile selected" description="Pick a profile from the menu above, or create one in profiles.">
+			<a href="/connections" class="btn btn-secondary btn-sm">
+				manage profiles
 			</a>
 		</Empty>
 	);
@@ -110,7 +110,7 @@ function ConnectionListContent(props: ConnectionListProps) {
 	const hasValidProfile = () => !!profileSlug() && !!currentProfile();
 
 	return (
-		<div class="stack stack-lg">
+		<div class="stack">
 			<Show when={!profileSlug()}>
 				<NoProfileSelectedError />
 			</Show>
@@ -120,7 +120,7 @@ function ConnectionListContent(props: ConnectionListProps) {
 			</Show>
 
 			<Show when={hasValidProfile()}>
-				<ResourceState resource={data} loadingMessage="Loading connections..." errorPrefix="Failed to load connections">
+				<ResourceState resource={data} loadingMessage="loading connections…" errorPrefix="couldn't load connections">
 					{() => (
 						<Show when={currentProfile()} keyed>
 							{(profile) => (

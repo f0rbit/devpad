@@ -38,12 +38,7 @@ function ProgressCircle(props: { percentage: number; size?: number }) {
 	const offset = () => circumference() - (props.percentage / 100) * circumference();
 
 	return (
-		<svg
-			width={size()}
-			height={size()}
-			viewBox={`0 0 ${String(size())} ${String(size())}`}
-			style={{ "flex-shrink": "0" }}
-		>
+		<svg width={size()} height={size()} viewBox={`0 0 ${String(size())} ${String(size())}`} class="milestone-ring">
 			<title>{`${String(Math.round(props.percentage))}% complete`}</title>
 			<circle
 				cx={size() / 2}
@@ -100,36 +95,25 @@ export default function MilestonesManager(props: Props) {
 							return (
 								<Step title="" status={status}>
 									<div class="stack stack-sm">
-										<div class="row row-between" style={{ "align-items": "center" }}>
-											<span
-												style={{
-													display: "flex",
-													"align-items": "center",
-													gap: "0.25rem",
-													"font-size": "1.1rem",
-													"font-weight": "500",
-												}}
-											>
+										<div class="row row-between">
+											<span class="milestone-name">
 												{milestone.name}
 												<AiProvenance created_by={milestone.created_by} modified_by={milestone.modified_by} />
 											</span>
 											<a
 												href={`/project/${props.projectSlug}/milestone/${milestone.id}`}
-												class="text-muted"
+												class="text-muted milestone-edit"
 												title="edit milestone"
-												style={{ "flex-shrink": "0", "text-decoration": "none" }}
 											>
 												<Edit size={16} />
 											</a>
 										</div>
 
 										<Show when={milestone.description}>
-											<p class="text-sm text-faint" style={{ margin: "0" }}>
-												{milestone.description}
-											</p>
+											<p class="text-sm text-faint milestone-description">{milestone.description}</p>
 										</Show>
 
-										<div class="stack stack-sm" style={{ "margin-top": "0.25rem" }}>
+										<div class="stack stack-sm milestone-goals">
 											<For each={goals}>
 												{(goal) => {
 													const counts = () => (props.goalTaskCounts || {})[goal.id];
@@ -139,23 +123,17 @@ export default function MilestonesManager(props: Props) {
 													};
 													return (
 														<a
-															class="interactive-row"
+															class="interactive-row milestone-goal"
 															href={`/project/${props.projectSlug}/milestone/${milestone.id}/goal/${goal.id}`}
-															style={{
-																"text-decoration": "none",
-																display: "flex",
-																"align-items": "center",
-																"justify-content": "space-between",
-															}}
 														>
-															<div style={{ display: "flex", "align-items": "center", gap: "0.5rem" }}>
+															<div class="row">
 																<Show when={counts().total > 0}>
 																	<ProgressCircle percentage={pct()} />
 																</Show>
 																<span class="text-sm">{goal.name}</span>
 																<AiProvenance created_by={goal.created_by} modified_by={goal.modified_by} />
 															</div>
-															<div style={{ display: "flex", "align-items": "center", gap: "0.5rem" }}>
+															<div class="row">
 																<Show when={counts().total > 0}>
 																	<span class="text-xs text-faint">
 																		{counts().completed}/{counts().total}
@@ -176,14 +154,7 @@ export default function MilestonesManager(props: Props) {
 
 										<a
 											href={`/project/${props.projectSlug}/milestone/${milestone.id}/goal/new`}
-											style={{
-												display: "flex",
-												"align-items": "center",
-												gap: "0.25rem",
-												color: "var(--accent)",
-												"font-size": "smaller",
-												"text-decoration": "none",
-											}}
+											class="milestone-add-link milestone-add-goal"
 										>
 											<Plus size={16} /> add goal
 										</a>
@@ -195,11 +166,7 @@ export default function MilestonesManager(props: Props) {
 				</Stepper>
 			</Show>
 
-			<a
-				href={`/project/${props.projectSlug}/milestone/new`}
-				class="row text-sm"
-				style={{ gap: "0.25rem", color: "var(--accent)", "text-decoration": "none", "margin-top": "1rem" }}
-			>
+			<a href={`/project/${props.projectSlug}/milestone/new`} class="milestone-add-link milestone-create text-sm">
 				<Plus size={16} /> create milestone
 			</a>
 		</div>

@@ -1,4 +1,3 @@
-import { bind_value } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Goal, Milestone } from "@devpad/schema";
 import { Banner, Button, Card, FormField, Input, Select, Textarea } from "@f0rbit/ui";
@@ -126,20 +125,14 @@ export function GoalQuickForm({ mode, goal, milestones, onSuccess, onCancel }: P
 						required
 					>
 						<option value="">pick a milestone</option>
-						<For each={milestones}>
-							{(milestone) => (
-								<option value={milestone.id} selected={milestone.id === state.milestone_id}>
-									{milestone.name}
-								</option>
-							)}
-						</For>
+						<For each={milestones}>{(milestone) => <option value={milestone.id}>{milestone.name}</option>}</For>
 					</Select>
 				</FormField>
 
 				<FormField label="description" id="goal-description">
 					<Textarea
 						id="goal-description"
-						ref={bind_value(() => state.description)}
+						value={state.description}
 						onInput={(e) => {
 							setState({ description: e.currentTarget.value });
 						}}

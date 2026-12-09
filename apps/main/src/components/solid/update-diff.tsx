@@ -119,7 +119,7 @@ function UpdateDiffListContent({ items, tasks, project_id, update_id }: Props) {
 		<div class="stack stack-lg diff-list">
 			{same.length > 0 && (
 				<details class="boxed">
-					<summary class="row row-sm" style="justify-content: center">
+					<summary class="row row-sm diff-summary">
 						<ChevronUp size={16} class="up-arrow" />
 						<ChevronDown size={16} class="down-arrow" />
 						<span>{same.length} tasks were the same</span>
@@ -147,7 +147,7 @@ function UpdateDiffListContent({ items, tasks, project_id, update_id }: Props) {
 					/>
 				))}
 			<hr />
-			<div class="row row-sm" style="gap: 20px; justify-content: center;">
+			<div class="row diff-actions">
 				<a
 					role="button"
 					onClick={() => {
@@ -196,7 +196,7 @@ export function UpdateDiff({ update, action, onActionChange, onTitleChange }: It
 	const new_context = data.new?.context ? buildCodeContext(data.new.context) : null;
 
 	return (
-		<div class="stack stack-sm" style="gap: 2px;">
+		<div class="stack diff-item">
 			<h5 class="row row-sm">
 				{/** @idea paid users could "generate" title using AI, could have automatic generation as option */}
 				<span>{update.type.toLowerCase()}</span>
@@ -206,9 +206,8 @@ export function UpdateDiff({ update, action, onActionChange, onTitleChange }: It
 				) : (
 					<input
 						type="text"
-						class="input"
+						class="input diff-title-input"
 						placeholder="enter title"
-						style="width: 50ch"
 						onInput={(e) => {
 							onTitleChange(update.id, e.currentTarget.value);
 						}}
@@ -218,7 +217,7 @@ export function UpdateDiff({ update, action, onActionChange, onTitleChange }: It
 			<div class="row row-sm">
 				<span>{update.tag}</span> - <code>{path}</code>
 			</div>
-			<div style="padding-left: 0ch; gap: 3px;" class="stack stack-sm">
+			<div class="stack diff-lines">
 				<div class="item old">
 					<code>{data.old?.text ?? ""}</code>
 				</div>
@@ -226,7 +225,7 @@ export function UpdateDiff({ update, action, onActionChange, onTitleChange }: It
 					<code>{data.new?.text ?? ""}</code>
 				</div>
 			</div>
-			<div style="position: relative; padding-top: 2px">
+			<div class="diff-body">
 				<Context old_context={old_context} new_context={new_context} />
 				<div class="button-container row row-sm">
 					<For each={available_actions}>
@@ -236,7 +235,7 @@ export function UpdateDiff({ update, action, onActionChange, onTitleChange }: It
 									type="radio"
 									name={update.id}
 									id={`${update.id}-${label}`}
-									style="display: none"
+									class="diff-action-radio"
 									checked={label === action}
 									onChange={() => {
 										onActionChange(update.id, label);
@@ -257,15 +256,14 @@ function Context({ old_context, new_context }: { old_context: string | null; new
 	if (!old_context && !new_context) return <></>;
 
 	return (
-		<div class="stack stack-lg">
-			<div style="width: max-content" class="row row-sm" onClick={() => setOpen(!open())}>
-				<ChevronUp size={16} style={{ display: open() ? "none" : "unset" }} />
-				<ChevronDown size={16} style={{ display: open() ? "unset" : "none" }} />
+		<div class="stack stack-lg diff-context" classList={{ "diff-context-open": open() }}>
+			<div class="row row-sm diff-context-toggle" onClick={() => setOpen(!open())}>
+				<ChevronUp size={16} class="diff-context-closed-icon" />
+				<ChevronDown size={16} class="diff-context-open-icon" />
 				<span>context</span>
 			</div>
-			<div style={{ "margin-top": "5px", display: open() ? "grid" : "none" }}>
+			<div class="diff-context-body">
 				{old_context && <pre class="astro-code old">{old_context}</pre>}
-				{old_context && new_context && <div style="height: 5px" />}
 				{new_context && <pre class="astro-code new">{new_context}</pre>}
 			</div>
 		</div>

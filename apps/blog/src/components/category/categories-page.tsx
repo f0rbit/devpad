@@ -1,7 +1,7 @@
 import IslandBoundary from "@/lib/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Category as SchemaCategory } from "@devpad/schema/blog";
-import { Button, buildTree, Spinner, Tree } from "@f0rbit/ui";
+import { Banner, Button, buildTree, Empty, Fieldset, Spinner, Tree } from "@f0rbit/ui";
 import { type Component, createMemo, createResource, createSignal, Show } from "solid-js";
 import { unwrap } from "@/lib/client";
 import { run_task } from "@/lib/run-task";
@@ -87,14 +87,14 @@ const CategoriesPageContent: Component<Props> = (props) => {
 	const refreshCategories = () => setFetchTrigger((n) => n + 1);
 
 	const handleDelete = async (name: string) => {
-		if (!confirm(`Delete category "${name}"? This cannot be undone.`)) return;
+		if (!confirm(`Delete the category "${name}"? This can't be undone.`)) return;
 		setError(null);
 		try {
 			unwrap(await getBrowserClient().blog.categories.delete(encodeURIComponent(name)));
 			refreshCategories();
 		} catch (cause) {
 			console.error("[categories] delete failed:", cause);
-			setError("Failed to delete category");
+			setError("The category wasn't deleted.");
 		}
 	};
 
@@ -115,7 +115,7 @@ const CategoriesPageContent: Component<Props> = (props) => {
 			refreshCategories();
 		} catch (cause) {
 			console.error("[categories] create failed:", cause);
-			setError("Failed to create category");
+			setError("The category wasn't created.");
 		}
 	};
 
@@ -126,18 +126,13 @@ const CategoriesPageContent: Component<Props> = (props) => {
 	};
 
 	return (
-		<div class="stack" style={{ gap: "24px" }}>
+		<div class="stack stack-lg">
 			<Show when={error()}>
-				<div
-					style={{
-						padding: "0.5rem 0.75rem",
-						background: "var(--error-bg)",
-						border: "1px solid var(--error-border)",
-						"border-radius": "4px",
-					}}
-				>
-					<p class="text-sm">{error()}</p>
-				</div>
+				{(message) => (
+					<Banner tone="error" title="couldn't change categories">
+						{message()}
+					</Banner>
+				)}
 			</Show>
 
 			<Show when={categories.loading}>
@@ -145,61 +140,55 @@ const CategoriesPageContent: Component<Props> = (props) => {
 			</Show>
 
 			<Show when={categories.error !== undefined}>
-				<div
-					style={{
-						padding: "0.5rem 0.75rem",
-						background: "var(--error-bg)",
-						border: "1px solid var(--error-border)",
-						"border-radius": "4px",
-					}}
-				>
-					<p class="text-sm">Failed to load categories</p>
-				</div>
+				<Banner tone="error" title="couldn't load categories">
+					Reload the page to try again.
+				</Banner>
 			</Show>
 
 			<Show when={categories()} keyed>
 				{(cats) => (
 					<>
-						<section>
-							<h2 class="text-sm text-muted" style={{ "margin-bottom": "8px" }}>
-								Category Hierarchy
-							</h2>
-							<Tree
-								nodes={treeNodes()}
-								class="category-tree"
-								showGuides
-								defaultExpanded
-								renderActions={(node) => (
-									<>
-										<Button
-											variant="ghost"
-											icon
-											size="sm"
-											onClick={() => {
-												selectParentForAdd(node.id);
-											}}
-											label={`Add child to ${node.label}`}
-										>
-											<IconPlus />
-										</Button>
-										{node.id !== "root" && (
+						<Fieldset legend="hierarchy" count={cats.length}>
+							<Show
+								when={treeNodes().length > 0}
+								fallback={<Empty size="sm" title="no categories yet" description="Posts without one go under root." />}
+							>
+								<Tree
+									nodes={treeNodes()}
+									class="category-tree"
+									showGuides
+									defaultExpanded
+									renderActions={(node) => (
+										<>
 											<Button
 												variant="ghost"
 												icon
 												size="sm"
 												onClick={() => {
-													run_task(handleDelete(node.id), { component: "categories-page", action: "delete" });
+													selectParentForAdd(node.id);
 												}}
-												label={`Delete ${node.label}`}
+												label={`add a category under ${node.label}`}
 											>
-												<IconMinus />
+												<IconPlus />
 											</Button>
-										)}
-									</>
-								)}
-								emptyMessage="No categories found."
-							/>
-						</section>
+											{node.id !== "root" && (
+												<Button
+													variant="ghost"
+													icon
+													size="sm"
+													onClick={() => {
+														run_task(handleDelete(node.id), { component: "categories-page", action: "delete" });
+													}}
+													label={`delete ${node.label}`}
+												>
+													<IconMinus />
+												</Button>
+											)}
+										</>
+									)}
+								/>
+							</Show>
+						</Fieldset>
 
 						<CategoryForm
 							categories={cats}

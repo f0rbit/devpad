@@ -1,6 +1,6 @@
 import type { Category as SchemaCategory } from "@devpad/schema/blog";
-import { Button, Dropdown, DropdownItem, DropdownMenu, DropdownTrigger, Input } from "@f0rbit/ui";
-import { type Component, createEffect, createSignal, For } from "solid-js";
+import { Banner, Button, Fieldset, FormField, Input, Select } from "@f0rbit/ui";
+import { type Component, createEffect, createSignal, For, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { form } from "../../lib/form-utils";
 
@@ -13,22 +13,19 @@ type CategoryFormProps = {
 	highlighted: boolean;
 };
 
-let formRef: HTMLElement | undefined;
-let nameInputRef: HTMLInputElement | undefined;
-
-const scrollToFormAndFocus = () => {
-	formRef?.scrollIntoView({ behavior: "smooth", block: "center" });
-	nameInputRef?.focus();
-};
-
 const CategoryForm: Component<CategoryFormProps> = (props) => {
 	const [name, setName] = createSignal("");
 	const [parent, setParent] = createSignal(props.defaultParent);
 	const formState = form.create();
+	const parents = () => ["root", ...props.categories.map((c) => c.name).filter((n) => n !== "root")];
+	let sectionRef: HTMLFieldSetElement | undefined;
+	let nameInputRef: HTMLInputElement | undefined;
 
 	createEffect(() => {
 		setParent(props.defaultParent);
-		if (props.highlighted) scrollToFormAndFocus();
+		if (!props.highlighted) return;
+		sectionRef?.scrollIntoView({ behavior: "smooth", block: "center" });
+		nameInputRef?.focus();
 	});
 
 	const handleSubmit = async (e: Event) => {
@@ -44,58 +41,60 @@ const CategoryForm: Component<CategoryFormProps> = (props) => {
 	};
 
 	return (
-		<section
-			ref={formRef}
-			class="category-form-section"
-			classList={{ "category-form-section--highlighted": props.highlighted }}
+		<Fieldset
+			ref={(el) => {
+				sectionRef = el;
+			}}
+			legend="new category"
+			highlighted={props.highlighted}
 		>
-			<h3 class="category-form-title">New Category</h3>
 			<form
+				class="stack"
 				onSubmit={(e) => {
 					run_task(handleSubmit(e), { component: "category-form", action: "submit" });
 				}}
-				class="category-form"
 			>
-				<div class="form-row">
-					<label for="category-name" class="text-xs text-subtle">
-						Name
-					</label>
-					<Input
-						ref={(el) => {
-							nameInputRef = el;
-						}}
-						value={name()}
-						onInput={(e) => setName(e.currentTarget.value)}
-						placeholder="Category name"
-						disabled={formState.submitting()}
-					/>
+				<Show when={formState.error()}>
+					<Banner tone="error" title="couldn't create the category">
+						{formState.error()}
+					</Banner>
+				</Show>
+				<div class="form-grid">
+					<FormField label="name" id="category-name">
+						<Input
+							id="category-name"
+							ref={(el) => {
+								nameInputRef = el;
+							}}
+							value={name()}
+							onInput={(e) => setName(e.currentTarget.value)}
+							placeholder="category name"
+							disabled={formState.submitting()}
+						/>
+					</FormField>
+					<FormField label="parent" id="category-parent">
+						<Select
+							id="category-parent"
+							value={parent()}
+							disabled={formState.submitting()}
+							onChange={(e) => setParent(e.currentTarget.value)}
+						>
+							<For each={parents()}>{(option) => <option value={option}>{option}</option>}</For>
+						</Select>
+					</FormField>
 				</div>
-				<div class="form-row">
-					<label class="text-xs text-subtle">Parent</label>
-					<Dropdown>
-						<DropdownTrigger>
-							<Button variant="secondary" disabled={formState.submitting()}>
-								{parent()}
-							</Button>
-						</DropdownTrigger>
-						<DropdownMenu>
-							<For each={props.categories}>
-								{(cat) => (
-									<DropdownItem onClick={() => setParent(cat.name)} active={parent() === cat.name}>
-										{cat.name}
-									</DropdownItem>
-								)}
-							</For>
-						</DropdownMenu>
-					</Dropdown>
-				</div>
-				<div class="category-form-actions">
-					<Button type="submit" variant="primary" disabled={formState.submitting() || !name().trim()}>
-						{formState.submitting() ? "Creating..." : "+ Create"}
+				<div class="row form-actions">
+					<Button
+						type="submit"
+						variant="primary"
+						loading={formState.submitting()}
+						disabled={formState.submitting() || !name().trim()}
+					>
+						create category
 					</Button>
 				</div>
 			</form>
-		</section>
+		</Fieldset>
 	);
 };
 

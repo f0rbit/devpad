@@ -1,5 +1,5 @@
 ---
-import { ErrorState } from "@devpad/core/ui";
+import { ErrorState } from "@f0rbit/ui";
 import PageLayout from "@/layouts/PageLayout.astro";
 import { error_copy } from "@/utils/error-page";
 
@@ -14,7 +14,7 @@ const signed_in = Boolean(Astro.locals.user);
 
 <PageLayout title={`${copy.title} - devpad`} noindex>
 	<main class="error-page">
-		<ErrorState code={`${String(status)} · ${copy.label}`} title={copy.title} description={copy.description}>
+		<ErrorState data-testid="error-state" code={`${String(status)} · ${copy.label}`} title={copy.title} description={copy.description}>
 			<Fragment slot="actions">
 				{status === 401 ? (
 					<>

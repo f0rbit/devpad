@@ -27,15 +27,9 @@ export function ProjectSelector({
 				callback(project_id === "" ? null : project_id);
 			}}
 		>
-			<option value="" selected={!default_id}>
-				{placeholder}
-			</option>
+			<option value="">{placeholder}</option>
 			<For each={Object.keys(project_map)}>
-				{(project_id) => (
-					<option value={project_id} selected={project_id === default_id}>
-						{project_map[project_id].name}
-					</option>
-				)}
+				{(project_id) => <option value={project_id}>{project_map[project_id].name}</option>}
 			</For>
 		</Select>
 	);

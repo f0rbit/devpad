@@ -18,7 +18,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 
 <PageLayout title={`edit milestone - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<h4 class="font-medium" style="margin: 0;">edit milestone</h4>
+		<h4 class="font-medium form-page-title">edit milestone</h4>
 		<section class="stack" id="milestone-form" data-project-id={project.id} data-milestone-id={milestone.id}>
 			<fieldset class="fieldset">
 				<legend class="fieldset-legend">milestone</legend>
@@ -45,7 +45,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 				</div>
 			</fieldset>
 
-			<p id="error" class="form-field-error" style="display: none;"></p>
+			<p id="error" class="form-field-error" hidden></p>
 
 			<div class="row row-between form-actions">
 				<button type="button" id="delete-milestone" class="btn btn-secondary btn-tone-error">delete</button>
@@ -63,7 +63,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 
 	async function updateMilestone() {
 		const errorEl = document.getElementById("error") as HTMLParagraphElement;
-		errorEl.style.display = "none";
+		errorEl.hidden = true;
 		errorEl.innerText = "";
 
 		const getValue = (id: string) => {
@@ -77,14 +77,14 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 		
 		if (!name) {
 			errorEl.innerText = "Milestone name is required";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 			return;
 		}
 
 		const milestoneId = document.getElementById("milestone-form")?.dataset.milestoneId;
 		if (!milestoneId) {
 			errorEl.innerText = "Milestone ID not found";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 			return;
 		}
 
@@ -102,7 +102,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 		} catch (error) {
 			console.error("Failed to update milestone:", error);
 			errorEl.innerText = "Failed to update milestone";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 		}
 	}
 
@@ -112,13 +112,13 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 		}
 
 		const errorEl = document.getElementById("error") as HTMLParagraphElement;
-		errorEl.style.display = "none";
+		errorEl.hidden = true;
 		errorEl.innerText = "";
 
 		const milestoneId = document.getElementById("milestone-form")?.dataset.milestoneId;
 		if (!milestoneId) {
 			errorEl.innerText = "Milestone ID not found";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 			return;
 		}
 
@@ -131,7 +131,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 		} catch (error) {
 			console.error("Failed to delete milestone:", error);
 			errorEl.innerText = "Failed to delete milestone";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 		}
 	}
 
