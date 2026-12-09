@@ -179,12 +179,15 @@ export const CENSUS_STATES: readonly CensusState[] = [
 		// The external run's modal carries the migrations warning the audit flagged.
 		on: { app: "main", template: RUN_ROUTE, context: "external · unconfirmed" },
 		act: async (page) => {
-			const button = page.getByRole("button", { name: "Rollback", exact: true });
+			const trigger = page.getByTestId("run-overflow-trigger");
 			await with_retry(
-				() => button.click(),
+				async () => {
+					await trigger.click();
+					await page.getByTestId("run-rollback").click();
+				},
 				(timeout) => visible(page.getByTestId("rollback-migrations-note"), timeout),
 			);
-			await visible(page.getByRole("button", { name: "Confirm rollback" }));
+			await visible(page.getByRole("dialog").getByRole("button", { name: "roll back" }));
 		},
 	},
 	{

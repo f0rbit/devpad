@@ -86,15 +86,11 @@ const RollbackButtonContent = (props: RollbackButtonProps) => {
 				<ModalBody>
 					<Show
 						when={props.external}
-						fallback={
-							<p class="text-sm text-muted">
-								Rolling back reverts to the previous version. An in-flight run is aborted.
-							</p>
-						}
+						fallback={<p class="text-sm">Rolling back reverts to the previous version. An in-flight run is aborted.</p>}
 					>
 						{(ext) => (
 							<div class="stack stack-sm">
-								<p class="text-sm text-muted">
+								<p class="text-sm">
 									Rollback re-dispatches the production deploy of the previous successful commit's SHA via{" "}
 									<code class="font-mono">{ext().repo}</code>'s GitHub workflow (
 									<code class="font-mono">{ext().workflow}</code>).

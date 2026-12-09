@@ -130,22 +130,21 @@ function PipelineDashboardContent(props: PipelineDashboardProps) {
 	const verdicts = () => data().verdict_counts;
 	const window_href = (ms: number): string =>
 		`/project/${props.project_id}/pipeline?tab=dashboard&window_ms=${String(ms)}`;
+	// Slot JSX is built once and passed by reference (AGENTS.md, "Slot props read twice"): the
+	// library reads `items` / `actions` more than once, and a getter would create the elements twice.
+	const window_items = WINDOW_OPTIONS.map((opt) => ({
+		value: opt.label,
+		href: window_href(opt.ms),
+		label: <span data-testid={`window-${opt.label}`}>{opt.label}</span>,
+	}));
+	const legend = <VerdictLegend />;
 	const window_value = () => WINDOW_OPTIONS.find((opt) => opt.ms === props.window_ms)?.label ?? String(props.window_ms);
 
 	return (
 		<div class="stack stack-lg" data-testid="pipeline-dashboard">
 			<div class="row row-between">
 				<span class="text-sm text-faint">run activity</span>
-				<SegmentedControl
-					label="dashboard window"
-					size="sm"
-					value={window_value()}
-					items={WINDOW_OPTIONS.map((opt) => ({
-						value: opt.label,
-						href: window_href(opt.ms),
-						label: <span data-testid={`window-${opt.label}`}>{opt.label}</span>,
-					}))}
-				/>
+				<SegmentedControl label="dashboard window" size="sm" value={window_value()} items={window_items} />
 			</div>
 
 			<Show
@@ -185,7 +184,7 @@ function PipelineDashboardContent(props: PipelineDashboardProps) {
 					/>
 				</div>
 
-				<Section title="gate verdicts" level={4} actions={<VerdictLegend />}>
+				<Section title="gate verdicts" level={4} actions={legend}>
 					<div class="stack stack-sm">
 						<VerdictRow label="manual" verdicts={verdicts().manual} />
 						<VerdictRow label="auto" verdicts={verdicts().auto} />

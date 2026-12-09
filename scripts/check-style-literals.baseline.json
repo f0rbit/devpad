@@ -75,7 +75,6 @@
 		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id]/goal/[goal_id].astro": 6,
 		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id]/goal/new.astro": 4,
 		"apps/main/src/pages/project/[project_id]/milestone/new.astro": 3,
-		"apps/main/src/pages/project/[project_id]/pulse.astro": 8,
 		"apps/main/src/pages/project/[project_id]/settings.astro": 1,
 		"apps/main/src/pages/project/[project_id]/tasks/update.astro": 1,
 		"apps/main/src/pages/project/create.astro": 1,

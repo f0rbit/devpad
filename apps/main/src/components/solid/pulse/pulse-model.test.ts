@@ -215,9 +215,22 @@ describe("read failures", () => {
 		expect(classify_read_error({ message: "x", code: "pulse_unreachable" }, "t")).toEqual({ kind: "unreachable" });
 	});
 
-	test("an empty or unparseable body (no HTTP status) is no data, not an error", () => {
+	test("an empty body (no HTTP status, the root-level received-undefined issue) is no data, not an error", () => {
 		const zod_dump = '[ { "code": "invalid_type", "expected": "object", "received": "undefined", "path": [] } ]';
 		expect(classify_read_error({ message: zod_dump }, "t")).toEqual({ kind: "empty" });
+	});
+
+	test("a non-empty body that fails the schema is contract drift: failed, never empty", () => {
+		const wrong_field = JSON.stringify([
+			{ code: "invalid_type", expected: "number", received: "string", path: ["pageviews"], message: "Expected number" },
+		]);
+		expect(classify_read_error({ message: wrong_field }, "couldn't read the summary from pulse")).toEqual({
+			kind: "failed",
+			error: { title: "couldn't read the summary from pulse", status: undefined, detail: wrong_field },
+		});
+		const wrong_root = JSON.stringify([{ code: "invalid_type", expected: "object", received: "string", path: [] }]);
+		expect(classify_read_error({ message: wrong_root }, "t").kind).toBe("failed");
+		expect(classify_read_error({ message: "Unexpected token < in JSON" }, "t").kind).toBe("failed");
 	});
 
 	test("an upstream error keeps its status and raw detail for the collapsed details", () => {

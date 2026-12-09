@@ -5,7 +5,9 @@
  */
 import type { PulseErrorIssue, PulseEventRow, PulseLatencyResult, PulseSummary, PulseSummaryByDay } from "@devpad/api";
 import { pulseSummaryHasData } from "@devpad/api";
+import { try_catch } from "@f0rbit/corpus";
 import type { MiniChartSeries } from "@f0rbit/ui";
+import { z } from "zod";
 
 export const PULSE_TABS = ["overview", "errors", "logs", "requests", "subscriptions"] as const;
 export type PulseTab = (typeof PULSE_TABS)[number];
@@ -275,23 +277,49 @@ export const minute_label =
 /** A failed pulse read the UI shows: a short title, the HTTP status when there was one, and the raw detail (collapsed). */
 export type PulseReadError = { title: string; status?: number; detail: string };
 
+const zod_issues = z.array(z.object({ code: z.string(), path: z.array(z.unknown()), received: z.string().optional() }));
+
+/**
+ * The client parses an empty body (204, blank, `null`) as `undefined`, so the schema fails with
+ * exactly one root-level "received undefined" issue. Anything else — a body that arrived but doesn't
+ * match the schema — is contract drift, not "no data".
+ */
+const parse_json_or_undefined = (text: string): unknown => {
+	const parsed = try_catch(
+		(): unknown => JSON.parse(text),
+		() => undefined,
+	);
+	return parsed.ok ? parsed.value : undefined;
+};
+
+const is_empty_body_failure = (message: string): boolean => {
+	const raw: unknown = parse_json_or_undefined(message);
+	const parsed = zod_issues.safeParse(raw);
+	if (!parsed.success) return false;
+	const [issue, ...rest] = parsed.data;
+	return (
+		rest.length === 0 && issue.code === "invalid_type" && issue.path.length === 0 && issue.received === "undefined"
+	);
+};
+
 export type PulseReadOutcome =
 	| { kind: "unreachable" }
-	/** Empty (204) or unparseable body: the proxy passes a 204 through and the client yields no body, which the
-	 * unparsed reads (`subs.list`, `keys.list`) already treat as "nothing yet" — the parsed reads match that. */
+	/** Empty body only (the 204): the proxy passes it through and the client yields no body, which the
+	 * unparsed reads (`subs.list`, `keys.list`) already treat as "nothing yet". A non-empty body that fails
+	 * its schema is `failed`, never `empty` — pulse contract drift must be visible. */
 	| { kind: "empty" }
 	| { kind: "failed"; error: PulseReadError };
 
 /**
  * Classify an `ApiResultError` from a pulse read. A schema-parse failure carries
- * no HTTP status (it never left the client), which is how an empty or
- * unreadable body is told apart from an upstream error.
+ * no HTTP status (it never left the client); of those only the empty-body shape
+ * is "no data" — the rest fail visibly.
  */
 export const classify_read_error = (
 	error: { message: string; code?: string; status_code?: number },
 	title: string,
 ): PulseReadOutcome => {
 	if (error.code === "pulse_unreachable" || error.status_code === 503) return { kind: "unreachable" };
-	if (error.status_code === undefined) return { kind: "empty" };
+	if (error.status_code === undefined && is_empty_body_failure(error.message)) return { kind: "empty" };
 	return { kind: "failed", error: { title, status: error.status_code, detail: error.message } };
 };

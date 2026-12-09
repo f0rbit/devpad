@@ -143,6 +143,18 @@ const StageGateContent = (props: StageGateProps) => {
 		window.location.reload();
 	};
 
+	// Banner reads its children twice; element slots are built once and passed by reference
+	// (AGENTS.md, "Slot props read twice").
+	const external_note = (
+		<>
+			Approving dispatches a production deploy via this package's GitHub workflow (
+			<code class="font-mono">
+				{props.external?.repo} / {props.external?.workflow}
+			</code>
+			).
+		</>
+	);
+
 	return (
 		<div class="stack stack-sm">
 			<Show when={!gates_read.ok}>
@@ -188,11 +200,7 @@ const StageGateContent = (props: StageGateProps) => {
 
 						<Show when={props.external && show_actions()}>
 							<Banner tone="warning" size="compact" data-testid="stage-gate-external-note">
-								Approving dispatches a production deploy via this package's GitHub workflow (
-								<code class="font-mono">
-									{props.external?.repo} / {props.external?.workflow}
-								</code>
-								).
+								{external_note}
 							</Banner>
 						</Show>
 
