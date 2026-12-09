@@ -1,7 +1,8 @@
+/** Site footer. No year: a hardcoded one goes stale, and the brand is the point. */
 export function DevpadFooter(props: { text?: string }) {
 	return (
 		<footer>
-			<p>{props.text ?? "\u00A9 2025 devpad"}</p>
+			<p>{props.text ?? "devpad"}</p>
 		</footer>
 	);
 }

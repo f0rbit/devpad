@@ -7,47 +7,75 @@
 }
 
 .tag-badge {
-	border-radius: 5px;
-	padding: 2px 8px;
-	font-size: small;
-	min-width: 50px;
-	display: flex;
-	align-items: center;
-	gap: 4px;
+	display: inline-flex;
 	flex-direction: row;
+	align-items: center;
 	justify-content: center;
-
-	svg {
-		width: unset;
-		height: unset;
-		cursor: pointer;
-	}
+	gap: 4px;
+	min-width: 50px;
+	padding: 2px 8px;
+	border: 1px solid var(--tag-border, var(--border));
+	border-radius: var(--radius);
+	background: var(--tag-bg, transparent);
+	color: var(--tag-fg, var(--fg-muted));
+	font-size: var(--text-xs);
+	line-height: 1.4;
+	white-space: nowrap;
 }
 
-.date-highlighted {
-	.date {
-		filter: brightness(100%);
-	}
-
-	.year {
-		filter: brightness(80%);
-	}
+.tag-badge-remove {
+	display: inline-flex;
+	padding: 0;
+	border: none;
+	background: none;
+	color: inherit;
+	cursor: pointer;
 }
 
+/* Static marketing previews only (anon /todo); live task rows use the shared DUE_STATE map. */
 .priority-low {
-	color: color-mix(in srgb, var(--fg-muted) 70%, green);
+	color: var(--success-fg);
 }
 
 .priority-medium {
-	color: color-mix(in srgb, var(--fg-muted) 70%, orange);
+	color: var(--warning-fg);
 }
 
 .priority-high {
-	color: color-mix(in srgb, var(--fg-muted) 70%, red);
+	color: var(--error-fg);
 }
 
 .priority-none {
 	color: var(--fg-faint);
+}
+
+/* Task rows (TaskCard). The meta line sits at the bottom so grid-view cards align. */
+.task-card {
+	gap: var(--space-2xs);
+	height: 100%;
+}
+
+.task-card-meta {
+	margin-top: auto;
+	font-size: var(--text-xs);
+	color: var(--fg-subtle);
+}
+
+.task-card-line {
+	flex-wrap: wrap;
+}
+
+.task-card-project {
+	color: var(--fg-subtle);
+}
+
+.task-card-provenance {
+	display: flex;
+	margin-left: auto;
+}
+
+.task-progress-done {
+	color: var(--success-fg);
 }
 
 code > pre {
@@ -76,141 +104,76 @@ details.boxed {
 	padding: 5px 20px;
 }
 
-article {
-	h1,
-	h2,
-	h3,
-	h4,
-	h5,
-	h6 {
-		margin-top: 1rem;
-		margin-bottom: 0.25rem;
-	}
-
-	h2 {
-		font-size: large;
-		font-weight: bold;
-	}
-
-	hr {
-		height: 1rem;
-		border: none;
-	}
-
-	ul {
-		list-style-type: disc;
-		list-style-position: inside;
-	}
-
-	ol {
-		list-style-type: decimal;
-		list-style-position: inside;
-	}
-
-	ul > li > ul > li,
-	ol > li > ol > li {
-		margin-left: 1.5rem;
-	}
-
-	ul > li > ul > li > ul > li,
-	ol > li > ol > li > ol > li {
-		margin-left: 1.5rem;
-	}
-
-	.imageblock {
-		display: flex;
-		justify-content: center;
-	}
-
-	ul > li::marker,
-	ol > li::marker {
-		color: var(--fg);
-	}
-
-	a {
-		color: rgb(96 165 250);
-	}
-
-	a:hover {
-		color: rgb(59 130 246);
-	}
-
-	blockquote {
-		border-left: 4px solid var(--border);
-		padding-left: 0.5rem;
-	}
-
-	pre > code {
-		display: flex;
-		padding: 0.75rem;
-		border-radius: 0.25rem;
-		border: 1px solid var(--border);
-		overflow: auto;
-	}
-
-	pre {
-		padding: 0.25rem;
-		background: var(--bg);
-	}
-
-	code {
-		font-size: 0.75rem;
-		line-height: 1.25rem;
-		background: var(--accent);
-		padding: 2px 6px;
-		display: inline-flex;
-	}
-
-	p {
-		color: var(--fg-subtle);
-	}
+.history-detail {
+	font-size: var(--text-sm);
+	color: var(--fg-subtle);
 }
 
-.history-timeline {
-	display: flex;
-	flex-direction: column;
-	gap: 1rem;
-	padding-left: 30px;
-	position: relative;
-}
-
-.history-timeline::before {
-	content: "";
-	display: block;
-	width: 1px;
-	height: calc(100% - 1rem);
-	background: var(--border);
-	position: absolute;
-	left: 10px;
-	top: 0.5rem;
-}
-
-.history-timeline-item::before {
-	content: "";
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 0.5rem;
-	height: 0.5rem;
-	background: var(--border);
-	border-radius: 50%;
-	position: absolute;
-	left: -23.5px;
-	top: 0.5rem;
-	outline: 1px solid var(--bg);
-}
-
-.history-timeline-item {
-	position: relative;
-	display: flex;
-	flex-direction: column;
-	gap: 0.25rem;
-}
-
+/* Project list: the house card, footers aligned across a row (margin-top:auto on the bottom block). */
 .project-card-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-	gap: 1rem;
+	grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+	gap: var(--space-sm);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.project-card-grid > li {
+	display: flex;
+	min-width: 0;
+}
+
+.project-card {
+	width: 100%;
+	min-width: 0;
+	gap: var(--space-sm);
+	text-decoration: none;
+	color: inherit;
+}
+
+.project-card-head {
+	align-items: flex-start;
+	gap: var(--space-sm);
+}
+
+.project-card-title {
+	min-width: 0;
+}
+
+.project-card-desc {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.project-card-bottom {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-sm);
+	margin-top: auto;
+}
+
+.project-card-sub {
+	flex-wrap: wrap;
+	font-size: var(--text-xs);
+	color: var(--fg-subtle);
+}
+
+.project-card-repo {
+	min-width: 0;
+}
+
+/* Welcome banner (empty project list): numbered onboarding steps inside an info Banner. */
+.welcome-steps {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.welcome-step {
+	gap: var(--space-2xs);
 }
 
 .interactive-row {
@@ -230,7 +193,8 @@ article {
 	margin-right: 0.5ch;
 
 	a,
-	div {
+	div,
+	span {
 		display: inline-flex;
 	}
 }
@@ -307,13 +271,6 @@ article {
 	font-size: smaller;
 }
 
-.editor {
-	display: grid;
-	gap: 5px;
-	grid-template-columns: 1fr 3fr;
-	padding: 7px 0px;
-}
-
 summary {
 	justify-content: center;
 }
@@ -334,136 +291,166 @@ details[open] .down-arrow {
 	display: none;
 }
 
-.icon {
-	margin-left: 10px;
-	vertical-align: middle;
+.specification-editor-controls {
+	flex-wrap: wrap;
 }
 
-.specification-editor {
-	position: relative;
-	display: flex;
-	flex-direction: column;
-	gap: 5px;
+.specification-editor-exit {
+	margin-left: auto;
 }
 
-.specification-editor a.edit {
-	position: absolute;
-	right: 0;
-	top: 0;
-}
-
-.specification-editor button svg {
-	width: 1rem;
-	height: 1rem;
-}
-
-.specification-editor .controls {
-	display: flex;
-	gap: 20px;
-	align-items: center;
-	justify-content: flex-end;
-	border: 1px solid var(--border);
-	padding: 5px 10px;
-	border-radius: 5px;
-}
-
-.specification-editor .controls a {
-	display: flex;
-	align-items: center;
-	gap: 5px;
-}
-
-.combined-row select {
+.specification-editor-input {
 	width: 100%;
+	font-family: var(--font-mono);
 }
 
+/* Task list filters: inline on wide screens, in a Popover on phones */
 .task-filters {
 	display: flex;
-	flex-direction: row;
-	gap: 10px;
-	margin-top: 10px;
+	flex-wrap: wrap;
 	align-items: center;
+	gap: var(--space-sm);
 }
 
-@media (max-width: 1000px) {
-	.task-filters {
-		display: grid;
-		grid-template-columns: min-content 1fr;
-		gap: 10px;
-		margin-top: 10px;
+.task-filters-search {
+	flex: 1 1 200px;
+	min-width: 0;
+}
+
+.task-filters-inline {
+	display: flex;
+	align-items: center;
+	gap: var(--space-sm);
+}
+
+.task-filters-popover {
+	display: none;
+}
+
+.task-filters-panel {
+	min-width: 220px;
+}
+
+@media (max-width: 720px) {
+	.task-filters-inline {
+		display: none;
+	}
+
+	.task-filters-popover {
+		display: block;
 	}
 }
 
-.tag-grid {
+.task-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.task-grid {
 	display: grid;
-	grid-template-columns: 240px max-content max-content max-content;
-	gap: 10px;
-	margin-top: 10px;
-	align-items: center;
+	grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+	gap: var(--space-sm);
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 
-.tag-grid .colour-picker,
-.tag-grid .tag-badge {
-	width: 100%;
+/* Goal picker inside the task editor */
+.goal-selector > :first-child {
+	flex: 1;
+	min-width: 0;
 }
 
-.project-blog__header {
+.goal-quick-form {
+	padding: var(--space-md);
+}
+
+.goal-quick-form-title {
+	margin: 0;
+	font-size: var(--text-sm);
+	font-weight: 500;
+}
+
+.tag-picker {
 	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	margin-bottom: 16px;
+	flex-direction: column;
+	gap: var(--space-sm);
+}
+
+/* Scanner settings: one row per tag (name, patterns, remove), stacked on phones */
+.scan-tag-row {
+	display: grid;
+	grid-template-columns: minmax(120px, 180px) minmax(0, 1fr) auto;
+	align-items: start;
+	gap: var(--space-sm);
+}
+
+@media (max-width: 720px) {
+	.scan-tag-row {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+	.scan-tag-row > :nth-child(2) {
+		grid-column: 1 / -1;
+		grid-row: 2;
+	}
+}
+
+.scan-output {
+	max-height: 240px;
+	margin: 0;
+	padding: var(--space-sm);
+	overflow: auto;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--bg-alt);
+	font-size: var(--text-xs);
+}
+
+.project-blog__title {
+	font-size: var(--text-base);
 }
 
 .project-blog__list {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: var(--space-sm);
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 
 .project-blog__card {
-	display: block;
-	padding: 12px;
-	border: 1px solid var(--border);
-	border-radius: 4px;
+	gap: var(--space-xs);
 	text-decoration: none;
-	color: var(--fg);
-	transition: border-color 0.15s;
+	color: inherit;
 }
 
-.project-blog__card:hover {
-	border-color: var(--accent);
-}
+/* ── outline (the project home's list view) ───────────────────────────── */
 
-.project-blog__card-title {
-	font-weight: 500;
-	margin-bottom: 4px;
-}
-
-.project-blog__card-desc {
-	font-size: 0.875rem;
-	color: var(--fg-muted);
-	margin-bottom: 8px;
-}
-
-/* ── outline (v2.4 work tab) ────────────────────────────────────────── */
-
+/* One bordered box, like every other card; the hint bar is its footer. */
 .outline-container {
-	--outline-ring-track: color-mix(in oklch, var(--fg-faint) 35%, transparent);
-	outline: none;
-	padding-bottom: 56px;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	border: 1px solid var(--border);
 	border-radius: var(--radius-lg);
-	box-shadow: inset 0 0 0 1.5px transparent;
-	transition: box-shadow 120ms ease;
+	background: var(--bg);
+	outline: none;
+	transition: border-color 120ms ease;
 }
 
 .outline-container:focus-within {
-	box-shadow: inset 0 0 0 1.5px var(--accent);
+	border-color: var(--fg-faint);
 }
 
 .outline-layout {
 	display: flex;
 	gap: var(--space-lg);
 	align-items: flex-start;
+	min-width: 0;
+	padding: var(--space-sm) var(--space-md) var(--space-md);
 }
 
 .outline-main {
@@ -475,15 +462,26 @@ details[open] .down-arrow {
 	margin-bottom: var(--space-sm);
 }
 
+/* The library's tree content span is `flex: 1` without `min-width: 0`, so a
+   long row would push past the box on a phone instead of truncating. */
+.outline-tree [role="treeitem"] > :has(> .outline-row, > .outline-compact-row) {
+	min-width: 0;
+}
+
 .outline-row {
 	display: flex;
 	align-items: center;
 	gap: var(--space-sm);
 	min-height: 30px;
+	min-width: 0;
 	width: 100%;
 	border-radius: var(--radius);
 	padding-inline: 4px;
 	text-align: left;
+}
+
+.outline-quick-add {
+	padding-left: 4px;
 }
 
 button.outline-row {
@@ -506,7 +504,7 @@ button.outline-row {
 
 .outline-row-selected {
 	background: var(--bg-alt);
-	box-shadow: inset 2px 0 0 var(--accent);
+	box-shadow: inset 2px 0 0 var(--fg-subtle);
 }
 
 .outline-row-done .outline-title {
@@ -522,7 +520,7 @@ button.outline-row {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background: none;
 	border: none;
 	cursor: pointer;
@@ -538,18 +536,25 @@ button.outline-row {
 	transform: scale(0.94);
 }
 
+.outline-kind {
+	display: inline-flex;
+	flex-shrink: 0;
+	color: var(--fg-subtle);
+}
+
+/* Leaf status dot: the same tones as the task progress map (in progress is info). */
 .outline-dot {
 	width: 13px;
 	height: 13px;
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	border: 2px solid var(--fg-faint);
 	background: transparent;
 	display: inline-block;
 }
 
 .outline-dot-doing {
-	border-color: var(--warning-fg);
-	background: linear-gradient(90deg, var(--warning-fg) 50%, transparent 50%);
+	border-color: var(--info-fg);
+	background: linear-gradient(90deg, var(--info-fg) 50%, transparent 50%);
 }
 
 .outline-dot-done {
@@ -560,7 +565,7 @@ button.outline-row {
 .outline-approval {
 	width: 17px;
 	height: 17px;
-	border-radius: 4px;
+	border-radius: var(--radius-sm);
 	border: 1.5px solid var(--info-fg);
 	color: var(--info-fg);
 	display: flex;
@@ -586,7 +591,7 @@ button.outline-row {
 	margin: auto;
 	width: 5px;
 	height: 5px;
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	background: var(--fg-faint);
 }
 
@@ -613,6 +618,7 @@ button.outline-row {
 }
 
 .outline-title {
+	flex: 0 1 auto;
 	font-weight: 480;
 	min-width: 0;
 	overflow: hidden;
@@ -642,111 +648,47 @@ button.outline-row {
 	color: inherit;
 }
 
+/* Two chips plus one icon or avatar (see `row.tsx`'s CHIP_BUDGET): one line.
+   Chips keep their size; the title truncates first. */
 .outline-chips {
 	display: flex;
-	gap: 5px;
+	flex: 0 0 auto;
+	gap: 6px;
 	align-items: center;
-	flex-wrap: wrap;
-	min-width: 0;
 }
 
-@media (max-width: 480px) {
-	/* At 360-480px there's no room to wrap onto a second line without the row
-	   height jumping per-node — clip instead, dropping the least load-bearing
-	   chip first: claim provenance, keeping HIGH + auto ⚙. */
-	.outline-chips {
-		flex-wrap: nowrap;
-		overflow: hidden;
-	}
-
-	.outline-chips .outline-claim {
-		display: none;
-	}
-}
-
-.outline-chip {
+.outline-hook {
 	display: inline-flex;
-	align-items: center;
-	gap: 2px;
-	font-size: 10.5px;
-	font-family: var(--font-mono);
-	letter-spacing: 0.01em;
-	border-radius: 999px;
-	padding: 1px 7px;
-	white-space: nowrap;
-	border: 1px solid var(--border);
-	color: var(--fg-faint);
-	background: var(--bg-alt);
-}
-
-.outline-chip svg {
-	width: 10px;
-	height: 10px;
-}
-
-.outline-chip-hi {
-	color: var(--warning-fg);
-	border-color: var(--warning-fg);
-	background: var(--warning-bg);
-}
-
-.outline-chip-lo {
-	color: var(--fg-faint);
-}
-
-.outline-chip-auto {
 	color: var(--fg-subtle);
 }
 
-.outline-chip-ref {
-	color: var(--info-fg);
-}
-
-.outline-chip-blocked {
-	color: var(--error-fg);
-	border-color: transparent;
-	background: var(--error-bg);
-}
-
-.outline-chip-ready {
-	color: var(--success-fg);
-	border-color: transparent;
-	background: var(--success-bg);
-}
-
-.outline-chip-hook {
-	color: var(--warning-fg);
-	border-color: transparent;
-	background: var(--warning-bg);
-}
-
-.outline-chip-stale {
-	color: var(--warning-fg);
-	border-style: dashed;
-	border-color: var(--warning-fg);
-	background: transparent;
+/* Phones keep the title, the most load-bearing chip, and the claim avatar or hook icon. */
+@media (max-width: 480px) {
+	.outline-chips > .outline-chip ~ .outline-chip {
+		display: none;
+	}
 }
 
 .outline-reopen {
 	display: inline-flex;
 	align-items: center;
 	gap: 3px;
-	font-size: 10.5px;
-	font-family: var(--font-mono);
-	color: var(--warning-fg);
+	font-size: var(--text-xs);
+	color: var(--fg-subtle);
 	background: none;
-	border: 1px solid var(--warning-fg);
-	border-radius: 999px;
-	padding: 1px 7px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-sm);
+	padding: 0 6px;
 	cursor: pointer;
 }
 
 .outline-reopen:hover {
-	background: var(--warning-bg);
+	color: var(--fg);
+	border-color: var(--fg-faint);
 }
 
 .outline-reopen:disabled {
-	opacity: 0.5;
+	opacity: var(--opacity-disabled);
 	cursor: default;
 }
 
@@ -784,22 +726,11 @@ button.outline-row {
 	border-top: 1px dashed var(--border);
 }
 
-.outline-kbd {
-	font-family: var(--font-mono);
-	font-size: 10.5px;
-	color: var(--fg-faint);
-	border: 1px solid var(--border);
-	border-radius: 3px;
-	padding: 0 4px;
-	background: var(--bg-alt);
-}
-
 /* zoom header + breadcrumbs */
 
 .outline-zoomhead {
-	padding-bottom: var(--space-md);
+	padding: var(--space-md) var(--space-md) var(--space-md);
 	border-bottom: 1px solid var(--border);
-	margin-bottom: var(--space-sm);
 }
 
 .outline-zoomhead-toprow {
@@ -811,16 +742,12 @@ button.outline-row {
 }
 
 .outline-crumbs {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	flex-wrap: wrap;
 	flex: 1;
 	min-width: 0;
 }
 
-/* Click equivalents of g/m — the keyboard hintbar that documents them is
-   hidden on touch/≤480px, so lenses need a mouse/touch-discoverable path too. */
+/* Click equivalents of g/m — the hint bar that documents them is hidden on
+   touch/≤480px, so lenses need a mouse/touch-discoverable path too. */
 .outline-lensbtns {
 	display: flex;
 	gap: 6px;
@@ -828,47 +755,22 @@ button.outline-row {
 	flex-shrink: 0;
 }
 
-.outline-lensbtn {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	padding: 4px 10px;
-	font-size: 12.5px;
-	color: var(--fg-subtle);
-	background: var(--bg-alt);
-}
-
-.outline-lensbtn:hover {
-	border-color: var(--fg-faint);
-	color: var(--fg);
-}
-
+/* Crumbs travel in place, so they are buttons styled as breadcrumb links. */
 .outline-crumb {
-	color: var(--fg-faint);
-	font-weight: 500;
-	padding: 2px 4px;
-	border-radius: var(--radius);
+	max-width: 18em;
+	overflow: hidden;
+	color: var(--fg-subtle);
+	padding: 0;
 	background: none;
 	border: none;
 	cursor: pointer;
 	font: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .outline-crumb:hover {
 	color: var(--fg);
-	background: var(--bg-alt);
-}
-
-.outline-crumb-sep {
-	color: var(--fg-faint);
-}
-
-.outline-crumb-here {
-	color: var(--fg);
-	font-weight: 600;
-	padding: 2px 4px;
 }
 
 .outline-zoom-title-row {
@@ -883,38 +785,51 @@ button.outline-row {
 	font-weight: 650;
 	margin: 0;
 	letter-spacing: -0.01em;
+	overflow-wrap: anywhere;
 }
 
-/* connections rail */
+.outline-zoom-count {
+	font-size: var(--text-xs);
+	font-family: var(--font-mono);
+	color: var(--fg-subtle);
+}
+
+/* connections rail: shown only while a row is selected, as a floating panel */
 
 .outline-rail {
+	position: sticky;
+	top: var(--space-md);
 	width: 280px;
 	flex-shrink: 0;
+}
+
+.outline-rail:not(:has(.outline-railcard)) {
+	display: none;
 }
 
 @media (max-width: 900px) {
 	.outline-layout {
 		flex-direction: column;
+		align-items: stretch;
 	}
 
 	.outline-rail {
+		position: static;
 		width: 100%;
 	}
 }
 
 .outline-railcard {
-	background: var(--bg-alt);
+	background: var(--bg);
 	border: 1px solid var(--border);
 	border-radius: var(--radius-lg);
+	box-shadow: var(--shadow-lg);
 	padding: 14px 16px;
 }
 
 .outline-railcard-heading {
-	font-size: 11px;
-	font-family: var(--font-mono);
-	text-transform: uppercase;
-	letter-spacing: 0.08em;
-	color: var(--fg-faint);
+	font-size: var(--text-xs);
+	color: var(--fg-subtle);
 	margin: 0 0 4px;
 	font-weight: 500;
 }
@@ -923,6 +838,7 @@ button.outline-row {
 	font-weight: 600;
 	font-size: 14px;
 	margin-bottom: 2px;
+	overflow-wrap: anywhere;
 }
 
 .outline-railcard-id {
@@ -930,6 +846,7 @@ button.outline-row {
 	font-size: 11px;
 	color: var(--fg-faint);
 	margin-bottom: 10px;
+	overflow-wrap: anywhere;
 }
 
 .outline-railsec {
@@ -938,11 +855,8 @@ button.outline-row {
 }
 
 .outline-railsec h3 {
-	font-size: 11px;
-	font-family: var(--font-mono);
-	text-transform: uppercase;
-	letter-spacing: 0.07em;
-	color: var(--fg-faint);
+	font-size: var(--text-xs);
+	color: var(--fg-subtle);
 	margin: 0 0 6px;
 	font-weight: 500;
 }
@@ -953,6 +867,7 @@ button.outline-row {
 	gap: 8px;
 	padding: 3px 2px;
 	width: 100%;
+	min-width: 0;
 	border-radius: var(--radius);
 	font-size: 13px;
 	color: var(--fg-muted);
@@ -965,14 +880,14 @@ button.outline-row {
 }
 
 .outline-railitem:hover {
-	background: var(--bg);
+	background: var(--bg-alt);
 }
 
 .outline-mini-dot {
 	flex-shrink: 0;
 	width: 10px;
 	height: 10px;
-	border-radius: 999px;
+	border-radius: var(--radius-full);
 	border: 2px solid var(--fg-faint);
 	display: inline-block;
 }
@@ -989,64 +904,43 @@ button.outline-row {
 }
 
 .outline-rail-open {
-	display: inline-block;
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
 	margin-top: var(--space-sm);
 	font-size: 12px;
 	color: var(--fg-subtle);
 }
 
-/* hint bar + toasts */
+/* hint bar: the box's footer (in flow, so it never covers the page footer) */
 
 .outline-hintbar {
-	position: fixed;
-	bottom: 0;
-	left: 0;
-	right: 0;
-	z-index: 25;
 	display: flex;
-	gap: 18px;
-	justify-content: center;
 	flex-wrap: wrap;
-	padding: 7px 16px;
-	background: var(--bg);
+	gap: 6px 16px;
+	padding: var(--space-sm) var(--space-md);
 	border-top: 1px solid var(--border);
-	font-size: 11.5px;
+	font-size: var(--text-xs);
 	color: var(--fg-faint);
-	font-family: var(--font-mono);
-	opacity: 0.55;
-	transition: opacity 120ms ease;
 }
 
-.outline-container:focus-within .outline-hintbar {
-	opacity: 1;
+.outline-hintbar > span {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 }
 
-.outline-hintbar b {
-	color: var(--fg-subtle);
-	font-weight: 600;
-}
-
-/* It's a keyboard-shortcut reference — pointless on touch, and the desktop
-   two-row wrap it falls back to would waste vertical space there anyway. */
+/* A keyboard-shortcut reference — pointless on touch. */
 @media (hover: none), (max-width: 480px) {
 	.outline-hintbar {
 		display: none;
 	}
 }
 
-/* Reserve room below the footer for the fixed bar so it never overlays the
-   final scroll position's footer text. Scoped to when the bar can actually
-   render (desktop, pointer capable) to avoid reserving dead space on touch. */
-@media (hover: hover) and (pointer: fine) and (min-width: 481px) {
-	body:has(.outline-hintbar) {
-		padding-bottom: 44px;
-	}
-}
-
 .outline-toasts {
 	position: fixed;
 	right: 18px;
-	bottom: 46px;
+	bottom: 18px;
 	z-index: 60;
 	display: flex;
 	flex-direction: column;
@@ -1055,7 +949,7 @@ button.outline-row {
 }
 
 .outline-toast {
-	background: var(--bg-alt);
+	background: var(--bg);
 	border: 1px solid var(--border);
 	border-radius: var(--radius-lg);
 	box-shadow: var(--shadow-lg);
@@ -1067,11 +961,11 @@ button.outline-row {
 }
 
 .outline-toast-error {
-	border-color: var(--error-fg);
+	border-color: var(--error-border);
 }
 
 .outline-toast-hook {
-	border-color: var(--warning-fg);
+	border-color: var(--info-border);
 }
 
 .outline-toast-leaving {
@@ -1147,9 +1041,25 @@ button.outline-row {
 	overflow: hidden;
 }
 
+/* Content-sized (milestone lens): grows with its cards up to the viewport,
+   then scrolls inside, top-aligned rather than a mostly empty full panel. */
+.lens-panel-content {
+	flex: 0 1 auto;
+	max-height: calc(100dvh - 52px);
+}
+
+.lens-panel-content .lens-body,
+.lens-panel-content .lens-milestones {
+	flex: 0 1 auto;
+}
+
 @media (max-width: 480px) {
 	.lens-panel {
 		margin: 10px;
+	}
+
+	.lens-panel-content {
+		max-height: calc(100dvh - 20px);
 	}
 }
 
@@ -1175,47 +1085,10 @@ button.outline-row {
 	margin-left: auto;
 }
 
-.lens-close {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	width: 26px;
-	height: 26px;
-	border-radius: var(--radius);
-	border: 1px solid var(--border);
-	background: var(--bg-alt);
-	color: var(--fg-muted);
-	cursor: pointer;
-}
-
-.lens-close:hover {
-	color: var(--fg);
-	background: var(--bg);
-}
-
 .lens-depth-toggle {
 	display: flex;
-	gap: 4px;
+	gap: 6px;
 	align-items: center;
-}
-
-.lens-depth-btn,
-.lens-fit-btn {
-	font-family: var(--font-mono);
-	font-size: 12px;
-	padding: 3px 9px;
-	border-radius: var(--radius);
-	border: 1px solid var(--border);
-	background: var(--bg-alt);
-	color: var(--fg-muted);
-	cursor: pointer;
-}
-
-.lens-depth-btn-active {
-	color: var(--fg);
-	font-weight: 600;
-	border-color: var(--accent);
-	background: color-mix(in oklch, var(--accent) 18%, var(--bg-alt));
 }
 
 .lens-body {
@@ -1271,7 +1144,7 @@ button.outline-row {
 }
 
 .lens-node-doing .lens-node-rect {
-	stroke: var(--warning-fg);
+	stroke: var(--info-fg);
 }
 
 .lens-node-done .lens-node-rect {
@@ -1356,7 +1229,7 @@ button.outline-row {
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 14px;
-	background: var(--bg-alt);
+	background: var(--bg);
 	border: 1px solid var(--border);
 	border-radius: var(--radius-lg);
 	padding: 6px 13px;
@@ -1410,20 +1283,25 @@ button.outline-row {
 
 .lens-hintbar {
 	display: flex;
-	gap: 18px;
-	justify-content: center;
+	gap: 6px 16px;
 	flex-wrap: wrap;
-	padding: 7px 16px;
+	padding: var(--space-sm) var(--space-md);
 	border-top: 1px solid var(--border);
-	font-size: 11.5px;
+	font-size: var(--text-xs);
 	color: var(--fg-faint);
-	font-family: var(--font-mono);
 	flex-shrink: 0;
 }
 
-.lens-hintbar b {
-	color: var(--fg-subtle);
-	font-weight: 600;
+.lens-hintbar > span {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+@media (hover: none), (max-width: 480px) {
+	.lens-hintbar {
+		display: none;
+	}
 }
 
 .lens-milestones {
@@ -1441,16 +1319,17 @@ button.outline-row {
 }
 
 .lens-milestone-arrow {
+	display: inline-flex;
 	color: var(--fg-faint);
-	font-size: 18px;
 	align-self: center;
 }
 
 .lens-milestone-card {
 	width: 220px;
+	max-width: 100%;
 	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--bg-alt);
+	border-radius: var(--radius-lg);
+	background: var(--bg);
 	padding: 12px;
 	display: flex;
 	flex-direction: column;
@@ -1533,52 +1412,25 @@ button.outline-row {
 	margin-top: 12px;
 }
 
+/* The open document is named by its selected row in the list above, so the
+   header carries only the version picker. */
 .doc-viewer-header {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
+	justify-content: flex-end;
 	gap: 8px;
 }
 
-.doc-viewer-title {
-	margin: 0;
-}
-
 .doc-version-picker {
-	display: flex;
 	flex-wrap: wrap;
-	gap: 6px;
-	align-items: center;
-}
-
-.doc-version-chip-group {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-}
-
-.doc-version-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 12px;
-	padding: 3px 8px;
-	border-radius: var(--radius);
-	border: 1px solid var(--border);
-	background: var(--bg-alt);
-	color: var(--fg-muted);
-	cursor: pointer;
-}
-
-.doc-version-chip-active {
-	border-color: var(--accent);
-	color: var(--fg);
 }
 
 .doc-version-approved {
 	color: var(--success-fg);
 }
 
-/* Fast-follow #5 — transient save feedback on the freshly-minted head chip. */
+/* Fast-follow #5 — transient save feedback on the freshly-minted head item. */
 .doc-version-just-now {
 	color: var(--accent);
 	font-weight: 500;
@@ -1593,20 +1445,6 @@ button.outline-row {
 	50% {
 		opacity: 0.4;
 	}
-}
-
-.doc-version-diff-link {
-	font-size: 13px;
-	line-height: 1;
-	color: var(--fg-faint);
-	background: none;
-	border: none;
-	cursor: pointer;
-	padding: 0 2px;
-}
-
-.doc-version-diff-link:hover {
-	color: var(--fg-muted);
 }
 
 .doc-diff-panel {
@@ -1652,7 +1490,7 @@ button.outline-row {
 	height: 60vh;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
-	background: #fff;
+	background: var(--bg);
 }
 
 .doc-viewer-not-head-note {
@@ -1850,72 +1688,56 @@ button.outline-row {
 	gap: 4px;
 }
 
-/* Craft fast-follow #13a — `.checkpoint-card` is a column flex container;
-   without `align-self`, a bare `.outline-chip` (an inline `<span>` that
-   still becomes a full-stretch flex item) reads as a full-width banner
-   instead of a chip. */
+/* `.checkpoint-card` is a column flex container; without `align-self` the
+   classification Badge stretches to a full-width banner instead of a chip. */
 .checkpoint-card [data-testid="interface-classification-chip"] {
 	align-self: flex-start;
 }
 
-.scoped-keys,
-.hook-deliveries {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	max-width: 480px;
-}
-
-.scoped-key-reveal {
-	border: 1px solid var(--warning-fg);
-	border-radius: var(--radius);
-	background: var(--warning-bg);
-	padding: 8px;
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-}
-
-.scoped-key-reveal code {
-	word-break: break-all;
-}
-
+/* Settings: project-scoped keys + hook deliveries (fieldsets in the one form system) */
 .scoped-key-create {
-	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: var(--space-sm);
 }
 
-.scoped-key-item {
-	display: flex;
-	align-items: center;
-	gap: 8px;
+.scoped-key-name {
+	flex: 1 1 240px;
 }
 
-.scoped-key-revoke-confirm {
-	display: flex;
-	align-items: center;
-	gap: 6px;
+.scoped-key-raw {
+	font-family: var(--font-mono);
+	word-break: break-all;
+	user-select: all;
+}
+
+.hook-delivery-filter {
+	max-width: 240px;
 }
 
 .hook-delivery-group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-sm);
+	padding: var(--space-sm) var(--space-md);
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
-	padding: 8px;
 }
 
-.hook-delivery-head {
-	align-items: center;
+.hook-delivery-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-xs);
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 
 .hook-delivery-item {
 	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-
-.hook-delivery-item-dlq {
-	border-left: 2px solid var(--error-fg);
-	padding-left: 6px;
+	flex-direction: column;
+	gap: var(--space-xs);
 }
 
 .sdlc-stepper-error {
@@ -1931,16 +1753,18 @@ button.outline-row {
 	margin: 0;
 }
 
-.docs-list {
-	margin-top: 24px;
+.docs-list__items {
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 
 .docs-list__item {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px;
 	padding: 4px 8px;
-	margin: 0 -8px;
 	border-radius: var(--radius);
 }
 
@@ -1964,6 +1788,7 @@ button.outline-row {
 
 .docs-list__title {
 	font-weight: 500;
+	overflow-wrap: anywhere;
 }
 
 .docs-list__updated {
@@ -1987,7 +1812,6 @@ button.outline-row {
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
-	margin-bottom: 20px;
 	padding-bottom: 16px;
 	border-bottom: 1px solid var(--border);
 }
@@ -1997,12 +1821,6 @@ button.outline-row {
 	font-size: 1rem;
 }
 
-.waiting-on-you-error {
-	color: var(--error-fg);
-	font-size: 13px;
-	margin: 0;
-}
-
 .waiting-on-you-cards {
 	display: flex;
 	flex-direction: column;
@@ -2010,13 +1828,8 @@ button.outline-row {
 }
 
 .waiting-card {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	padding: 10px 14px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--bg-alt);
+	gap: var(--space-sm);
+	padding: var(--space-sm) var(--space-md);
 }
 
 .waiting-card-head {
@@ -2063,10 +1876,9 @@ button.outline-row {
 	}
 }
 
-/* Canvas home HUD (P4.1) — absorbed `overview`'s description/status/repo
-   strip, shown above the surface itself. `.canvas-home-surface` mirrors the
-   old overview/canvas island's sizing so the transplant reads as a single
-   surface, not a resize. */
+/* ── canvas home ─────────────────────────────────────────────────────── */
+
+/* The project description/status strip above the surface. */
 .canvas-home-hud {
 	margin-bottom: 0.75rem;
 }
@@ -2085,50 +1897,13 @@ button.outline-row {
 	font-size: 0.85rem;
 }
 
+/* Sized to the viewport so the bottom HUD row never falls below the fold. */
 .canvas-home-surface {
-	height: min(78vh, 780px);
-	min-height: 550px;
+	height: clamp(440px, calc(100dvh - 280px), 780px);
 }
 
-/* canvas|list segmented toggle — same `bg-subtle` treatment (segmented
-   control on the muted `--bg-alt` surface; the design system has no literal
-   `--bg-subtle` token, `--bg-alt` is its closest "subtle surface"
-   equivalent) as `.canvas-zoom-hud` below, for visual consistency between
-   the two HUD segmented controls. Reads as a real tab strip
-   (`role="tablist"`/`role="tab"`/`aria-selected`, see index.astro) even
-   though it's plain SSR `<a>`s, not `@f0rbit/ui`'s client-JS-only `Tabs`
-   (which has no `href`/navigation support — wrong tool for a control that
-   swaps which SERVER-rendered surface loads, not a panel within one page). */
 .canvas-view-toggle {
-	display: inline-flex;
-	align-items: center;
-	gap: 2px;
 	margin: 0 0 0.75rem;
-	border-radius: 10px;
-	background: var(--bg-alt);
-	padding: 3px;
-}
-
-.canvas-view-toggle-btn {
-	border-radius: 7px;
-	padding: 6px 10px;
-	color: var(--fg-subtle);
-	text-decoration: none;
-	font-size: 11px;
-	transition:
-		background 150ms ease-out,
-		color 150ms ease-out;
-}
-
-.canvas-view-toggle-btn:hover {
-	color: var(--fg);
-}
-
-.canvas-view-toggle-btn[aria-selected="true"],
-.canvas-view-toggle-btn[aria-selected="true"]:hover {
-	background: var(--bg);
-	color: var(--fg);
-	box-shadow: var(--shadow);
 }
 
 .project-home-link {
@@ -2141,23 +1916,18 @@ button.outline-row {
 	opacity: 0.75;
 }
 
-/* Canvas home (P2.3) — full-viewport spatial surface for the whole project
-   graph. Token mapping follows `.plans/canvas-mock.html`'s design contract
-   comment (mock's underscored vars -> these kebab tokens 1:1). Scoped
-   `.canvas-*` classes, not shared with the ephemeral `.lens-*` overlay. */
+/* The surface takes the page's own `--bg-alt` with a token dot grid. */
 .canvas-viewport {
 	position: relative;
 	width: 100%;
 	height: 100%;
-	min-height: 550px;
+	min-height: 440px;
 	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
 	background-color: var(--bg-alt);
-	background-image: radial-gradient(
-		circle at 1px 1px,
-		color-mix(in oklch, var(--fg) 10%, transparent) 1px,
-		transparent 0
-	);
-	background-size: 24px 24px;
+	background-image: radial-gradient(color-mix(in oklch, var(--fg-faint) 35%, transparent) 1px, transparent 1px);
+	background-size: 18px 18px;
 	cursor: grab;
 	touch-action: none;
 	isolation: isolate;
@@ -2167,89 +1937,191 @@ button.outline-row {
 	cursor: grabbing;
 }
 
-.canvas-toolbar {
+.canvas-viewport:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-ring);
+}
+
+/* HUD rows: every control container carries `data-canvas-hud` (see
+   `canvas-surface.tsx`'s `on_pointer_down`). The row itself lets pointer
+   events through so the empty middle still pans. */
+.canvas-hud {
 	position: absolute;
 	z-index: 10;
-	top: 16px;
-	left: 18px;
-	right: 18px;
+	left: 12px;
+	right: 12px;
 	display: flex;
 	justify-content: space-between;
-	align-items: flex-start;
+	gap: 8px;
 	pointer-events: none;
 }
 
-.canvas-toolbar > * {
+.canvas-hud > * {
 	pointer-events: auto;
 }
 
-.canvas-breadcrumb {
+.canvas-hud-top {
+	top: 12px;
+	align-items: flex-start;
+}
+
+.canvas-hud-bottom {
+	bottom: 12px;
+	align-items: flex-end;
+}
+
+.canvas-hud-group {
 	display: flex;
 	align-items: center;
-	min-height: 35px;
 	gap: 8px;
-	padding: 0 12px;
+	min-width: 0;
+}
+
+.canvas-hud-glass {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 32px;
+	padding: 4px 10px;
 	border: 1px solid var(--border);
-	border-radius: 9px;
-	background: color-mix(in oklch, var(--bg) 93%, transparent);
-	box-shadow: var(--shadow);
-	color: var(--fg-muted);
-	font-size: 12px;
+	border-radius: var(--radius-lg);
+	background: color-mix(in oklch, var(--bg) 88%, transparent);
+	box-shadow: var(--shadow-sm);
+	backdrop-filter: blur(6px);
+	color: var(--fg-subtle);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
 }
 
-.canvas-crumb-current {
+.canvas-hud-btn {
+	cursor: pointer;
+	font-family: inherit;
+}
+
+.canvas-hud-btn:hover,
+.canvas-hud-btn[aria-expanded="true"] {
 	color: var(--fg);
-	font-weight: 600;
 }
 
-/* P3.4 — breadcrumb crumbs are buttons now (semantic travel lets you click
-   back up the ancestor chain), styled to read the same as the old plain
-   spans. */
+.canvas-hud-btn:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-ring);
+}
+
+/* Crumbs are buttons: semantic travel lets you click back up the chain. */
 .canvas-crumb-btn {
+	max-width: 16em;
+	overflow: hidden;
 	border: 0;
 	background: none;
 	padding: 0;
-	color: var(--fg-muted);
+	color: var(--fg-subtle);
 	cursor: pointer;
 	font: inherit;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 .canvas-crumb-btn:hover {
 	color: var(--fg);
+}
+
+.canvas-zoom {
+	flex-shrink: 0;
+	flex-wrap: nowrap;
+	background: color-mix(in oklch, var(--bg) 88%, transparent);
+	box-shadow: var(--shadow-sm);
+	backdrop-filter: blur(6px);
+}
+
+.canvas-legend {
+	display: grid;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
+}
+
+.canvas-legend-item {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.canvas-legend-swatch {
+	flex: 0 0 auto;
+	width: 24px;
+	height: 10px;
+	overflow: visible;
+}
+
+.canvas-shortcuts {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	align-items: center;
+	gap: 6px 12px;
+	margin: 0;
+}
+
+.canvas-shortcuts dt {
+	display: flex;
+	gap: 4px;
+}
+
+.canvas-shortcuts dd {
+	margin: 0;
+}
+
+/* Pinned-layout pill: only shown when there is something to act on. */
+.canvas-layout-pins {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	white-space: nowrap;
+}
+
+.canvas-layout-pins strong {
+	color: var(--fg-muted);
+	font-weight: 600;
+}
+
+/* Layout readout, tucked under the edge legend. */
+.canvas-legend-layout {
+	margin: 8px 0 0;
+	padding-top: 8px;
+	border-top: 1px solid var(--border);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
+}
+
+.canvas-layout-unsaved {
+	color: var(--error-fg);
+}
+
+.canvas-reset-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	border: 0;
+	background: none;
+	padding: 0;
+	color: var(--accent);
+	cursor: pointer;
+	font: inherit;
+}
+
+.canvas-reset-btn:hover {
 	text-decoration: underline;
 }
 
-.canvas-zoom-hud {
-	display: flex;
-	align-items: center;
-	gap: 2px;
-	padding: 3px;
-	border-radius: 10px;
-	background: var(--bg-alt);
-}
-
-.canvas-level-btn {
-	border: 0;
-	border-radius: 7px;
-	background: transparent;
-	padding: 6px 10px;
-	color: var(--fg-subtle);
-	cursor: pointer;
-	font-size: 11px;
-	transition:
-		background 150ms ease-out,
-		color 150ms ease-out;
-}
-
-.canvas-level-btn:hover {
-	color: var(--fg);
-}
-
-.canvas-level-btn-active,
-.canvas-level-btn-active:hover {
-	background: var(--bg);
-	color: var(--fg);
-	box-shadow: var(--shadow);
+@media (max-width: 720px) {
+	.canvas-layout-pins {
+		display: none;
+	}
 }
 
 .canvas-world {
@@ -2271,19 +2143,10 @@ button.outline-row {
 	}
 }
 
-/* ROOT CAUSE of "edges aren't visible at all": `@f0rbit/ui`'s reset sets
-   `svg { max-width: 100% }` globally. `.canvas-world` has no intrinsic size
-   of its own (every child, including this svg, is `position: absolute`, so
-   an absolutely-positioned parent with only absolutely-positioned children
-   never gets a non-zero auto size) — so `max-width: 100%` resolved against
-   that 0-width containing block clamped this svg's computed width to a
-   literal 0, no matter what `width` value this rule set (max-width always
-   wins over width when it's the smaller constraint, `!important` on `width`
-   included — only overriding `max-width` itself fixes it). A 0-width `<svg>`
-   root then clips ALL its path content on that axis even with
-   `overflow: visible` (a replaced-element sizing quirk), so every edge
-   silently failed to paint. `max-width: none` + an oversized fixed box
-   sidesteps the whole auto-sizing question. */
+/* `@f0rbit/ui`'s reset sets `svg { max-width: 100% }`. `.canvas-world` has no
+   size of its own (all its children are absolutely positioned), so that
+   clamps this svg to 0px wide and every edge silently fails to paint.
+   `max-width: none` plus an oversized box sidesteps it. */
 .canvas-edges {
 	position: absolute;
 	left: 0;
@@ -2295,20 +2158,8 @@ button.outline-row {
 	pointer-events: none;
 }
 
-/* `vector-effect: non-scaling-stroke` keeps the stroke a constant SCREEN
-   width regardless of `.canvas-world`'s camera-level `scale()` — without it
-   a 1.5px stroke shrinks below 1 physical pixel at `map`'s ~0.4-0.6 scale
-   and becomes invisible (the root cause of "connecting lines aren't
-   visible"). Link edges are 2px for extra contrast; hierarchy overrides
-   narrower per the UX contract (containment, not a directional relation).
-   `stroke-linecap`/`stroke-linejoin: round` fix a SEPARATE artifact at
-   `map`'s extreme zoom-out (e.g. a 500-node forest's fit-to-viewport scale
-   can be well under 0.1): a long, mostly-diagonal `curveBumpX`/`Y` bezier
-   with the default miter join and butt caps anti-aliases into a visually
-   "dotted/broken" line at that scale, even though `non-scaling-stroke`
-   already guarantees the stroke is a solid >=1 SCREEN pixel wide — rounding
-   both smooths the per-segment coverage enough that the eye reads it as one
-   continuous line instead of a dashed one. */
+/* `non-scaling-stroke` keeps edges a constant screen width at every zoom;
+   round caps and joins stop long curves breaking up at map scale. */
 .canvas-edge {
 	fill: none;
 	stroke: var(--fg-subtle);
@@ -2320,9 +2171,9 @@ button.outline-row {
 }
 
 .canvas-edge-hierarchy {
-	stroke: var(--fg-muted);
+	stroke: var(--fg-faint);
 	stroke-width: 1.5;
-	opacity: 0.6;
+	opacity: 0.8;
 }
 
 .canvas-edge-blocks {
@@ -2350,8 +2201,30 @@ button.outline-row {
 	stroke-dasharray: 8 2 2 2;
 }
 
-/* Declared last so it wins over any kind-specific stroke above regardless of
-   class order on the element (selected always reads as "the important one"). */
+/* Dark: thin edges on a dark surface wash out (worst at map, where they are
+   the only structure), so every edge draws at full opacity and the hierarchy
+   steps up from faint to subtle. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .canvas-edge {
+		opacity: 1;
+	}
+
+	:root:not([data-theme="light"]) .canvas-edge-hierarchy:not(.canvas-edge-selected) {
+		stroke: var(--fg-subtle);
+		stroke-width: 2;
+	}
+}
+
+:root[data-theme="dark"] .canvas-edge {
+	opacity: 1;
+}
+
+:root[data-theme="dark"] .canvas-edge-hierarchy:not(.canvas-edge-selected) {
+	stroke: var(--fg-subtle);
+	stroke-width: 2;
+}
+
+/* Last, so it wins over any kind-specific stroke above. */
 .canvas-edge-selected {
 	stroke: var(--accent);
 	stroke-dasharray: none;
@@ -2360,7 +2233,7 @@ button.outline-row {
 }
 
 .canvas-arrowhead {
-	fill: var(--border);
+	fill: var(--fg-subtle);
 }
 
 .canvas-edge-blocks-arrowhead {
@@ -2379,21 +2252,18 @@ button.outline-row {
 	fill: var(--warning-fg);
 }
 
-/* Canvas home (P2.3) node card — .plans/canvas-mock.html's `.node` treatment,
-   scoped `.canvas-*` (kept separate from the ephemeral `.lens-*` overlay). */
-/* Width/height are set inline by `canvas-node.tsx` from `layout.ts`'s
-   `node_size_for` — ONE fixed box regardless of kind or LOD (single source
-   shared with dagre's spacing/edge-clipping math, see `layout.ts`) — this
-   240px is only a pre-hydration/no-JS fallback. */
+/* Node card. Width and height are set inline from `layout.ts`'s
+   `node_size_for` (one fixed box at every LOD, the size dagre reserves);
+   these rules only change content, never dimensions. */
 .canvas-node {
 	position: absolute;
 	width: 240px;
 	overflow: hidden;
 	transform: translate(-50%, -50%);
 	border: 1px solid var(--border);
-	border-radius: var(--radius);
+	border-radius: var(--radius-lg);
 	background: var(--bg);
-	box-shadow: var(--shadow);
+	box-shadow: var(--shadow-sm);
 	cursor: pointer;
 	transition:
 		opacity 180ms ease,
@@ -2403,21 +2273,23 @@ button.outline-row {
 
 .canvas-node:hover {
 	border-color: var(--fg-faint);
-	box-shadow: var(--shadow-lg);
+}
+
+.canvas-node:focus-visible {
+	outline: none;
+	box-shadow: var(--focus-ring);
 }
 
 .canvas-node-selected {
 	border-color: var(--accent);
-	box-shadow:
-		0 0 0 3px color-mix(in oklch, var(--accent) 12%, transparent),
-		var(--shadow);
+	box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 14%, transparent);
 }
 
 .canvas-node-head {
 	display: flex;
 	align-items: flex-start;
-	gap: 11px;
-	padding: 15px 15px 8px;
+	gap: 10px;
+	padding: 14px 14px 10px;
 }
 
 .canvas-node-text {
@@ -2430,7 +2302,7 @@ button.outline-row {
 	overflow: hidden;
 	font-size: 14px;
 	font-weight: 600;
-	letter-spacing: -0.018em;
+	letter-spacing: -0.01em;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 	color: var(--fg);
@@ -2440,12 +2312,9 @@ button.outline-row {
 	display: flex;
 	align-items: center;
 	gap: 4px;
-	margin-top: 3px;
+	margin-top: 2px;
 	color: var(--fg-subtle);
-	font-family: var(--font-mono);
-	font-size: 9px;
-	letter-spacing: 0.035em;
-	text-transform: uppercase;
+	font-size: 12px;
 }
 
 .canvas-kind-glyph {
@@ -2455,307 +2324,192 @@ button.outline-row {
 
 .canvas-ring {
 	flex: 0 0 auto;
-	width: 31px;
-	height: 31px;
-	transform: rotate(-90deg);
 }
 
-.canvas-ring-track {
-	fill: none;
-	stroke: var(--border);
-	stroke-width: 3.2;
+.canvas-node-body {
+	border-top: 1px solid var(--border);
+	padding: 9px 14px;
 }
 
-.canvas-ring-value {
-	fill: none;
-	stroke: var(--accent);
-	stroke-linecap: round;
-	stroke-width: 3.2;
-	stroke-dasharray: 81.7;
-}
-
-.canvas-ring-complete {
-	stroke: var(--success-fg);
-}
-
-/* LOD tiers (P2.4) — map collapses to a dot/pill, neighborhood is a compact
-   icon-only-kind card, node/detail are the full card. Keyed off the
-   per-node `data-lod` attribute (not an ancestor `.canvas-world` class) so
-   nodes mid-debounce never disagree with a stale ancestor class. Width and
-   height come from the JS `size` inline style (`layout.ts`'s
-   `node_size_for`) and are now IDENTICAL across every LOD tier (see
-   layout.ts's doc comment) — these rules only ever touch shape/padding/font,
-   never dimensions, so the rendered box can never disagree with what dagre
-   reserved for it. */
-/* `scale()` here is PURELY visual — it never changes the box's actual
-   240x108 reserved width/height, only how it LOOKS on screen — collapsing
-   the full card down to dot scale at `map`. The base `0.14` targets a
-   dot-ish on-screen footprint at a typical fit-to-forest `map_scale`; the
-   `clamp` boosts it back up when `.canvas-world`'s `--canvas-scale` drops
-   very low (a big/sparse forest's fit-to-viewport scale can fall well below
-   0.1), so the dot never shrinks under a legible floor. The upper bound
-   keeps a hugely boosted dot from visually eating into a same-rank
-   neighbour — `layout.ts`'s `nodesep` reserves comfortably more headroom
-   than the old tiny-dot design had.
-
-   **Root cause of the squashed-ellipse dot** (Tom's staging screenshot):
-   `border-radius: 50%` was applied directly to THIS element, whose real
-   layout box is 240x108 (non-square) — a single uniform `scale()` can never
-   turn a non-square rect into a circle, no matter what value it is. The fix
-   is to never make the non-square outer box itself circular: it goes fully
-   transparent/borderless at `map`, and the actual circular chrome moves onto
-   a dedicated `::before` square on `.canvas-node-head` (below) — a real
-   36x36 WORLD-space square, independent of the outer box's rectangular
-   dimensions, so `border-radius: 50%` on it is always a true circle at any
-   `scale()` value (uniform scale of a square is always a square). */
-.canvas-node[data-lod="map"] {
-	overflow: visible;
-	border: none;
-	border-radius: 0;
-	background: transparent;
-	box-shadow: none;
-	transform: translate(-50%, -50%) scale(clamp(0.14, calc(2.2 / (240 * var(--canvas-scale, 1))), 0.55));
-}
-
-.canvas-node[data-lod="map"] .canvas-node-head {
-	position: relative;
-	align-items: center;
-	justify-content: center;
-	height: 100%;
-	padding: 0;
-}
-
-/* The circle itself — a fixed 36x36 WORLD-space square (see root-cause note
-   above), painted behind the ring (pseudo-elements paint before DOM
-   children) so it reads as the dot's card-ish background/border.
-   `:not(.canvas-node-fold)` — a fold kind gets its OWN rounded-rect pill
-   background below (`.canvas-node[data-lod="map"].canvas-node-fold`); without
-   this exclusion the circle would paint a redundant, overlapping dot inside
-   the pill. */
-.canvas-node[data-lod="map"]:not(.canvas-node-fold) .canvas-node-head::before {
-	content: "";
-	position: absolute;
-	left: 50%;
-	top: 50%;
-	width: 36px;
-	height: 36px;
-	transform: translate(-50%, -50%);
-	border-radius: 50%;
-	background: var(--bg);
-	box-shadow:
-		0 0 0 5px color-mix(in oklch, var(--accent) 12%, transparent),
-		var(--shadow);
-}
-
-.canvas-node[data-lod="map"] .canvas-ring {
-	position: absolute;
-	left: 50%;
-	top: 50%;
-	transform: translate(-50%, -50%) rotate(-90deg);
-}
-
-.canvas-node[data-lod="map"] .canvas-node-text {
-	display: none;
-}
-
-.canvas-node[data-lod="map"] .canvas-node-kind {
-	display: none;
-}
-
-/* Fold kinds (goal/milestone) get a taller rectangular pill INSTEAD of the
-   plain dot — the title renders inside its own allocated box (contained by
-   `overflow: hidden` + the title's existing ellipsis truncation) rather than
-   floating below the box via absolute positioning, which used to escape
-   whatever space dagre reserved and draw over whatever card sat below it. */
-/* Same idea as the plain dot above, applied to the whole pill (not just its
-   title text) since the title's box needs to grow along with the font to
-   avoid `overflow: hidden` clipping a bigger glyph down to a sliver. A
-   bigger base scale than the dot's (`0.3` vs `0.14`) since a fold's title
-   needs to stay legible even before the low-`--canvas-scale` boost kicks in;
-   the box is the SAME fixed 240x108 as every other node. Unlike the plain
-   dot, this pill keeps its border-radius as `var(--radius)` (a rounded
-   RECTANGLE, not a circle) — a non-square shape has no "distorted ellipse"
-   failure mode, and `scale()` is already a single uniform value applied to
-   both axes here, so this is purely visual and never exceeds what
-   `layout.ts` reserved for it. */
-.canvas-node[data-lod="map"].canvas-node-fold {
+/* Status plus at most one edge chip, then quiet icons: always one line. */
+.canvas-node-chips {
 	display: flex;
-	flex-direction: column;
 	align-items: center;
-	justify-content: center;
-	gap: 3px;
-	border-radius: var(--radius);
-	background: var(--bg);
-	box-shadow: var(--shadow);
-	padding: 4px 6px;
-	overflow: hidden;
-	transform: translate(-50%, -50%) scale(clamp(0.3, calc(1.4 / (240 * var(--canvas-scale, 1))), 0.7));
+	gap: 6px;
+	min-width: 0;
 }
 
-.canvas-node[data-lod="map"].canvas-node-fold .canvas-node-head {
-	position: static;
-	flex: 0 0 auto;
-	height: auto;
+.canvas-node-icons {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: auto;
+	color: var(--fg-subtle);
 }
 
-.canvas-node[data-lod="map"].canvas-node-fold .canvas-ring {
-	position: static;
-	width: 18px;
-	height: 18px;
-	transform: rotate(-90deg);
+.canvas-node-icon {
+	display: inline-flex;
 }
 
-.canvas-node[data-lod="map"].canvas-node-fold .canvas-node-text {
-	display: block;
-	width: 100%;
-	text-align: center;
-}
-
-.canvas-node[data-lod="map"].canvas-node-fold .canvas-node-title {
-	font-size: 9px;
-}
-
-/* `neighborhood`'s icon-only content is much shorter than the fixed 200px
-   box (`.canvas-node-body` never renders at this LOD) — center it instead of
-   leaving it pinned to the top with a large empty gap below. */
+/* area ("neighborhood"): title and ring, centred in the fixed box. */
 .canvas-node[data-lod="neighborhood"] {
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
-	overflow: hidden;
 }
 
 .canvas-node[data-lod="neighborhood"] .canvas-node-head {
-	padding: 12px 12px 6px;
-	gap: 8px;
+	padding: 12px 14px;
 }
 
-/* `.canvas-node-title`'s font-size is set in WORLD px, rendered through
-   `.canvas-world`'s `scale(0.82)` at this LOD (`LEVEL_SCALE.neighborhood` in
-   `camera.ts`) — 12px world-px was only ~9.8 SCREEN px, below the ~12-13px
-   legibility floor. 15px world-px renders at ~12.3 screen px. */
-.canvas-node[data-lod="neighborhood"] .canvas-node-title {
-	font-size: 15px;
-}
-
-.canvas-node[data-lod="neighborhood"] .canvas-ring {
-	width: 26px;
-	height: 26px;
-}
-
-/* No `max-height`/scroll cap here anymore — `node_size_for`'s 240x108 box is
-   now SIZED to exactly this content (head + one chip row), and `detail`'s
-   extra content (description/sparkline) no longer renders inside this box at
-   all: it's `.canvas-node-detail-overlay` below, a separate absolutely-
-   positioned element outside the card. The outer `.canvas-node`'s
-   `overflow: hidden` stays as a defensive backstop for an unexpectedly wide
-   chip row, but is no longer load-bearing for capping height. */
-.canvas-node-body {
-	border-top: 1px solid var(--border);
-	padding: 12px 15px 15px;
-}
-
-/* P4 fix — the detail panel used to render INSIDE `.canvas-node-body`,
-   growing the fixed box past what `layout.ts` reserved for it (Tom's staging
-   feedback: cards ballooning at `detail`). It's now a transient overlay,
-   absolutely positioned in the world layer (same coordinate space as
-   `.canvas-node`) just below/right of the selected card — anchored via
-   `canvas-node.tsx`'s inline `left`/`top`/`width` (derived from the node's
-   own x/y/size), never counted in dagre's spacing math. It may overlap a
-   neighbour; that's an acceptable tradeoff for a transient, selection-driven
-   panel. Renders AFTER the node in DOM order (both are plain document-flow
-   siblings, same stacking context as the edges' `<svg>`), so it paints above
-   both the card and the edges without needing an explicit `z-index`. */
-.canvas-node-detail-overlay {
-	position: absolute;
-	z-index: 6;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--bg);
-	box-shadow: var(--shadow-lg);
-	padding: 12px 15px 15px;
-}
-
+/* Rendered through the 0.82 world scale: 16px reads as ~13px on screen. */
+.canvas-node[data-lod="neighborhood"] .canvas-node-title,
 .canvas-node[data-lod="detail"] .canvas-node-title {
 	font-size: 16px;
 }
 
+/* map: the box goes transparent and a labelled pill sits at its centre. The
+   pill is counter-scaled by `1 / --canvas-scale`, so its px are screen px;
+   its max width follows the room dagre leaves between neighbours. Keep
+   height/padding/font/max-width in sync with `canvas-node.tsx`'s
+   `map_pill_shape` (edges clip to it). */
+.canvas-node[data-lod="map"],
+.canvas-node[data-lod="map"]:hover,
+.canvas-node[data-lod="map"].canvas-node-selected {
+	overflow: visible;
+	border-color: transparent;
+	background: transparent;
+	box-shadow: none;
+}
+
+.canvas-node-pill {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 24px;
+	max-width: clamp(56px, calc(400px * var(--canvas-scale, 1)), 200px);
+	padding: 0 10px 0 9px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-full);
+	background: var(--bg);
+	box-shadow: var(--shadow-sm);
+	color: var(--fg);
+	font-size: 11.5px;
+	line-height: 1;
+	white-space: nowrap;
+	transform: translate(-50%, -50%) scale(calc(1 / var(--canvas-scale, 1)));
+	transition:
+		border-color 150ms ease,
+		box-shadow 150ms ease;
+}
+
+/* Too little room between neighbours for a label: a round status-dot pill,
+   never wider than the node's own on-screen box (`map_pill_shape`). */
+.canvas-node-pill[data-labelled="false"] {
+	justify-content: center;
+	width: clamp(8px, calc(240px * var(--canvas-scale, 1)), 24px);
+	height: clamp(8px, calc(240px * var(--canvas-scale, 1)), 24px);
+	padding: 0;
+}
+
+.canvas-node-pill[data-labelled="false"] .canvas-pill-label {
+	display: none;
+}
+
+.canvas-node[data-lod="map"].canvas-node-selected {
+	z-index: 2;
+}
+
+.canvas-node-fold .canvas-node-pill {
+	font-weight: 600;
+}
+
+.canvas-node[data-lod="map"]:hover .canvas-node-pill {
+	border-color: var(--fg-faint);
+}
+
+.canvas-node-selected .canvas-node-pill {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 14%, transparent);
+}
+
+.canvas-pill-label {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.canvas-pill-dot {
+	flex: 0 0 auto;
+	width: 7px;
+	height: 7px;
+	border-radius: var(--radius-full);
+	background: var(--fg-faint);
+}
+
+.canvas-pill-dot-success {
+	background: var(--success-fg);
+}
+
+.canvas-pill-dot-info {
+	background: var(--info-fg);
+}
+
+/* The selected node's facts, in the world layer below its card (never
+   counted in dagre's spacing; it may overlap a neighbour while shown). */
+.canvas-node-detail-overlay {
+	position: absolute;
+	z-index: 6;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	background: var(--bg);
+	box-shadow: var(--shadow-lg);
+	padding: 12px 14px;
+}
+
+.canvas-detail-facts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
+.canvas-detail-facts:empty {
+	display: none;
+}
+
+.canvas-detail-meta {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin: 0;
+	color: var(--fg-subtle);
+	font-size: 12px;
+}
+
 .canvas-node-detail-desc {
-	margin: 10px 0 0;
+	margin: 0;
 	color: var(--fg-muted);
 	font-size: 12px;
 	line-height: 1.5;
 }
 
-.canvas-node-sparkline {
-	width: 100%;
-	height: 32px;
-	color: var(--accent);
-}
-
-/* P3.2 — projection chips (SDLC stage / waiting-on-you / docs status / pin / agent-created). */
-.canvas-node-chips {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 5px;
-	margin-bottom: 8px;
-}
-
-.canvas-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 3px;
-	border: 1px solid var(--border);
-	border-radius: 999px;
-	padding: 2px 7px;
-	color: var(--fg-subtle);
-	font-family: var(--font-mono);
-	font-size: 9px;
-	letter-spacing: 0.02em;
-	text-transform: uppercase;
-}
-
-.canvas-chip-waiting {
-	border-color: color-mix(in oklch, var(--warning-fg) 45%, var(--border));
-	color: var(--warning-fg);
-}
-
-.canvas-chip-docs.canvas-chip {
-	color: var(--info-fg);
-}
-
-.canvas-chip-pin,
-.canvas-chip-agent {
-	border-color: color-mix(in oklch, var(--accent) 40%, var(--border));
-	color: var(--accent);
-}
-
-.canvas-chip-blocked {
-	border-color: color-mix(in oklch, var(--error-fg) 45%, var(--border));
-	color: var(--error-fg);
-}
-
-.canvas-chip-ready {
-	border-color: color-mix(in oklch, var(--success-fg) 40%, var(--border));
-	color: var(--success-fg);
-}
-
-/* P3.3 — pinned-node indicator dot, matching the UX contract's `.node.is_pinned::after`. */
-.canvas-node-pinned::after {
+/* Pinned-node marker; the map pill has no card corner to carry it. */
+.canvas-node-pinned:not([data-lod="map"])::after {
 	content: "";
 	position: absolute;
-	top: -5px;
-	right: 12px;
+	top: 6px;
+	right: 6px;
 	width: 7px;
 	height: 7px;
 	border: 1.5px solid var(--accent);
-	border-radius: 50%;
+	border-radius: var(--radius-full);
 	background: var(--bg);
 }
 
-/* One-time flash when an agent-created node's default beside-parent
-   placement first enters view — dismissed by `canvas-surface.tsx` after
-   ~3.6s, never re-triggered for the same session. */
+/* One-time flash when an agent-placed node first enters view. */
 .canvas-node-cue {
 	animation: canvas-node-cue-flash 1.8s ease-out 2;
 }
@@ -2763,116 +2517,16 @@ button.outline-row {
 @keyframes canvas-node-cue-flash {
 	0%,
 	100% {
-		box-shadow: var(--shadow);
+		box-shadow: var(--shadow-sm);
 	}
 	50% {
 		box-shadow: 0 0 0 4px color-mix(in oklch, var(--accent) 22%, transparent);
 	}
 }
 
-.canvas-layout-status {
-	position: absolute;
-	z-index: 8;
-	left: 20px;
-	bottom: 19px;
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	margin: 0;
-	color: var(--fg-subtle);
-	font-size: 11px;
-	white-space: nowrap;
-}
-
-.canvas-layout-status strong {
-	color: var(--fg-muted);
-	font-weight: 600;
-}
-
-.canvas-layout-unsaved {
-	color: var(--error-fg);
-}
-
-.canvas-reset-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	border: 0;
-	background: none;
-	padding: 0;
-	color: var(--accent);
-	cursor: pointer;
-	font-family: var(--font-mono);
-	font-size: 9px;
-}
-
-.canvas-reset-btn:hover {
-	text-decoration: underline;
-}
-
-/* SHOULD #7 — one-line edge-kind key, mirrors the mock's `.legend` (reuses
-   the SAME `.canvas-arrowhead-*` fill classes the edges themselves use, so
-   there's one source of truth for edge-kind color). */
-.canvas-legend {
-	position: absolute;
-	z-index: 8;
-	left: 50%;
-	/* A separate row ABOVE `.canvas-layout-status`/`.canvas-hintbar` (both also
-	   pinned to `bottom: 19px`) — sharing that row collided the legend's
-	   centered items into the hintbar's right-aligned ones on any viewport
-	   narrower than roughly their combined width. */
-	bottom: 44px;
-	display: flex;
-	align-items: center;
-	gap: 12px;
-	transform: translateX(-50%);
-	color: var(--fg-subtle);
-	font-family: var(--font-mono);
-	font-size: 9px;
-	white-space: nowrap;
-}
-
-.canvas-legend-item {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-}
-
-.canvas-legend-swatch {
-	flex: 0 0 auto;
-	width: 10px;
-	height: 10px;
-}
-
-@media (max-width: 900px) {
-	.canvas-legend {
-		display: none;
-	}
-}
-
-.canvas-hintbar {
-	position: absolute;
-	z-index: 8;
-	right: 20px;
-	bottom: 19px;
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: flex-end;
-	gap: 7px 14px;
-	color: var(--fg-subtle);
-	font-family: var(--font-mono);
-	font-size: 10px;
-}
-
-.canvas-hintbar kbd {
-	margin-right: 4px;
-	color: var(--fg);
-	font-family: inherit;
-}
-
-@media (max-width: 720px) {
-	.canvas-hintbar {
-		display: none;
+@media (prefers-reduced-motion: reduce) {
+	.canvas-node-cue {
+		animation: none;
 	}
 }
 
@@ -2900,16 +2554,6 @@ button.outline-row {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
 	gap: var(--space-sm);
-}
-
-.run-header {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-2xs);
-}
-
-.run-header-meta {
-	margin: 0;
 }
 
 /* A one-stage track sits at the start of the row, not centred across the page. */
@@ -2951,56 +2595,6 @@ button.outline-row {
 	border: 1px solid var(--border);
 	border-radius: var(--radius-lg);
 	overflow: hidden;
-}
-
-/* The ONE joined Stat strip (pipeline dashboard, pulse KPIs): the 1px gaps over
-   a border-coloured fill are the dividers. `.stat-strip-cell` is the cell (set
-   on a Stat via `class`, or on a wrapper holding a Stat + `.stat-strip-delta`);
-   it re-points --border so a Stat inside draws no box of its own. */
-.stat-strip {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 1px;
-	background: var(--border);
-	border: 1px solid var(--border);
-	border-radius: var(--radius-lg);
-	overflow: hidden;
-}
-
-.stat-strip-cell {
-	/* Wrapped rows stretch to the full width, so no row ends in an empty shaded cell. */
-	flex: 1 1 7.5rem;
-	--border: transparent;
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	text-align: left;
-	border: 0;
-	border-radius: 0;
-	background: var(--bg);
-	font-variant-numeric: tabular-nums;
-}
-
-/* A Stat nested inside a wrapper cell (pulse KPI + delta): left-aligned like a bare cell. */
-.stat-strip-stat {
-	align-items: flex-start;
-	text-align: left;
-}
-
-.stat-strip-delta {
-	padding: 0 var(--space-md) var(--space-sm);
-	margin-top: calc(-1 * var(--space-sm));
-	color: var(--fg-faint);
-	font-size: var(--text-xs);
-	line-height: var(--text-xs-lh);
-}
-
-.stat-strip-delta[data-tone="success"] {
-	color: var(--success-fg);
-}
-
-.stat-strip-delta[data-tone="error"] {
-	color: var(--error-fg);
 }
 
 .pipeline-verdict-row {
@@ -3053,13 +2647,6 @@ button.outline-row {
 }
 
 /* pulse: tabs, KPI strip, event rows, widget */
-/* Clips MiniChart's visually-hidden data table: a <table> grows to fit every row (hundreds
-   for long ranges) and would stretch the page. Remove once @f0rbit/ui wraps it (0.2.2+). */
-.pulse-chart {
-	position: relative;
-	overflow: clip;
-}
-
 .pulse-toolbar {
 	display: flex;
 	flex-wrap: wrap;
@@ -3172,4 +2759,10 @@ button.outline-row {
 
 .pulse-widget-errors[data-has-errors] {
 	color: var(--error-fg);
+}
+
+/* A page-level Section title (account): body size, so it outranks the rows under it. */
+.page-section-title {
+	font-size: var(--text-base);
+	line-height: var(--text-base-lh);
 }

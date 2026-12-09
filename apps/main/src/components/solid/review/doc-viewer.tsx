@@ -1,6 +1,8 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { DocVersionInfo, PullDocResponse } from "@devpad/api";
-import { Badge, Empty } from "@f0rbit/ui";
+import { Button, Empty, SegmentedControl } from "@f0rbit/ui";
+import ArrowLeftRight from "lucide-solid/icons/arrow-left-right";
+import Check from "lucide-solid/icons/check";
 import { createMemo, createSignal, For, Show } from "solid-js";
 import { checkpointForDocKind } from "@/utils/checkpoint";
 import { diffLines, docContentForDiff, type DiffLine } from "@/utils/text-diff";
@@ -14,15 +16,13 @@ export type DocViewerProps = {
 	initialVersions: DocVersionInfo[];
 };
 
-const STATUS_VARIANT = { draft: "default", in_review: "warning", approved: "success" } as const;
-
 /**
  * Task B3.1/B3.2 — DocViewer: renders the corpus-stored, already-sanitized
  * doc content inline in the `docs` tab, via a sandboxed script-disabled
  * iframe hitting `GET /docs/:id/render` (its own CSP — defense in depth
  * over sanitize-on-push, per gap 7). Version picker walks corpus lineage
- * (vN chips + an `approved` tag badge), with a diff link between adjacent
- * versions, and the AnnotationRail alongside it shares the same live
+ * (a SegmentedControl of vN items + an `approved` tick), with a diff
+ * against the selected version's predecessor, and the AnnotationRail alongside it shares the same live
  * `pulled` state (threads/orphans) — every rail mutation mints a new corpus
  * version, so the rail hands the fresh pull straight back here to refresh
  * both the version list and the rendered iframe.
@@ -103,72 +103,85 @@ export default function DocViewer(props: DocViewerProps) {
 		pendingScrollRestore = null;
 	}
 
+	/** The version just older than the selected one — the diff target. `versions()` is newest-first. */
+	const previousVersion = createMemo(() => {
+		const list = versions();
+		const idx = list.findIndex((v) => v.version === selectedVersion());
+		return idx === -1 ? undefined : list[idx + 1]?.version;
+	});
+
+	/**
+	 * Newest-first, matching the lineage walk (`doc-version-chip` nth(0) is
+	 * head — e2e relies on it). The label carries the head marker, the
+	 * transient "just now" save feedback (B3 fast-follow #5) and the
+	 * approved tick.
+	 */
+	const versionItems = createMemo(() =>
+		versions().map((v) => ({
+			value: v.version,
+			label: (
+				<>
+					v{versionLabel(v.version)}
+					<Show when={v.version === pulled().document.head_version}>
+						<span class="text-faint"> · head</span>
+					</Show>
+					<Show when={v.version === justSavedVersion()}>
+						<span class="doc-version-just-now" data-testid="doc-version-just-now">
+							· just now
+						</span>
+					</Show>
+					<Show when={v.tags.includes("approved")}>
+						<Check size={12} class="doc-version-approved" aria-label="approved" />
+					</Show>
+				</>
+			),
+			attrs: { "data-testid": "doc-version-chip", "data-version": v.version },
+		})),
+	);
+
 	const renderUrl = createMemo(() => client.docs.renderUrl(props.documentId, selectedVersion()));
 	const checkpoint = createMemo(() => checkpointForDocKind(pulled().document.kind));
 
 	return (
 		<div class="doc-viewer" data-testid="doc-viewer">
 			<div class="doc-viewer-header">
-				<h4 class="doc-viewer-title">{pulled().document.title}</h4>
-				<Badge variant={STATUS_VARIANT[pulled().document.status]}>{pulled().document.status}</Badge>
-				<span class="outline-chip">{pulled().document.kind}</span>
-			</div>
-
-			<Show when={versions().length > 0}>
-				<div class="doc-version-picker" data-testid="doc-version-picker">
-					<For each={versions()}>
-						{(v, i) => (
-							<span class="doc-version-chip-group">
-								<button
-									type="button"
-									class={`doc-version-chip${selectedVersion() === v.version ? " doc-version-chip-active" : ""}`}
-									data-testid="doc-version-chip"
-									data-version={v.version}
+				<Show when={versions().length > 0}>
+					<div class="row row-sm doc-version-picker" data-testid="doc-version-picker">
+						<SegmentedControl
+							size="sm"
+							label="version"
+							value={selectedVersion() ?? ""}
+							onChange={(version) => {
+								setSelectedVersion(version);
+								setDiffData(null);
+							}}
+							items={versionItems()}
+						/>
+						<Show when={previousVersion()}>
+							{(previous) => (
+								<Button
+									variant="ghost"
+									size="sm"
+									data-testid="doc-version-diff-link"
+									title={`diff vs v${versionLabel(previous())}`}
 									onClick={() => {
-										setSelectedVersion(v.version);
-										setDiffData(null);
+										const current = selectedVersion();
+										if (!current) return;
+										run_task(showDiff(current, previous()), { component: "doc-viewer", action: "diff" });
 									}}
 								>
-									v{versionLabel(v.version)}
-									{/* B3 fast-follow #5 — save feedback: the version just minted by a rail mutation gets a transient "· just now" label instead of looking like every other chip. */}
-									<Show when={v.version === justSavedVersion()}>
-										<span class="doc-version-just-now" data-testid="doc-version-just-now">
-											· just now
-										</span>
-									</Show>
-									<Show when={v.tags.includes("approved")}>
-										<span class="doc-version-approved" title="approved">
-											✓
-										</span>
-									</Show>
-								</button>
-								<Show when={i() < versions().length - 1}>
-									{/* Craft fast-follow #13b — icon-only diff affordance between chips, not a text label crowding the version picker row. */}
-									<button
-										type="button"
-										class="doc-version-diff-link"
-										data-testid="doc-version-diff-link"
-										title="Diff vs previous version"
-										aria-label="Diff vs previous version"
-										onClick={() => {
-											run_task(showDiff(v.version, versions()[i() + 1]?.version ?? v.version), {
-												component: "doc-viewer",
-												action: "diff",
-											});
-										}}
-									>
-										⇆
-									</button>
-								</Show>
-							</span>
-						)}
-					</For>
-				</div>
-			</Show>
+									<ArrowLeftRight size={14} />
+									diff vs v{versionLabel(previous())}
+								</Button>
+							)}
+						</Show>
+					</div>
+				</Show>
+			</div>
 
 			<Show when={diffLoading() || diffData()}>
 				<div class="doc-diff-panel" data-testid="doc-diff-panel">
-					<Show when={!diffLoading()} fallback={<p class="text-sm text-faint">Loading diff…</p>}>
+					<Show when={!diffLoading()} fallback={<p class="text-sm text-faint">loading diff…</p>}>
 						<pre class="doc-diff-pre">
 							<For each={diffData()?.lines ?? []}>
 								{(line) => (
@@ -188,7 +201,7 @@ export default function DocViewer(props: DocViewerProps) {
 			<div class="doc-viewer-body">
 				<Show
 					when={pulled().document.head_version}
-					fallback={<Empty title="No content yet" description="This document hasn't been pushed to." />}
+					fallback={<Empty title="no content yet" description="This document hasn't been pushed to." />}
 				>
 					<iframe
 						ref={iframeRef}

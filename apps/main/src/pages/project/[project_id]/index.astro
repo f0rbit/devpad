@@ -1,5 +1,6 @@
 ---
 import type { PulseSummary } from "@devpad/api";
+import { Banner, SegmentedControl } from "@f0rbit/ui";
 import CanvasSurface from "@/components/solid/canvas/canvas-surface";
 import Outline from "@/components/solid/outline/outline";
 import { ProjectContextSetter } from "@/components/solid/project-context-setter";
@@ -79,21 +80,16 @@ if (pulse_result.ok) {
 		<ProjectContextSetter client:load id={project.id} name={project.project_id} />
 		{
 			!is_mobile && (
-				// `@f0rbit/ui`'s `Tabs` is client-JS-only panel switching (DOM
-				// discovery over `data-tab-value`, no `href`/navigation support) —
-				// wrong tool for a control that swaps which SERVER-rendered surface
-				// loads. This reuses the SAME a11y contract (`tablist`/`tab`/
-				// `aria-selected`, arrow-key-navigable like a real tab strip) with
-				// plain SSR `<a>`s instead, so it looks and keyboard-behaves like
-				// tabs while still navigating.
-				<div class="canvas-view-toggle" role="tablist" aria-label="Project view">
-					<a href={`/project/${project_id}?view=canvas`} class="canvas-view-toggle-btn" role="tab" aria-selected={!want_outline}>
-						canvas
-					</a>
-					<a href={`/project/${project_id}?view=list`} class="canvas-view-toggle-btn" role="tab" aria-selected={want_outline}>
-						list
-					</a>
-				</div>
+				<SegmentedControl
+					class="canvas-view-toggle"
+					size="sm"
+					label="project view"
+					value={want_outline ? "list" : "canvas"}
+					items={[
+						{ value: "canvas", href: `/project/${project_id}?view=canvas` },
+						{ value: "list", href: `/project/${project_id}?view=list` },
+					]}
+				/>
 			)
 		}
 		{
@@ -115,23 +111,18 @@ if (pulse_result.ok) {
 							)}
 						</p>
 					</div>
-					<div class="canvas-home-surface">
-						{canvas_error && (
-							<div
-								data-testid="canvas-degraded"
-								role="alert"
-								class="row row-sm"
-								style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning-border); background: var(--warning-bg); border-radius: var(--radius, 4px);"
-							>
-								<span>
-									Canvas data unavailable (error: <code>{canvas_error}</code>) — the graph may be incomplete.
-								</span>
-								<a href={`/project/${project_id}?view=list`}>open the list view instead</a>
-							</div>
-						)}
-						<CanvasSurface client:load projectId={project.id} projectName={project.project_id} initial={initial_graph} />
+					<div class="stack">
+						<div class="canvas-home-surface">
+							{canvas_error && (
+								<Banner tone="warning" data-testid="canvas-degraded" role="alert">
+									we couldn't load this project's tasks, so the graph may be incomplete.{" "}
+									<a href={`/project/${project_id}?view=list`}>open the list view instead</a>
+								</Banner>
+							)}
+							<CanvasSurface client:load projectId={project.id} projectName={project.project_id} initial={initial_graph} />
+						</div>
+						<PulseWidget projectSlug={project_id} summary={pulse_summary} error={pulse_error} client:visible />
 					</div>
-					<PulseWidget projectSlug={project_id} summary={pulse_summary} error={pulse_error} client:visible />
 				</>
 			)
 		}

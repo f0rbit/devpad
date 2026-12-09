@@ -2,6 +2,7 @@ import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Goal, Milestone } from "@devpad/schema";
 import Edit from "lucide-solid/icons/edit";
 import X from "lucide-solid/icons/x";
+import { Button, Select } from "@f0rbit/ui";
 import { createEffect, createSignal, For, Show } from "solid-js";
 import { log } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
@@ -112,19 +113,19 @@ export function GoalSelector({ project_id, goal_id, onChange, disabled = false }
 	};
 
 	return (
-		<div>
-			<div class="row row-sm" style={{ gap: "5px" }}>
-				<select
+		<div class="stack stack-sm">
+			<div class="row row-sm goal-selector">
+				<Select
 					id="goal-selector"
+					class="goal-selector-select"
 					value={selected()}
 					disabled={disabled || loading() || !project_id}
 					onChange={(e) => {
-						handleSelectionChange(e.target.value);
+						handleSelectionChange(e.currentTarget.value);
 					}}
-					style={{ "flex-grow": "1" }}
 				>
 					<option value="" selected={selected() === ""}>
-						{!project_id ? "Select project first" : "No goal"}
+						{!project_id ? "pick a project first" : "no goal"}
 					</option>
 
 					<Show when={project_id && milestones().length > 0}>
@@ -144,15 +145,16 @@ export function GoalSelector({ project_id, goal_id, onChange, disabled = false }
 					</Show>
 
 					<Show when={project_id && milestones().length > 0}>
-						<option value="__create_new__">+ Create new goal</option>
+						<option value="__create_new__">+ new goal</option>
 					</Show>
-				</select>
+				</Select>
 
 				<Show when={selectedGoal()}>
-					<button
-						type="button"
-						class="btn btn-ghost btn-icon btn-sm"
-						title="Edit goal"
+					<Button
+						variant="ghost"
+						size="sm"
+						icon
+						label="edit goal"
 						onClick={() => {
 							const goal = selectedGoal();
 							if (goal) handleEditGoal(goal);
@@ -160,21 +162,15 @@ export function GoalSelector({ project_id, goal_id, onChange, disabled = false }
 						disabled={disabled}
 					>
 						<Edit size={16} />
-					</button>
-					<button
-						type="button"
-						class="btn btn-ghost btn-icon btn-sm"
-						title="Clear goal selection"
-						onClick={handleClearSelection}
-						disabled={disabled}
-					>
+					</Button>
+					<Button variant="ghost" size="sm" icon label="clear goal" onClick={handleClearSelection} disabled={disabled}>
 						<X size={16} />
-					</button>
+					</Button>
 				</Show>
 			</div>
 
 			<Show when={loading()}>
-				<div>Loading goals...</div>
+				<span class="text-xs text-faint">loading goals…</span>
 			</Show>
 
 			<Show when={showQuickForm()}>

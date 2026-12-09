@@ -1,7 +1,7 @@
 ---
-import { RUN_NEEDS_HUMAN_STATUSES } from "@devpad/core/ui";
 import { getServerApiClient } from "@devpad/core/ui/api-client";
 import { Badge } from "@f0rbit/ui";
+import { needs_human_count } from "@/utils/pipeline-needs-human";
 
 interface Props {
 	project_id: string;
@@ -10,21 +10,16 @@ interface Props {
 const { project_id } = Astro.props;
 
 // Best-effort count of runs that need a human (the amber, warning-tone run statuses: awaiting
-// approval, unconfirmed) for the badge on the Pipeline tab. The set is derived from core's
-// RUN_STATUS tones, never listed here. Failures degrade gracefully: no badge, tab still renders.
-let needs_human_count = 0;
+// approval, unconfirmed) for the badge on the Pipeline tab, via the helper the project card shares.
+// Failures degrade gracefully: no badge, tab still renders.
+let needs_human = 0;
 if (Astro.locals.user) {
 	const client = getServerApiClient(Astro.locals);
 	const project_result = await client.projects.getByName(project_id);
 	if (project_result.ok && project_result.value) {
 		const pkg_result = await client.pipelines.packages.list({ project_id: project_result.value.id });
 		const pkg_id = pkg_result.ok ? pkg_result.value[0]?.id : undefined;
-		if (pkg_id) {
-			const results = await Promise.all(
-				RUN_NEEDS_HUMAN_STATUSES.map(status => client.pipelines.list({ package_id: pkg_id, status })),
-			);
-			needs_human_count = results.reduce((sum, r) => sum + (r.ok ? r.value.length : 0), 0);
-		}
+		if (pkg_id) needs_human = await needs_human_count(client, pkg_id);
 	}
 }
 
@@ -36,7 +31,7 @@ if (Astro.locals.user) {
 const pages: Array<{ name: string; label: string; href: string; count?: number }> = [
 	{ name: "docs", label: "docs", href: `/project/${project_id}/docs` },
 	{ name: "pulse", label: "pulse", href: `/project/${project_id}/pulse` },
-	{ name: "pipeline", label: "pipeline", href: `/project/${project_id}/pipeline`, count: needs_human_count },
+	{ name: "pipeline", label: "pipeline", href: `/project/${project_id}/pipeline`, count: needs_human },
 	{ name: "blog", label: "blog", href: `/project/${project_id}/blog` },
 	{ name: "settings", label: "settings", href: `/project/${project_id}/settings` },
 	{ name: "history", label: "history", href: `/project/${project_id}/history` },

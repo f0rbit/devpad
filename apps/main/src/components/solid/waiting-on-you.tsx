@@ -1,7 +1,7 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ReviewItem, ReviewItemKind } from "@devpad/api";
-import { Badge, Button } from "@f0rbit/ui";
+import { Badge, Banner, Button } from "@f0rbit/ui";
 import { createSignal, For, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 
@@ -58,14 +58,16 @@ function WaitingOnYouContent(props: WaitingOnYouProps) {
 					<Badge variant="warning">{items().length}</Badge>
 				</div>
 				<Show when={error()}>
-					<p class="waiting-on-you-error">{error()}</p>
+					<Banner tone="error" size="compact">
+						{error()}
+					</Banner>
 				</Show>
 				<div class="waiting-on-you-cards">
 					<For each={items()}>
 						{(item) => (
-							<div class="waiting-card" data-testid="waiting-card" data-kind={item.kind}>
+							<div class="card card-outline waiting-card" data-testid="waiting-card" data-kind={item.kind}>
 								<div class="waiting-card-head">
-									<span class="outline-chip">{KIND_LABEL[item.kind]}</span>
+									<Badge size="sm">{KIND_LABEL[item.kind]}</Badge>
 									<span class="waiting-card-title">{item.title}</span>
 								</div>
 								<div class="waiting-card-actions">
@@ -73,7 +75,7 @@ function WaitingOnYouContent(props: WaitingOnYouProps) {
 										when={item.kind === "signoff"}
 										fallback={
 											<a href={item.path} class="waiting-card-link">
-												Open →
+												open →
 											</a>
 										}
 									>
@@ -85,7 +87,7 @@ function WaitingOnYouContent(props: WaitingOnYouProps) {
 												run_task(decide(item, "approved"), { component: "waiting-on-you", action: "decide" });
 											}}
 										>
-											Approve
+											approve
 										</Button>
 										<Button
 											variant="ghost"
@@ -95,7 +97,7 @@ function WaitingOnYouContent(props: WaitingOnYouProps) {
 												run_task(decide(item, "changes_requested"), { component: "waiting-on-you", action: "decide" });
 											}}
 										>
-											Request changes
+											request changes
 										</Button>
 										<a href={item.path} class="waiting-card-link">
 											view →

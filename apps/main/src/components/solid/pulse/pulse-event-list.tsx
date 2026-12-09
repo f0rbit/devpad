@@ -34,30 +34,24 @@ export default function PulseEventList(props: { items: PulseEventItem[]; "data-t
 				{(item) => {
 					const is_open = () => open() === item.key;
 					const meta = event_meta(item.view);
-					// Slots are built once and passed by reference: ListRow reads each slot prop
-					// twice (its `<Show when>` and the body), and a JSX getter would create the
-					// element twice, desynchronising SSR hydration keys.
-					const leading = (
-						<Badge class="pulse-event-chip" shape="square" size="sm" variant={item.view.variant}>
-							{item.view.chip}
-						</Badge>
-					);
-					const title = <span class="pulse-event-message">{item.view.message}</span>;
-					const trailing = (
-						<span class="pulse-event-trailing">
-							<Show when={item.count}>
-								{(count) => <span class="pulse-mono">×{count().toLocaleString("en-US")}</span>}
-							</Show>
-							<span title={iso(item.at)}>{age(item.at)}</span>
-						</span>
-					);
 					return (
 						<div class="pulse-event">
 							<ListRow
-								leading={leading}
-								title={title}
+								leading={
+									<Badge class="pulse-event-chip" shape="square" size="sm" variant={item.view.variant}>
+										{item.view.chip}
+									</Badge>
+								}
+								title={<span class="pulse-event-message">{item.view.message}</span>}
 								subtitle={meta || undefined}
-								trailing={trailing}
+								trailing={
+									<span class="pulse-event-trailing">
+										<Show when={item.count}>
+											{(count) => <span class="pulse-mono">×{count().toLocaleString("en-US")}</span>}
+										</Show>
+										<span title={iso(item.at)}>{age(item.at)}</span>
+									</span>
+								}
 								onClick={
 									item.view.detail
 										? () => {

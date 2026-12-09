@@ -1,7 +1,7 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ApiKey } from "@devpad/schema";
-import { Button, Input } from "@f0rbit/ui";
+import { Banner, Button, Fieldset, FormField, Input, ListRow } from "@f0rbit/ui";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 
@@ -70,101 +70,131 @@ function ScopedKeysContent(props: ScopedKeysProps) {
 	}
 
 	return (
-		<div class="scoped-keys" data-testid="scoped-keys">
-			<Show when={revealedKey()}>
-				{(key) => (
-					<div class="scoped-key-reveal" data-testid="scoped-key-reveal">
-						<p class="text-sm">
-							New key (shown once — copy it now): <code data-testid="scoped-key-raw">{key()}</code>
-						</p>
-						<Button
-							variant="secondary"
-							size="sm"
-							data-testid="scoped-key-reveal-done"
-							onClick={() => {
-								setRevealedKey(null);
+		<Fieldset legend="project-scoped api keys" count={keys().length} data-testid="scoped-keys" class="scoped-keys">
+			<div class="stack">
+				<Show when={revealedKey()}>
+					{(key) => {
+						const done = (
+							<Button
+								variant="primary"
+								size="sm"
+								data-testid="scoped-key-reveal-done"
+								onClick={() => {
+									setRevealedKey(null);
+								}}
+							>
+								done
+							</Button>
+						);
+						return (
+							<Banner
+								tone="warning"
+								title="copy this key now; it's shown once"
+								actions={done}
+								data-testid="scoped-key-reveal"
+							>
+								<code class="scoped-key-raw" data-testid="scoped-key-raw">
+									{key()}
+								</code>
+							</Banner>
+						);
+					}}
+				</Show>
+
+				<div class="scoped-key-create">
+					<FormField
+						label="new key"
+						id="scoped-key-name"
+						class="scoped-key-name"
+						description="works only on this project's API routes"
+					>
+						<Input
+							id="scoped-key-name"
+							placeholder="key name (optional)"
+							value={name()}
+							onInput={(e) => {
+								setName(e.currentTarget.value);
 							}}
-						>
-							Done
-						</Button>
+						/>
+					</FormField>
+					<Button
+						variant="secondary"
+						data-testid="scoped-key-create"
+						loading={creating()}
+						onClick={() => {
+							run_task(create(), { component: "scoped-keys", action: "create" });
+						}}
+					>
+						create key
+					</Button>
+				</div>
+
+				<Show when={error()}>
+					<Banner tone="error" size="compact">
+						{error()}
+					</Banner>
+				</Show>
+
+				<Show when={keys().length > 0} fallback={<p class="text-sm text-faint">No project-scoped keys yet.</p>}>
+					<div class="stack stack-sm" data-testid="scoped-key-list">
+						<For each={keys()}>
+							{(key) => {
+								const subtitle = key.enabled ? "enabled" : "disabled";
+								const trailing = (
+									<Show
+										when={confirmingRevoke() === key.id}
+										fallback={
+											<Button
+												variant="ghost"
+												tone="error"
+												size="sm"
+												data-testid="scoped-key-revoke"
+												onClick={() => {
+													setConfirmingRevoke(key.id);
+												}}
+											>
+												revoke
+											</Button>
+										}
+									>
+										<span class="row row-sm">
+											<Button
+												variant="secondary"
+												tone="error"
+												size="sm"
+												data-testid="scoped-key-revoke-confirm"
+												onClick={() => {
+													run_task(revoke(key.id), { component: "scoped-keys", action: "revoke" });
+												}}
+											>
+												revoke for good
+											</Button>
+											<Button
+												variant="ghost"
+												size="sm"
+												onClick={() => {
+													setConfirmingRevoke(null);
+												}}
+											>
+												cancel
+											</Button>
+										</span>
+									</Show>
+								);
+								return (
+									<ListRow
+										title={key.name ?? "unnamed key"}
+										subtitle={subtitle}
+										trailing={trailing}
+										data-testid="scoped-key-item"
+										data-key-id={key.id}
+									/>
+								);
+							}}
+						</For>
 					</div>
-				)}
-			</Show>
-
-			<div class="row row-sm scoped-key-create">
-				<Input
-					placeholder="Key name (optional)"
-					value={name()}
-					onInput={(e) => {
-						setName(e.currentTarget.value);
-					}}
-				/>
-				<Button
-					variant="primary"
-					data-testid="scoped-key-create"
-					disabled={creating()}
-					onClick={() => {
-						run_task(create(), { component: "scoped-keys", action: "create" });
-					}}
-				>
-					Create key
-				</Button>
+				</Show>
 			</div>
-			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--error-fg)" }}>
-					{error()}
-				</p>
-			</Show>
-
-			<Show when={keys().length > 0} fallback={<p class="text-sm text-faint">No project-scoped keys yet.</p>}>
-				<ul class="list" data-testid="scoped-key-list">
-					<For each={keys()}>
-						{(key) => (
-							<li class="scoped-key-item" data-testid="scoped-key-item" data-key-id={key.id}>
-								<span>{key.name ?? "(unnamed)"}</span>
-								<span class="text-xs text-faint">{key.enabled ? "enabled" : "disabled"}</span>
-								<Show
-									when={confirmingRevoke() === key.id}
-									fallback={
-										<button
-											type="button"
-											class="thread-action-link"
-											data-testid="scoped-key-revoke"
-											onClick={() => {
-												setConfirmingRevoke(key.id);
-											}}
-										>
-											revoke
-										</button>
-									}
-								>
-									<span class="scoped-key-revoke-confirm">
-										<button
-											type="button"
-											class="thread-action-link"
-											data-testid="scoped-key-revoke-confirm"
-											onClick={() => {
-												run_task(revoke(key.id), { component: "scoped-keys", action: "revoke" });
-											}}
-										>
-											confirm?
-										</button>
-										<button
-											type="button"
-											class="thread-action-link"
-											onClick={() => {
-												setConfirmingRevoke(null);
-											}}
-										>
-											cancel
-										</button>
-									</span>
-								</Show>
-							</li>
-						)}
-					</For>
-				</ul>
-			</Show>
-		</div>
+		</Fieldset>
 	);
 }

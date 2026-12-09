@@ -193,7 +193,7 @@ test.describe("DocViewer", () => {
 
 		const panel = page.getByTestId("doc-diff-panel");
 		await expect(panel).toBeVisible();
-		await expect(panel).not.toContainText("Loading diff…");
+		await expect(panel).not.toContainText("loading diff…");
 		const panelText = await panel.innerText();
 		expect(panelText).not.toContain("devpad:thread");
 		expect(panelText).not.toContain("<!--");

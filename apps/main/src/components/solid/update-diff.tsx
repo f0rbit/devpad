@@ -199,14 +199,15 @@ export function UpdateDiff({ update, action, onActionChange, onTitleChange }: It
 		<div class="stack stack-sm" style="gap: 2px;">
 			<h5 class="row row-sm">
 				{/** @idea paid users could "generate" title using AI, could have automatic generation as option */}
-				<span>{update.type}</span>
+				<span>{update.type.toLowerCase()}</span>
 				<span> - </span>
 				{title ? (
 					<span>{title}</span>
 				) : (
 					<input
 						type="text"
-						placeholder="Enter title"
+						class="input"
+						placeholder="enter title"
 						style="width: 50ch"
 						onInput={(e) => {
 							onTitleChange(update.id, e.currentTarget.value);
@@ -260,7 +261,7 @@ function Context({ old_context, new_context }: { old_context: string | null; new
 			<div style="width: max-content" class="row row-sm" onClick={() => setOpen(!open())}>
 				<ChevronUp size={16} style={{ display: open() ? "none" : "unset" }} />
 				<ChevronDown size={16} style={{ display: open() ? "unset" : "none" }} />
-				<span>Context</span>
+				<span>context</span>
 			</div>
 			<div style={{ "margin-top": "5px", display: open() ? "grid" : "none" }}>
 				{old_context && <pre class="astro-code old">{old_context}</pre>}

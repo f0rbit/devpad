@@ -1,7 +1,7 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Task } from "@devpad/schema";
-import { Button, Empty, Input, Tree } from "@f0rbit/ui";
+import { Button, Empty, Input, Kbd, Tree } from "@f0rbit/ui";
 import Plus from "lucide-solid/icons/plus";
 import { createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
 import { track } from "@/lib/pulse";
@@ -52,6 +52,19 @@ function MoreRow(props: { remaining: number; onOpen: () => void; selected: boole
 	);
 }
 
+/** The footer hint bar, inside the outline box. */
+const HINTS: readonly { readonly key: string; readonly action: string }[] = [
+	{ key: "j/k", action: "select" },
+	{ key: "space", action: "advance" },
+	{ key: "z", action: "zoom in" },
+	{ key: "⇧z", action: "zoom out" },
+	{ key: "tab", action: "nest" },
+	{ key: "⌥↑/↓", action: "reorder" },
+	{ key: "o", action: "add child" },
+	{ key: "g", action: "graph" },
+	{ key: "m", action: "milestones" },
+];
+
 function pushNodeParam(nodeId: string | null) {
 	const url = new URL(window.location.href);
 	if (nodeId) url.searchParams.set("node", nodeId);
@@ -98,7 +111,7 @@ function OutlineContent(props: OutlineProps) {
 	const navigateTo = async (nodeId: string | null, selectAfter: string | null = null) => {
 		const data = await loadOutline(getBrowserClient(), props.project.id, nodeId);
 		if (!data) {
-			store.toast("Couldn't load that node", "error");
+			store.toast("couldn't load that node", "error");
 			return;
 		}
 		store.resetView(data, selectAfter);
@@ -281,7 +294,7 @@ function OutlineContent(props: OutlineProps) {
 				<div class="outline-main">
 					<Show
 						when={store.nodes().length > 0}
-						fallback={<Empty title="No tasks yet" description="Add your first task to get started." />}
+						fallback={<Empty title="no tasks yet" description="Add your first task to get started." />}
 					>
 						<Tree
 							nodes={store.nodes()}
@@ -297,15 +310,15 @@ function OutlineContent(props: OutlineProps) {
 						when={quickAddOpen()}
 						fallback={
 							<Button variant="ghost" size="sm" onClick={() => setQuickAddOpen(true)}>
-								<Plus size={14} /> add child <span class="outline-kbd">o</span>
+								<Plus size={14} /> add child <Kbd>o</Kbd>
 							</Button>
 						}
 					>
-						<div class="outline-row" style={{ "padding-left": "4px" }}>
+						<div class="outline-row outline-quick-add">
 							<Input
 								autofocus
 								value={quickAdd()}
-								placeholder="New task title…"
+								placeholder="new task title…"
 								onInput={(e) => setQuickAdd(e.currentTarget.value)}
 								onKeyDown={(e) => {
 									e.stopPropagation();
@@ -334,34 +347,14 @@ function OutlineContent(props: OutlineProps) {
 				/>
 			</div>
 
-			<div class="outline-hintbar">
-				<span>
-					<b>j/k</b> select
-				</span>
-				<span>
-					<b>space</b> advance
-				</span>
-				<span>
-					<b>z</b> zoom in
-				</span>
-				<span>
-					<b>⇧z</b> zoom out
-				</span>
-				<span>
-					<b>tab</b> nest
-				</span>
-				<span>
-					<b>⌥↑/↓</b> reorder
-				</span>
-				<span>
-					<b>o</b> add child
-				</span>
-				<span>
-					<b>g</b> graph lens
-				</span>
-				<span>
-					<b>m</b> milestone lens
-				</span>
+			<div class="outline-hintbar" aria-label="keyboard shortcuts">
+				<For each={HINTS}>
+					{(hint) => (
+						<span>
+							<Kbd>{hint.key}</Kbd> {hint.action}
+						</span>
+					)}
+				</For>
 			</div>
 
 			<div class="outline-toasts">

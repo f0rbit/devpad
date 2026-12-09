@@ -53,48 +53,42 @@ const detail_of = (run: PipelineRun): string[] => {
 
 const RunRow = (props: { run: PipelineRun; href: string }) => {
 	const target = () => target_of(props.run);
-	// Slots are built once and passed by reference (see AGENTS.md, "Slot props read twice"):
-	// ListRow reads leading/subtitle/trailing more than once, so inline JSX would be created
-	// twice and desynchronise hydration keys.
-	const leading = <StatusBadge kind="run" value={props.run.status} />;
-	const title = (
-		<>
-			{props.run.kind}
-			<Show when={target()}>
-				{(t) => (
-					<>
-						{" "}
-						<span class="text-faint font-mono">{t()}</span>
-					</>
-				)}
-			</Show>
-		</>
-	);
-	const trailing = (
-		<Show
-			when={ACTIONABLE[props.run.status]}
-			fallback={
-				<span class="row row-sm text-xs text-faint">
-					<Show when={age_of(props.run)}>{(age) => <span>{age()}</span>}</Show>
-					<ChevronRight size={14} aria-hidden />
-				</span>
-			}
-		>
-			<a class="btn btn-primary btn-sm" href={props.href} data-testid="pipeline-run-review">
-				<span class="btn-label">review</span>
-			</a>
-		</Show>
-	);
 	return (
 		<ListRow
 			href={props.href}
 			data-testid="pipeline-run-row"
 			data-run-id={props.run.id}
 			data-status={props.run.status}
-			leading={leading}
-			title={title}
+			leading={<StatusBadge kind="run" value={props.run.status} />}
+			title={
+				<>
+					{props.run.kind}
+					<Show when={target()}>
+						{(t) => (
+							<>
+								{" "}
+								<span class="text-faint font-mono">{t()}</span>
+							</>
+						)}
+					</Show>
+				</>
+			}
 			subtitle={detail_of(props.run).join(" · ")}
-			trailing={trailing}
+			trailing={
+				<Show
+					when={ACTIONABLE[props.run.status]}
+					fallback={
+						<span class="row row-sm text-xs text-faint">
+							<Show when={age_of(props.run)}>{(age) => <span>{age()}</span>}</Show>
+							<ChevronRight size={14} aria-hidden />
+						</span>
+					}
+				>
+					<a class="btn btn-primary btn-sm" href={props.href} data-testid="pipeline-run-review">
+						<span class="btn-label">review</span>
+					</a>
+				</Show>
+			}
 		/>
 	);
 };
@@ -108,8 +102,6 @@ export type RunListProps = {
 export default function RunList(props: RunListProps) {
 	const href = (run: PipelineRun): string => `/project/${props.project_id}/pipeline/runs/${run.id}`;
 	const total = () => props.in_flight.length + props.recent.length;
-	// Section reads `actions` several times; build the slot once.
-	const in_flight_count = <span class="text-xs text-faint">{props.in_flight.length}</span>;
 	return (
 		<Show
 			when={total() > 0}
@@ -119,7 +111,11 @@ export default function RunList(props: RunListProps) {
 		>
 			<div class="stack stack-lg">
 				<Show when={props.in_flight.length > 0}>
-					<Section title="in flight" level={3} actions={in_flight_count}>
+					<Section
+						title="in flight"
+						level={3}
+						actions={<span class="text-xs text-faint">{props.in_flight.length}</span>}
+					>
 						<div class="pipeline-run-list">
 							<For each={props.in_flight}>{(run) => <RunRow run={run} href={href(run)} />}</For>
 						</div>

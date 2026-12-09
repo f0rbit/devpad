@@ -1,9 +1,9 @@
 ---
 import { getProject, rethrow } from "@/utils/api-client";
-import ProjectSettings from "../../../components/ProjectSettings.astro";
-import ConfigEditor from "../../../components/solid/config-editor";
+import type { Branch } from "../../../components/solid/config-editor";
 import HookDeliveries from "../../../components/solid/project/hook-deliveries";
 import ScopedKeys from "../../../components/solid/project/scoped-keys";
+import ProjectSettingsForm from "../../../components/solid/project-settings";
 import PageLayout from "../../../layouts/PageLayout.astro";
 import ProjectLayout from "../../../layouts/ProjectLayout.astro";
 
@@ -11,7 +11,7 @@ const project_id = Astro.params.project_id!;
 
 const guard = await getProject(Astro);
 if (guard instanceof Response) return guard;
-const { client, project } = guard;
+const { client, project, user } = guard;
 
 const [config_result, tags_result] = await Promise.all([client.projects.config.load(project.id), client.tags.list()]);
 if (!config_result.ok) return rethrow(config_result.error);
@@ -21,7 +21,7 @@ const available_tags = tags_result.value;
 
 const [owner, repo] = project.repo_url ? project.repo_url.split("/").slice(-2) : [null, null];
 
-let branches: any[] | null = null;
+let branches: Branch[] | null = null;
 if (owner && repo) {
 	const branches_result = await client.github.branches(owner, repo);
 	if (branches_result.ok) {
@@ -30,19 +30,16 @@ if (owner && repo) {
 }
 ---
 
-<PageLayout title={`Settings - ${project_id}`}>
+<PageLayout title={`settings - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<div class="stack stack-sm" style="gap: 5px">
-			<h5>project settings</h5>
-			<ProjectSettings project={project} />
-			<br />
-			<h5>scanning settings</h5>
-			<ConfigEditor id={project.id} config={config.config} branches={branches} scan_branch={project.scan_branch} user_tags={available_tags} client:load />
-			<br />
-			<h5>project-scoped API keys</h5>
+		<div class="stack stack-lg settings-page">
+			<ProjectSettingsForm
+				project={project}
+				owner_id={user.id}
+				scanning={{ config: config.config, branches, scan_branch: project.scan_branch, user_tags: available_tags }}
+				client:load
+			/>
 			<ScopedKeys projectId={project.id} client:load />
-			<br />
-			<h5>hook deliveries</h5>
 			<HookDeliveries projectId={project.id} client:load />
 		</div>
 	</ProjectLayout>

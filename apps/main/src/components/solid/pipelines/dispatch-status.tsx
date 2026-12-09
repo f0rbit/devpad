@@ -87,34 +87,27 @@ const DispatchStatusPanelContent = (props: DispatchStatusPanelProps) => {
 			<Show when={dispatches().length > 0}>
 				<div class="run-dispatch-list">
 					<For each={dispatches()}>
-						{(d) => {
-							// Slots built once (AGENTS.md, "Slot props read twice").
-							const leading = <StatusBadge kind="dispatch" value={d.status} />;
-							const title = <span class="font-mono">{d.stage_name}</span>;
-							const subtitle = (
-								<Show when={d.error} fallback={d.commit_sha ? `commit ${short_sha(d.commit_sha)}` : undefined}>
-									<span class="run-dispatch-error">{d.error}</span>
-								</Show>
-							);
-							const trailing = (
-								<Show when={d.commit_sha}>
-									{(sha) => (
-										<code class="font-mono text-xs text-faint" title={sha()}>
-											{short_sha(sha())}
-										</code>
-									)}
-								</Show>
-							);
-							return (
-								<ListRow
-									data-testid={`dispatch-row-${d.stage_name}`}
-									leading={leading}
-									title={title}
-									subtitle={subtitle}
-									trailing={trailing}
-								/>
-							);
-						}}
+						{(d) => (
+							<ListRow
+								data-testid={`dispatch-row-${d.stage_name}`}
+								leading={<StatusBadge kind="dispatch" value={d.status} />}
+								title={<span class="font-mono">{d.stage_name}</span>}
+								subtitle={
+									<Show when={d.error} fallback={d.commit_sha ? `commit ${short_sha(d.commit_sha)}` : undefined}>
+										<span class="run-dispatch-error">{d.error}</span>
+									</Show>
+								}
+								trailing={
+									<Show when={d.commit_sha}>
+										{(sha) => (
+											<code class="font-mono text-xs text-faint" title={sha()}>
+												{short_sha(sha())}
+											</code>
+										)}
+									</Show>
+								}
+							/>
+						)}
 					</For>
 				</div>
 			</Show>

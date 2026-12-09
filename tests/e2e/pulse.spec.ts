@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { E2E_SESSION_ID } from "./fixtures/outline-ids";
 
 /**
  * Phase 4B — pulse dashboard rendering smoke tests.
@@ -30,17 +31,29 @@ const inject_test_user = async (context: any) => {
 			});
 		},
 	);
+	// The worker validates the session cookie on browser API calls (project create).
+	await context.addCookies([{ name: "auth_session", value: E2E_SESSION_ID, domain: "localhost", path: "/" }]);
 };
 
 const create_project = async (page: any, projectId: string) => {
 	await page.goto("/project/create");
+	// The form is a `client:load` island: fields filled before hydration are reset and the
+	// first click can land before its handler is attached.
+	await page.waitForLoadState("networkidle");
 	await page.fill("#project_id", projectId);
 	await page.fill("#name", `Pulse Test ${projectId}`);
 	await page.fill("#description", "Pulse e2e fixture project");
 	await page.selectOption("#status", "development");
 	await page.selectOption("#visibility", "private");
 	await page.click("#submit");
-	await page.waitForURL(`/project/${projectId}`);
+	const navigated = await page.waitForURL(`/project/${projectId}`, { timeout: 5_000 }).then(
+		() => true,
+		() => false,
+	);
+	if (!navigated) {
+		await page.click("#submit");
+		await page.waitForURL(`/project/${projectId}`);
+	}
 };
 
 test.describe("Pulse dashboard", () => {
@@ -90,10 +103,9 @@ test.describe("Pulse dashboard", () => {
 		for (const tab of ["errors", "logs", "requests", "subscriptions"] as const) {
 			const response = await page.goto(`/project/${projectId}/pulse?tab=${tab}`);
 			expect(response?.status()).toBeLessThan(500);
-			// The testid sits on the tab label; the active state is on its SegmentedControl link.
-			const label = page.getByTestId(`pulse-tab-${tab}`);
-			await expect(label).toBeVisible();
-			await expect(page.locator("a", { has: label })).toHaveClass(/active/);
+			const link = page.getByTestId(`pulse-tab-${tab}`);
+			await expect(link).toBeVisible();
+			await expect(link).toHaveClass(/active/);
 		}
 	});
 
@@ -104,6 +116,6 @@ test.describe("Pulse dashboard", () => {
 
 		const response = await page.goto(`/project/${projectId}/pulse?tab=garbage`);
 		expect(response?.status()).toBeLessThan(500);
-		await expect(page.locator("a", { has: page.getByTestId("pulse-tab-overview") })).toHaveClass(/active/);
+		await expect(page.getByTestId("pulse-tab-overview")).toHaveClass(/active/);
 	});
 });

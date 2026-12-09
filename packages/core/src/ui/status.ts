@@ -18,6 +18,7 @@
 import type {
 	DispatchStatus,
 	DocumentStatus,
+	HookDeliveryStatus,
 	RunStatus,
 	SignoffDecision,
 	StageEventKind,
@@ -212,6 +213,13 @@ export const PROJECT_STATUS = {
 	ABANDONED: { tone: "neutral", label: "abandoned", icon: "archive" },
 } as const satisfies Record<ProjectStatus, StatusSpec>;
 
+export const HOOK_DELIVERY = {
+	pending: { tone: "info", label: "pending", icon: "clock" },
+	delivered: { tone: "success", label: "delivered", icon: "check" },
+	failed_transient: { tone: "warning", label: "retrying", icon: "rotate-ccw" },
+	failed_permanent: { tone: "error", label: "failed", icon: "x" },
+} as const satisfies Record<HookDeliveryStatus, StatusSpec>;
+
 /** Every status kind StatusBadge accepts, keyed to its value union. */
 export type StatusKinds = {
 	run: RunStatus;
@@ -224,6 +232,7 @@ export type StatusKinds = {
 	signoff: SignoffState;
 	pr: PrState;
 	project: ProjectStatus;
+	hook_delivery: HookDeliveryStatus;
 };
 
 export type StatusKind = keyof StatusKinds;
@@ -239,6 +248,7 @@ export const STATUS_MAPS: { [K in StatusKind]: Record<StatusKinds[K], StatusSpec
 	signoff: SIGNOFF_STATE,
 	pr: PR_STATE,
 	project: PROJECT_STATUS,
+	hook_delivery: HOOK_DELIVERY,
 };
 
 export const status_spec = <K extends StatusKind>(kind: K, value: StatusKinds[K]): StatusSpec =>

@@ -1,3 +1,4 @@
+import { Button } from "@f0rbit/ui";
 import X from "lucide-solid/icons/x";
 import { onMount, type JSX } from "solid-js";
 
@@ -8,6 +9,8 @@ export type LensShellProps = {
 	headerExtra?: JSX.Element;
 	/** Any key not already handled by the shell (Escape) — the shell always stops propagation first. */
 	onKey?: (e: KeyboardEvent) => void;
+	/** `fill` (default) takes the viewport, for a pannable surface; `content` sizes to its content up to the viewport and scrolls inside. */
+	size?: "fill" | "content";
 	children: JSX.Element;
 };
 
@@ -71,13 +74,13 @@ export function LensShell(props: LensShellProps) {
 			tabIndex={-1}
 			onKeyDown={onKeyDown}
 		>
-			<div class="lens-panel">
+			<div class={props.size === "content" ? "lens-panel lens-panel-content" : "lens-panel"}>
 				<div class="lens-header">
 					<h2 class="lens-title">{props.title}</h2>
 					<div class="lens-header-extra">{props.headerExtra}</div>
-					<button type="button" class="lens-close" onClick={props.onClose} aria-label="Close lens (Esc)">
+					<Button variant="ghost" size="sm" icon label="close (esc)" class="lens-close" onClick={props.onClose}>
 						<X size={16} />
-					</button>
+					</Button>
 				</div>
 				<div class="lens-body">{props.children}</div>
 			</div>

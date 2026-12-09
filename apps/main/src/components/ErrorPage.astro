@@ -1,0 +1,43 @@
+---
+import { ErrorState } from "@devpad/core/ui";
+import PageLayout from "@/layouts/PageLayout.astro";
+import { error_copy } from "@/utils/error-page";
+
+interface Props {
+	status: number;
+}
+
+const { status } = Astro.props;
+const copy = error_copy(status);
+const signed_in = Boolean(Astro.locals.user);
+---
+
+<PageLayout title={`${copy.title} - devpad`} noindex>
+	<main class="error-page">
+		<ErrorState code={`${String(status)} · ${copy.label}`} title={copy.title} description={copy.description}>
+			<Fragment slot="actions">
+				{status === 401 ? (
+					<>
+						<a href="/api/auth/login" class="btn btn-primary" data-testid="error-sign-in">sign in with GitHub</a>
+						<a href="/" class="btn btn-ghost">home</a>
+					</>
+				) : signed_in ? (
+					<>
+						<a href="/project" class="btn btn-primary" data-testid="error-home">go to projects</a>
+						<a href="/" class="btn btn-ghost">home</a>
+					</>
+				) : (
+					<a href="/" class="btn btn-primary" data-testid="error-home">go home</a>
+				)}
+			</Fragment>
+		</ErrorState>
+	</main>
+</PageLayout>
+
+<style>
+	.error-page {
+		min-height: 50vh;
+		display: flex;
+		align-items: center;
+	}
+</style>

@@ -16,7 +16,15 @@
 import type { Locator, Page } from "playwright";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "../e2e/fixtures/canvas-staging";
 import { E2E_TASK_CHILD_2 } from "../e2e/fixtures/outline-ids";
-import { type AppName, canvas_context_name, PROJECT_HOME, RUN_ROUTE } from "../render/routes";
+import {
+	type AppName,
+	canvas_context_name,
+	IMPORT_REPO,
+	NO_GITHUB_SESSION_COOKIE_VALUE,
+	PROJECT_HOME,
+	RUN_ROUTE,
+	SESSION_COOKIE_NAME,
+} from "../render/routes";
 
 export type StateTarget = {
 	app: AppName;
@@ -62,6 +70,14 @@ const with_retry = async (action: () => Promise<void>, check: (timeout: number) 
 	await check(STATE_TIMEOUT_MS);
 };
 
+/** Resolves once the form field matched by `selector` holds `value` (an input's value is a property, not an attribute). */
+const expect_value = (page: Page, selector: string, value: string, timeout = STATE_TIMEOUT_MS): Promise<unknown> =>
+	page.waitForFunction(
+		([sel, expected]) => document.querySelector<HTMLInputElement | HTMLTextAreaElement>(sel)?.value === expected,
+		[selector, value] as const,
+		{ timeout },
+	);
+
 const tab_selected = (page: Page, prefix: string, tab: string): Promise<void> =>
 	// The testid sits on the tab's label span in some navs and on the link itself in others;
 	// `aria-current` is always on the link.
@@ -83,7 +99,8 @@ const tab_states = (prefix: "pipeline" | "pulse", on: StateTarget, tabs: readonl
 
 // ─── canvas ──────────────────────────────────────────────────────────
 
-const CANVAS_LEVEL_LABEL = { neighborhood: "Neighborhood", node: "Node", detail: "Detail" } as const;
+/** The HUD zoom control is a radiogroup; "neighborhood" is labelled "area". */
+const CANVAS_LEVEL_LABEL = { neighborhood: "area", node: "node", detail: "detail" } as const;
 
 const canvas_ready = (page: Page): Promise<void> =>
 	visible(page.locator('[data-testid="canvas-viewport"][data-canvas-ready="true"]'), 15_000);
@@ -94,7 +111,7 @@ const camera_settled = (page: Page, timeout: number): Promise<void> =>
 /** Same as canvas-core.spec's `clickLevel`: the HUD button, then `data-lod` on a rendered node, then a settled camera. */
 const canvas_level = async (page: Page, level: keyof typeof CANVAS_LEVEL_LABEL): Promise<void> => {
 	await canvas_ready(page);
-	const button = page.getByRole("button", { name: CANVAS_LEVEL_LABEL[level], exact: true });
+	const button = page.getByRole("radio", { name: CANVAS_LEVEL_LABEL[level], exact: true });
 	await with_retry(
 		() => button.click(),
 		(timeout) => visible(page.locator(`[data-canvas-node][data-lod="${level}"]:visible`), timeout),
@@ -152,8 +169,7 @@ const open_lens = async (page: Page, key: "g" | "m", testid: string): Promise<vo
 		(timeout) => visible(page.getByTestId("lens-overlay"), timeout),
 	);
 	await visible(page.getByTestId(testid));
-	// The row click can scroll the page; frame the lens from the origin. (On mobile the lens still
-	// sits offset: it is `inset: 0` in the outline's allowlisted 438px-wide layout viewport.)
+	// The row click can scroll the page; frame the lens from the origin.
 	await page.evaluate(() => {
 		window.scrollTo(0, 0);
 	});
@@ -251,6 +267,44 @@ export const CENSUS_STATES: readonly CensusState[] = [
 		act: async (page) => {
 			await visible(page.getByTestId("waiting-card"));
 			await page.getByTestId("waiting-on-you").scrollIntoViewIfNeeded();
+		},
+	},
+	{
+		// Importing a repo fills the fields and locks the GitHub url; saving
+		// without an id shows the error Banner (no write reaches the API).
+		name: "github-import",
+		on: { app: "main", template: "/project/create" },
+		act: async (page) => {
+			const importer = page.locator("#project-importer");
+			await with_retry(
+				async () => {
+					await importer.fill(IMPORT_REPO.name);
+					await importer.dispatchEvent("change");
+				},
+				async (timeout) => {
+					await expect_value(page, "#name", IMPORT_REPO.name, timeout);
+				},
+			);
+			await expect_value(page, "#description", IMPORT_REPO.description);
+			await expect_value(page, "#github_url", IMPORT_REPO.html_url);
+			if (!(await page.locator("#github_url").isDisabled()))
+				throw new Error("#github_url is editable while a repo is imported");
+			await page.locator("#project_id").fill("");
+			await page.locator("#submit").click();
+			await visible(page.getByTestId("project-settings-error"));
+		},
+	},
+	{
+		// The same user, signed in through a session without a GitHub token:
+		// the import field gives way to the "connect GitHub" banner.
+		name: "no-github",
+		on: { app: "main", template: "/project/create" },
+		act: async (page) => {
+			await page
+				.context()
+				.addCookies([{ name: SESSION_COOKIE_NAME, value: NO_GITHUB_SESSION_COOKIE_VALUE, url: page.url() }]);
+			await page.reload();
+			await visible(page.getByTestId("github-connect"));
 		},
 	},
 ];

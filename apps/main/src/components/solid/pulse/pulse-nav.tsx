@@ -24,11 +24,8 @@ export default function PulseNav(props: PulseNavProps) {
 	const tabs = () =>
 		PULSE_TABS.map((name) => ({
 			value: name,
-			label: (
-				<span data-tab={name} data-testid={`pulse-tab-${name}`}>
-					{TAB_LABEL[name]}
-				</span>
-			),
+			label: TAB_LABEL[name],
+			attrs: { "data-tab": name, "data-testid": `pulse-tab-${name}` },
 			count: name === "errors" && props.errorCount ? props.errorCount : undefined,
 			href: pulse_href(props.projectSlug, name, props.range),
 		}));

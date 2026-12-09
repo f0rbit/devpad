@@ -1,5 +1,6 @@
+import { TASK_PROGRESS } from "@devpad/core/ui";
 import type { Task } from "@devpad/schema";
-import { Badge } from "@f0rbit/ui";
+import { Avatar, Badge, type BadgeVariant, Tooltip } from "@f0rbit/ui";
 import Layers from "lucide-solid/icons/layers";
 import Link2 from "lucide-solid/icons/link-2";
 import MilestoneIcon from "lucide-solid/icons/milestone";
@@ -7,7 +8,7 @@ import PenLine from "lucide-solid/icons/pen-line";
 import RotateCcw from "lucide-solid/icons/rotate-ccw";
 import Target from "lucide-solid/icons/target";
 import Zap from "lucide-solid/icons/zap";
-import { type Component, createEffect, createSignal, Show } from "solid-js";
+import { type Component, createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import { run_task } from "@/lib/run-task";
 import { Ring } from "./ring";
@@ -20,6 +21,18 @@ const KIND_ICON: Partial<Record<Task["kind"], IconComponent>> = {
 	milestone: MilestoneIcon,
 	goal: Target,
 	approval: PenLine,
+};
+
+/** At most this many chips per row; one icon or avatar rides alongside them. */
+const CHIP_BUDGET = 2;
+
+type RowChip = {
+	readonly key: string;
+	readonly variant: BadgeVariant;
+	readonly class: string;
+	readonly title: string;
+	readonly label: string;
+	readonly linked?: boolean;
 };
 
 type OutlineRowProps = {
@@ -40,6 +53,55 @@ export function OutlineRow(props: OutlineRowProps) {
 	const isRippling = () => props.store.rippling().has(task().id);
 	const Icon = () => KIND_ICON[task().kind];
 	const edge = () => props.store.edgeSummary[task().id];
+	const claimedBy = () => (task().progress === "COMPLETED" ? null : task().claimed_by);
+
+	// Most load-bearing first; the budget drops the rest (the rail shows everything).
+	// `high` leads so it survives the phone cap of one chip.
+	const chips = createMemo((): RowChip[] => {
+		const summary = edge();
+		const list: RowChip[] = [];
+		if (task().priority === "HIGH") {
+			list.push({ key: "high", variant: "warning", class: "outline-chip-hi", title: "high priority", label: "high" });
+		}
+		const blocked = summary?.blocked_count ?? 0;
+		if (blocked > 0) {
+			list.push({
+				key: "blocked",
+				variant: "error",
+				class: "outline-chip-blocked",
+				title: "blocked by other open tasks",
+				label: String(blocked),
+				linked: true,
+			});
+		} else if (summary?.ready) {
+			list.push({
+				key: "ready",
+				variant: "success",
+				class: "outline-chip-ready",
+				title: "ready to start",
+				label: "ready",
+			});
+		}
+		if (summary?.stale) {
+			list.push({
+				key: "stale",
+				variant: "warning",
+				class: "outline-chip-stale",
+				title: "an open child was added after this node auto-completed",
+				label: "stale",
+			});
+		}
+		if (task().completion_policy === "auto_children" && isChildful()) {
+			list.push({
+				key: "auto",
+				variant: "default",
+				class: "outline-chip-auto",
+				title: "completes when all its children are done",
+				label: "auto",
+			});
+		}
+		return list.slice(0, CHIP_BUDGET);
+	});
 
 	createEffect(() => {
 		if (isRenaming()) setDraft(task().title);
@@ -70,13 +132,15 @@ export function OutlineRow(props: OutlineRowProps) {
 				disabled={isPending()}
 				title={
 					isChildful()
-						? "Zoom into node (z)"
+						? "zoom into node (z)"
 						: task().kind === "approval"
-							? "Approve (sign-off)"
-							: "Advance status (space)"
+							? "approve (sign-off)"
+							: "advance status (space)"
 				}
 				aria-label={
-					isChildful() ? `Zoom into ${task().title}` : `${task().title} — ${task().progress}, click to advance`
+					isChildful()
+						? `zoom into ${task().title}`
+						: `${task().title} — ${TASK_PROGRESS[task().progress].label}, click to advance`
 				}
 				onClick={onBulletClick}
 			>
@@ -96,14 +160,20 @@ export function OutlineRow(props: OutlineRowProps) {
 				>
 					<Ring
 						rollup={props.store.rollups[task().id]}
-						size={21}
+						size={18}
 						auto={task().completion_policy === "auto_children"}
 						rippling={isRippling()}
 					/>
 				</Show>
 			</button>
 
-			<Show when={Icon()}>{(icon) => <Dynamic component={icon()} size={13} />}</Show>
+			<Show when={Icon()}>
+				{(icon) => (
+					<span class="outline-kind">
+						<Dynamic component={icon()} size={13} />
+					</span>
+				)}
+			</Show>
 
 			<Show
 				when={!isRenaming()}
@@ -142,44 +212,44 @@ export function OutlineRow(props: OutlineRowProps) {
 			</Show>
 
 			<span class="outline-chips">
-				<Show when={task().priority === "HIGH"}>
-					<span class="outline-chip outline-chip-hi">HIGH</span>
-				</Show>
-				<Show when={task().completion_policy === "auto_children" && isChildful()}>
-					<span
-						class="outline-chip outline-chip-auto"
-						title="completion_policy: auto_children — completes when all children are done"
-					>
-						auto ⚙
-					</span>
-				</Show>
-				<Show when={(edge()?.blocked_count ?? 0) > 0}>
-					<span class="outline-chip outline-chip-blocked" title="blocked by other open tasks">
-						<Link2 size={10} /> {edge()?.blocked_count}
-					</span>
-				</Show>
-				<Show when={edge()?.ready}>
-					<span class="outline-chip outline-chip-ready">ready</span>
-				</Show>
-				<Show when={edge()?.hook}>
-					<span class="outline-chip outline-chip-hook" title="a hook is subscribed to this node's completion">
-						<Zap size={10} /> hook
-					</span>
-				</Show>
-				<Show when={edge()?.stale}>
-					<span
-						class="outline-chip outline-chip-stale"
-						title="an open child was added after this node auto-completed (sticky semantics)"
-					>
-						stale
-					</span>
+				<For each={chips()}>
+					{(chip) => (
+						<Badge
+							variant={chip.variant}
+							shape="square"
+							size="sm"
+							class={`outline-chip ${chip.class}`}
+							title={chip.title}
+						>
+							<Show when={chip.linked}>
+								<Link2 size={11} aria-hidden="true" />
+							</Show>
+							{chip.label}
+						</Badge>
+					)}
+				</For>
+				<Show
+					when={claimedBy()}
+					fallback={
+						<Show when={edge()?.hook}>
+							<span class="outline-hook" title="a hook runs when this node completes">
+								<Zap size={13} aria-label="hook" />
+							</span>
+						</Show>
+					}
+				>
+					{(agent) => (
+						<Tooltip content={`claimed by ${agent()}`}>
+							<Avatar name={agent()} size="sm" class="outline-claim" />
+						</Tooltip>
+					)}
 				</Show>
 				<Show when={task().completed_via === "policy"}>
 					<button
 						type="button"
 						class="outline-reopen"
 						disabled={isPending()}
-						title="Reopen — this was auto-completed by policy, not by you"
+						title="reopen: this was completed by its policy, not by you"
 						aria-label={`Reopen ${task().title}`}
 						onClick={(e) => {
 							e.stopPropagation();
@@ -188,11 +258,6 @@ export function OutlineRow(props: OutlineRowProps) {
 					>
 						<RotateCcw size={11} /> reopen
 					</button>
-				</Show>
-				<Show when={task().claimed_by && task().progress !== "COMPLETED"}>
-					<Badge variant="info" class="outline-claim">
-						claimed · {task().claimed_by}
-					</Badge>
 				</Show>
 			</span>
 

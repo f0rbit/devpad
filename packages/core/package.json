@@ -51,6 +51,7 @@
 		"./ui/api-client": "./src/ui/api-client.ts",
 		"./ui/client": "./src/ui/client.ts",
 		"./ui/buffer-html": "./src/ui/buffer-html.ts",
+		"./ui/doc-render-css": "./src/ui/styles/doc-render-css.ts",
 		"./ui/island-boundary": "./src/ui/island-boundary.tsx",
 		"./ui/middleware": "./src/ui/middleware.ts"
 	},
@@ -63,7 +64,7 @@
 		"@devpad/pipeline-templates": "workspace:*",
 		"@devpad/schema": "workspace:*",
 		"@f0rbit/corpus": "^0.6.0",
-		"@f0rbit/ui": "0.2.0",
+		"@f0rbit/ui": "0.2.2",
 		"@octokit/auth-oauth-app": "^9.0.1",
 		"@octokit/rest": "^22.0.0",
 		"@octokit/types": "^14.1.0",

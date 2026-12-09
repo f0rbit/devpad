@@ -139,16 +139,17 @@ function AnalysisTemplateListContent(props: AnalysisTemplateListProps) {
 		},
 	];
 
-	// Section reads `actions` more than once; build the slot once (AGENTS.md, "Slot props read twice").
-	const create_button = (
-		<Button variant="primary" size="sm" onClick={openCreate} data-testid="analysis-template-create">
-			<Plus size={16} /> new template
-		</Button>
-	);
-
 	return (
 		<div class="stack stack-sm">
-			<Section title="analysis templates" level={3} actions={create_button}>
+			<Section
+				title="analysis templates"
+				level={3}
+				actions={
+					<Button variant="primary" size="sm" onClick={openCreate} data-testid="analysis-template-create">
+						<Plus size={16} /> new template
+					</Button>
+				}
+			>
 				<div class="stack stack-sm">
 					<Show when={error()}>{(message) => <Banner tone="error" title={message()} />}</Show>
 					<Show

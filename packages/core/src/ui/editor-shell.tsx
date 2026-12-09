@@ -31,6 +31,8 @@ export type EditorShellProps = {
 	titlePlaceholder?: string;
 	/** Accessible name for the title input. Default "title". */
 	titleLabel?: string;
+	/** `id` of the title input, for forms addressed by id. */
+	titleId?: string;
 	fields?: readonly EditorField[];
 	/** Status line, e.g. "last saved 2 min ago · by you". */
 	status?: JSX.Element;
@@ -58,6 +60,7 @@ export function EditorShell(props: EditorShellProps) {
 			<div class="editor-shell-header">
 				<input
 					type="text"
+					id={props.titleId}
 					class="editor-shell-title"
 					aria-label={props.titleLabel ?? "title"}
 					placeholder={props.titlePlaceholder ?? "untitled"}

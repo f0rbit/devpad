@@ -9,7 +9,8 @@
  *
  * Usage: `bun run census:pair -- [--theme light|dark|both] [--mobile]
  *   [--run <census run dir>] [--before <audit shots dir>] <key-glob>…`
- * Defaults: `--run .census/latest`; `--before` is `.plans/ui-audit/shots`
+ * Defaults: `--run` is the newer of `.census/latest` and `.census/latest-partial`
+ * (a `census --only …` run), never `latest-check`; `--before` is `.plans/ui-audit/shots`
  * in this checkout, else in the primary checkout (`.plans/` is untracked, so a
  * linked worktree has none).
  */
@@ -92,7 +93,16 @@ const args = parsed.success ? parsed.data : fail("unreachable");
 if (raw.positionals.length === 0) fail("give at least one census key glob (e.g. 'main__run-*' or '*')");
 
 const map = map_schema.parse(JSON.parse(readFileSync(MAP_PATH, "utf-8")));
-const run_dir = realpathSync(resolve(args.run ?? join(ROOT, ".census", "latest")));
+/** Run dirs are ISO stamps, so the larger link target is the newer run. */
+const newest_screenshot_run = (): string => {
+	const targets = ["latest", "latest-partial"]
+		.map((link) => join(ROOT, ".census", link))
+		.filter((path) => existsSync(path))
+		.map((path) => realpathSync(path))
+		.toSorted();
+	return targets.at(-1) ?? fail("no census run yet — run `bun run census` first");
+};
+const run_dir = realpathSync(resolve(args.run ?? newest_screenshot_run()));
 const before_dir = audit_dir(args.before);
 const out_dir = join(run_dir, "pairs");
 mkdirSync(out_dir, { recursive: true });

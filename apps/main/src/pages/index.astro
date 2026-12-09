@@ -1,8 +1,24 @@
 ---
-import { Badge, Button, Tab, TabList, TabPanel, Tabs } from "@f0rbit/ui";
+import { StatusBadge } from "@devpad/core/ui";
+import { Avatar, Badge, CodeBlock, Tab, TabList, TabPanel, Tabs } from "@f0rbit/ui";
+import Activity from "lucide-solid/icons/activity";
+import ArrowRight from "lucide-solid/icons/arrow-right";
+import Bot from "lucide-solid/icons/bot";
+import Folder from "lucide-solid/icons/folder";
+import Globe from "lucide-solid/icons/globe";
+import Monitor from "lucide-solid/icons/monitor";
+import PenLine from "lucide-solid/icons/pen-line";
+import Search from "lucide-solid/icons/search";
+import Square from "lucide-solid/icons/square";
+import SquareCheck from "lucide-solid/icons/square-check";
+import SquareDot from "lucide-solid/icons/square-dot";
+import Terminal from "lucide-solid/icons/terminal";
 import DevpadLogo from "@/components/solid/devpad-logo";
+import GithubIcon from "@/components/solid/github-icon";
 import GithubLogin from "@/components/solid/github-login";
 import Layout from "@/layouts/Layout.astro";
+
+const user = Astro.locals.user;
 
 const keywords = [
 	"devpad",
@@ -99,6 +115,86 @@ const structuredData = [
 		description: "REST API documentation for integrating devpad into your workflow.",
 	},
 ];
+
+const FEATURES = [
+	{ icon: Folder, title: "project management", body: "Organise your projects with GitHub integration, milestone tracking and versioning. Link repositories, set goals and track progress from one dashboard." },
+	{ icon: Search, title: "task scanning", body: "Scan your codebase for @todo comments and extract them as trackable tasks, with tagging, priorities and diff-based updates." },
+	{ icon: PenLine, title: "blog platform", body: "Write and publish with a markdown editor. Organise posts with categories and tags, link them to projects, and read everything through the API." },
+	{ icon: Activity, title: "media timeline", body: "Aggregate your activity from GitHub, Reddit, Bluesky and more into one timeline: your digital footprint in a single view." },
+];
+
+const PREVIEW_PROJECTS = [
+	{ name: "game-engine", description: "A 2D game engine built with WebGL and TypeScript.", status: "LIVE", updated: "2d ago" },
+	{ name: "blog-theme", description: "A minimal theme for the devpad blog platform.", status: "DEVELOPMENT", updated: "5d ago" },
+	{ name: "cli-tool", description: "A command-line interface for managing devpad resources.", status: "PAUSED", updated: "2w ago" },
+] as const;
+
+const PREVIEW_TASKS = [
+	{ title: "implement token refresh with retry logic", summary: "The auth module needs a graceful retry on token expiry.", progress: "UNSTARTED", due: { state: "due_soon", label: "tomorrow" } },
+	{ title: "add dark mode toggle", summary: "The settings page needs a theme switcher.", progress: "IN_PROGRESS", due: { state: "future", label: "next week" } },
+	{ title: "write API documentation", summary: "Document every public endpoint with examples.", progress: "UNSTARTED", due: null },
+	{ title: "fix login redirect bug", summary: "The OAuth callback redirected to the wrong page.", progress: "COMPLETED", due: null },
+] as const;
+
+const PROGRESS_ICON = { UNSTARTED: Square, IN_PROGRESS: SquareDot, COMPLETED: SquareCheck } as const;
+
+const PREVIEW_POSTS = [
+	{ title: "building a game engine from scratch", description: "A deep dive into WebGL rendering pipelines and entity component systems.", category: "development", date: "15 jan 2026" },
+	{ title: "API-first project management", description: "Why every feature in devpad is an API call, and how to build your own integrations.", category: "tutorial", date: "28 jan 2026" },
+];
+
+const PREVIEW_MEDIA = [
+	{ platform: "github", age: "2 hours ago", text: "pushed 3 commits to f0rbit/engine" },
+	{ platform: "reddit", age: "yesterday", text: "posted in r/typescript about code scanning patterns" },
+	{ platform: "bluesky", age: "3 days ago", text: "shared a thread about building developer tools" },
+];
+
+const CLIENTS = [
+	{ icon: Bot, title: "MCP server", body: "AI tool integration for Claude, Cursor and opencode. Ask your assistant to create tasks or query data directly." },
+	{ icon: Terminal, title: "CLI", body: "Script and automate from your terminal: pipe devpad data into other tools or manage projects without a browser." },
+	{ icon: Monitor, title: "web app", body: "The devpad dashboard at devpad.tools: manage projects, review scanned tasks, write posts and browse your timeline." },
+];
+
+const CONSUMERS = [
+	{ icon: Globe, title: "portfolio site", body: "Pull projects, posts and activity into your personal website, kept in sync through the API." },
+	{ icon: GithubIcon, title: "GitHub integration", body: "Link repositories and scan for TODO comments. devpad picks up changes on push and creates or updates tasks." },
+	{ icon: Activity, title: "media aggregation", body: "Aggregate activity from GitHub, Reddit, Bluesky and more, and show the timeline anywhere." },
+];
+
+const EXPLORE = [
+	{ href: "/project", title: "projects", body: "Manage your project portfolio." },
+	{ href: "/todo", title: "tasks", body: "Track and organise your work." },
+	{ href: "https://blog.devpad.tools", title: "blog", body: "Write and publish articles." },
+	{ href: "https://media.devpad.tools", title: "media", body: "Your digital footprint." },
+];
+
+const TASKS_CURL = `$ curl -s https://api.devpad.tools/v1/tasks \\
+    -H "Authorization: Bearer dp_sk_..." | jq '.[:2]'
+
+[
+  {
+    "title": "implement token refresh",
+    "priority": "HIGH",
+    "progress": "UNSTARTED",
+    "project": "game-engine"
+  },
+  {
+    "title": "add rate limiting",
+    "priority": "MEDIUM",
+    "progress": "IN_PROGRESS",
+    "project": "game-engine"
+  }
+]`;
+
+const PROJECTS_CURL = `$ curl -s https://api.devpad.tools/v1/projects \\
+    -H "Authorization: Bearer dp_sk_..." | jq '.[0]'
+
+{
+  "name": "game-engine",
+  "status": "LIVE",
+  "current_version": "2.1.0",
+  "repo_url": "https://github.com/f0rbit/engine"
+}`;
 ---
 
 <Layout
@@ -110,116 +206,84 @@ const structuredData = [
 	<body>
 		<script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 		<nav class="landing-nav row row-between">
-			<a href="/" class="row" style="gap: var(--space-sm); text-decoration: none; color: inherit;">
+			<a href="/" class="row row-sm landing-brand">
 				<DevpadLogo size={24} client:load />
 				<span class="font-medium">devpad</span>
 			</a>
-			<GithubLogin client:load />
+			{user ? (
+				<span class="row row-sm" data-testid="landing-authed">
+					<a href="/account" class="row" title="account">
+						<Avatar name={user.name} size="sm" />
+					</a>
+					<a href="/project" class="btn btn-primary btn-sm">projects →</a>
+				</span>
+			) : (
+				<GithubLogin client:load />
+			)}
 		</nav>
 
 		<section class="landing-hero">
 			<div class="dot-grid"></div>
-			<div class="cluster" style="justify-content: center;">
-				<Badge client:load variant="default">TypeScript</Badge>
-				<Badge client:load variant="default">Open Source</Badge>
-				<Badge client:load variant="default">MIT License</Badge>
+			<div class="row row-sm landing-chips">
+				<Badge size="sm">TypeScript</Badge>
+				<Badge size="sm">open source</Badge>
+				<Badge size="sm">MIT license</Badge>
 			</div>
-			<h1 style="font-size: 2.5rem; font-weight: 600; margin: 0;">devpad</h1>
+			<h1 class="landing-title">devpad</h1>
 			<p class="text-lg text-muted hero-description">
 				a suite of tools for the development lifecycle. manage projects, scan codebases for tasks, publish technical writing, and track your digital footprint.
 			</p>
-			<div class="row">
-				<a href="/project" style="text-decoration: none;">
-					<Button client:load variant="primary">get started</Button>
-				</a>
-				<a href="/docs" style="text-decoration: none;">
-					<Button client:load variant="secondary">view docs</Button>
-				</a>
+			<div class="row landing-actions">
+				<a href="/project" class="btn btn-primary">{user ? "go to projects →" : "get started"}</a>
+				<a href="/docs" class="btn btn-secondary">view docs</a>
 			</div>
 		</section>
 
 		<section class="landing-section">
 			<h2 class="section-title text-xl font-bold">features</h2>
-			<div class="grid grid-2">
-				<div class="card card-flat">
-					<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-sm);">
-						<span class="card-icon">
-							<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/><path d="M2 10h20"/></svg>
-						</span>
-						<h3 class="card-title">Project Management</h3>
+			<div class="landing-grid">
+				{FEATURES.map((feature) => (
+					<div class="card card-outline">
+						<div class="row row-sm">
+							<span class="card-icon"><feature.icon size={20} /></span>
+							<h3 class="card-title">{feature.title}</h3>
+						</div>
+						<p class="card-description">{feature.body}</p>
 					</div>
-					<p class="card-description">organize your projects with GitHub integration, milestone tracking, and automatic versioning. link repositories, set goals, and track progress from a single dashboard.</p>
-				</div>
-				<div class="card card-flat">
-					<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-sm);">
-						<span class="card-icon">
-							<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-						</span>
-						<h3 class="card-title">Task Scanning</h3>
-					</div>
-					<p class="card-description">scan your codebase for @todo comments and extract them as trackable tasks. automatic detection with smart tagging, priority assignment, and diff-based updates.</p>
-				</div>
-				<div class="card card-flat">
-					<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-sm);">
-						<span class="card-icon">
-							<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-						</span>
-						<h3 class="card-title">Blog Platform</h3>
-					</div>
-					<p class="card-description">write and publish with a full markdown editor. organize with categories and tags, link posts to projects, and access everything through a REST API.</p>
-				</div>
-				<div class="card card-flat">
-					<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-sm);">
-						<span class="card-icon">
-							<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-						</span>
-						<h3 class="card-title">Media Timeline</h3>
-					</div>
-					<p class="card-description">aggregate your activity from GitHub, Reddit, Bluesky and more into one timeline. see your digital footprint across platforms in a single view.</p>
-				</div>
+				))}
 			</div>
 		</section>
 
 		<section class="landing-section">
 			<h2 class="section-title text-xl font-bold">your TODOs become real tasks</h2>
 			<div class="pipeline">
-				<div class="card card-flat pipeline-code">
-					<div class="row" style="gap: var(--space-xs); margin-bottom: var(--space-sm);">
-						<span class="text-sm text-faint font-mono">src/auth/session.ts</span>
-					</div>
-					<pre class="font-mono text-sm" style="margin: 0; line-height: 1.6; color: var(--fg-subtle);"><span style="color: var(--fg-faint);">1</span>  export async function refresh(
-<span style="color: var(--fg-faint);">2</span>    session: Session
-<span style="color: var(--fg-faint);">3</span>  ) &#123;
-<span style="color: var(--fg-faint);">4</span>    const token = session.token;
-<span style="color: var(--fg-faint);">5</span>
-<span class="todo-highlight"><span style="color: var(--fg-faint);">6</span>    // @todo implement token refresh</span>
-<span class="todo-highlight"><span style="color: var(--fg-faint);">7</span>    // with retry logic</span>
-<span style="color: var(--fg-faint);">8</span>
-<span style="color: var(--fg-faint);">9</span>    return &#123; expired: true &#125;;
-<span style="color: var(--fg-faint);">10</span> &#125;</pre>
+				<div class="card card-outline pipeline-code">
+					<span class="text-sm text-faint font-mono">src/auth/session.ts</span>
+					<pre class="font-mono text-sm pipeline-pre"><span class="ln">1</span>  export async function refresh(
+<span class="ln">2</span>    session: Session
+<span class="ln">3</span>  ) &#123;
+<span class="ln">4</span>    const token = session.token;
+<span class="ln">5</span>
+<span class="todo-highlight"><span class="ln">6</span>    // @todo implement token refresh</span>
+<span class="todo-highlight"><span class="ln">7</span>    // with retry logic</span>
+<span class="ln">8</span>
+<span class="ln">9</span>    return &#123; expired: true &#125;;
+<span class="ln">10</span> &#125;</pre>
 				</div>
-				<div class="pipeline-arrow">
-					<svg width="40" height="24" viewBox="0 0 40 24" fill="none" stroke="var(--fg-faint)" stroke-width="1.5">
-						<path d="M0 12h32M28 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/>
-					</svg>
+				<div class="pipeline-arrow text-faint">
+					<ArrowRight size={24} />
 				</div>
-				<div class="card card-flat pipeline-task">
-					<div class="stack stack-sm" style="gap: 3px;">
-						<div>
-							<span class="progress-icon"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/></svg></span>
+				<div class="card card-outline pipeline-task">
+					<div class="landing-task">
+						<span class="row row-sm">
+							<Square size={16} />
 							<span class="task-title">implement token refresh with retry logic</span>
-						</div>
-						<p class="task-summary">src/auth/session.ts &middot; line 6</p>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-							<span class="row row-sm">
-								<span class="tag-dot" style="background: var(--accent);"></span>
-								<span style="color: var(--fg-muted);">auth</span>
-							</span>
-						<span class="row row-sm priority-high">
-							<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
-							<span>unstarted</span>
 						</span>
-						</div>
+						<p class="task-summary">src/auth/session.ts · line 6</p>
+						<span class="row row-sm text-xs">
+							<Badge size="sm" shape="square">auth</Badge>
+							<StatusBadge kind="task" value="UNSTARTED" size="sm" />
+						</span>
 					</div>
 				</div>
 			</div>
@@ -255,173 +319,84 @@ const structuredData = [
 					<Tab value="media">media</Tab>
 				</TabList>
 				<TabPanel value="projects">
-					<p class="text-sm text-muted" style="margin-bottom: var(--space-md);">track every project with status, version, and linked resources.</p>
-					<div class="grid grid-3">
-					<div class="card stack stack-sm" style="gap: 3px;">
-						<div><span class="task-title">game-engine</span></div>
-						<p class="task-summary">a 2D game engine built with WebGL and TypeScript</p>
-						<div style="height: 100%;"></div>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-								<span class="row row-sm">
-									<span style="color: var(--fg-faint);">2 days ago</span>
-									<span style="color: color-mix(in srgb, var(--fg-muted) 70%, green); font-weight: 500; margin-left: auto;">Live</span>
-								</span>
-							</div>
-						</div>
-					<div class="card stack stack-sm" style="gap: 3px;">
-						<div><span class="task-title">blog-theme</span></div>
-						<p class="task-summary">a minimal theme for the devpad blog platform</p>
-						<div style="height: 100%;"></div>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-								<span class="row row-sm">
-									<span style="color: var(--fg-faint);">5 days ago</span>
-									<span style="color: var(--accent); font-weight: 500; margin-left: auto;">Development</span>
-								</span>
-							</div>
-						</div>
-					<div class="card stack stack-sm" style="gap: 3px;">
-						<div><span class="task-title">cli-tool</span></div>
-						<p class="task-summary">command-line interface for managing devpad resources</p>
-						<div style="height: 100%;"></div>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-								<span class="row row-sm">
-									<span style="color: var(--fg-faint);">2 weeks ago</span>
-									<span style="color: var(--fg-muted); font-weight: 500; margin-left: auto;">Paused</span>
-								</span>
-							</div>
-						</div>
+					<div class="stack">
+						<p class="text-sm text-muted">track every project with status, version, and linked resources.</p>
+						<ul class="project-card-grid">
+							{PREVIEW_PROJECTS.map((preview) => (
+								<li>
+									<div class="card card-outline project-card">
+										<div class="row row-between project-card-head">
+											<span class="card-title">{preview.name}</span>
+											<StatusBadge kind="project" value={preview.status} size="sm" />
+										</div>
+										<p class="card-description project-card-desc">{preview.description}</p>
+										<div class="project-card-bottom">
+											<div class="card-footer"><span>public · updated {preview.updated}</span></div>
+										</div>
+									</div>
+								</li>
+							))}
+						</ul>
 					</div>
 				</TabPanel>
 				<TabPanel value="tasks">
-					<p class="text-sm text-muted" style="margin-bottom: var(--space-md);">scan your codebase or create tasks manually. filter by project, tag, or priority.</p>
-					<div class="stack" style="gap: var(--space-sm);">
-					<div class="stack stack-sm" style="gap: 3px;">
-						<div>
-							<span class="progress-icon"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/></svg></span>
-							<span class="task-title">implement token refresh with retry logic</span>
-						</div>
-						<p class="task-summary">auth module needs graceful retry on token expiry</p>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-							<span class="row row-sm priority-high">
-								<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
-								<span>tomorrow</span>
-							</span>
-							</div>
-						</div>
-					<div class="stack stack-sm" style="gap: 3px;">
-						<div>
-							<span class="progress-icon"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="12" cy="12" r="3"/></svg></span>
-							<span class="task-title">add dark mode toggle</span>
-						</div>
-						<p class="task-summary">settings page needs a theme switcher component</p>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-								<span class="row row-sm priority-medium">
-									<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
-									<span>next week</span>
-								</span>
-							</div>
-						</div>
-					<div class="stack stack-sm" style="gap: 3px;">
-						<div>
-							<span class="progress-icon"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/></svg></span>
-							<span class="task-title">write API documentation</span>
-						</div>
-						<p class="task-summary">document all public endpoints with examples</p>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-								<span class="row row-sm priority-none">
-									<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
-									<span>no due date</span>
-								</span>
-							</div>
-						</div>
-					<div class="stack stack-sm" style="gap: 3px;">
-						<div>
-							<span class="progress-icon"><div class="priority-low"><svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></svg></div></span>
-							<span class="task-title" style="text-decoration: line-through; color: var(--fg-faint);">fix login redirect bug</span>
-						</div>
-						<p class="task-summary">oauth callback was redirecting to wrong page</p>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-							<span class="row row-sm priority-high">
-								<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
-								<span>yesterday</span>
-							</span>
-							</div>
-						</div>
+					<div class="stack">
+						<p class="text-sm text-muted">scan your codebase or create tasks manually. filter by project, tag, or priority.</p>
+						<ul class="stack landing-tasks">
+							{PREVIEW_TASKS.map((task) => {
+								const Icon = PROGRESS_ICON[task.progress];
+								return (
+									<li class="landing-task" data-done={task.progress === "COMPLETED" ? "" : undefined}>
+										<span class="row row-sm">
+											<Icon size={16} />
+											<span class="task-title">{task.title}</span>
+										</span>
+										<p class="task-summary">{task.summary}</p>
+										{task.due && (
+											<span class="row row-sm">
+												<StatusBadge kind="due" value={task.due.state} size="sm" icon label={task.due.label} />
+											</span>
+										)}
+									</li>
+								);
+							})}
+						</ul>
 					</div>
 				</TabPanel>
 				<TabPanel value="blog">
-					<p class="text-sm text-muted" style="margin-bottom: var(--space-md);">write posts linked to projects. markdown editor with live preview.</p>
-					<div class="grid grid-2">
-					<div class="card stack stack-sm" style="gap: 3px;">
-						<div><span class="task-title">building a game engine from scratch</span></div>
-						<p class="task-summary">a deep dive into WebGL rendering pipelines and entity component systems</p>
-						<div style="height: 100%;"></div>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-								<span class="row row-sm">
-									<span style="color: var(--fg-faint);">jan 15, 2026</span>
-									<span style="color: var(--fg-faint); margin-left: auto;">development</span>
-								</span>
-							</div>
-						</div>
-					<div class="card stack stack-sm" style="gap: 3px;">
-						<div><span class="task-title">API-first project management</span></div>
-						<p class="task-summary">why every feature in devpad is an API call and how to build your own integrations</p>
-						<div style="height: 100%;"></div>
-						<div class="stack stack-sm" style="font-size: small; gap: 6px;">
-								<span class="row row-sm">
-									<span style="color: var(--fg-faint);">jan 28, 2026</span>
-									<span style="color: var(--fg-faint); margin-left: auto;">tutorial</span>
-								</span>
-							</div>
+					<div class="stack">
+						<p class="text-sm text-muted">write posts linked to projects. markdown editor with live preview.</p>
+						<div class="landing-grid">
+							{PREVIEW_POSTS.map((post) => (
+								<div class="card card-outline">
+									<span class="card-title">{post.title}</span>
+									<p class="card-description">{post.description}</p>
+									<div class="card-footer"><span>{post.category} · {post.date}</span></div>
+								</div>
+							))}
 						</div>
 					</div>
 				</TabPanel>
 				<TabPanel value="api">
-					<p class="text-sm text-muted" style="margin-bottom: var(--space-md);">every feature is an API call. build your own dashboard, CLI, or bot.</p>
-					<div class="card card-flat" style="background: var(--bg-alt);">
-						<pre class="font-mono text-sm" style="margin: 0; overflow-x: auto; color: var(--fg-subtle);"><span style="color: var(--fg-faint);">$</span> curl -s https://api.devpad.tools/v1/tasks \
-    -H "Authorization: Bearer dp_sk_..." | jq '.[:2]'
-
-[
-  &#123;
-    "title": "implement token refresh",
-    "priority": "HIGH",
-    "progress": "UNSTARTED",
-    "project": "game-engine"
-  &#125;,
-  &#123;
-    "title": "add rate limiting",
-    "priority": "MEDIUM",
-    "progress": "IN_PROGRESS",
-    "project": "game-engine"
-  &#125;
-]</pre>
+					<div class="stack">
+						<p class="text-sm text-muted">every feature is an API call. build your own dashboard, CLI, or bot.</p>
+						<CodeBlock client:visible language="bash" code={TASKS_CURL} />
 					</div>
 				</TabPanel>
 				<TabPanel value="media">
-					<p class="text-sm text-muted" style="margin-bottom: var(--space-md);">GitHub, Reddit, Bluesky, YouTube — one feed.</p>
-					<div class="stack" style="gap: 0;">
-					<div class="stack stack-sm" style="gap: var(--space-xs); padding: var(--space-sm) 0; border-bottom: 1px solid var(--border);">
-						<div class="row row-sm">
-							<span class="text-xs text-faint">github</span>
-								<span class="text-xs text-faint" style="margin-left: auto;">2 hours ago</span>
-							</div>
-							<span class="task-title text-sm">pushed 3 commits to f0rbit/engine</span>
-						</div>
-					<div class="stack stack-sm" style="gap: var(--space-xs); padding: var(--space-sm) 0; border-bottom: 1px solid var(--border);">
-						<div class="row row-sm">
-							<span class="text-xs text-faint">reddit</span>
-								<span class="text-xs text-faint" style="margin-left: auto;">yesterday</span>
-							</div>
-							<span class="task-title text-sm">posted in r/typescript about code scanning patterns</span>
-						</div>
-					<div class="stack stack-sm" style="gap: var(--space-xs); padding: var(--space-sm) 0;">
-						<div class="row row-sm">
-							<span class="text-xs text-faint">bluesky</span>
-								<span class="text-xs text-faint" style="margin-left: auto;">3 days ago</span>
-							</div>
-							<span class="task-title text-sm">shared a thread about building developer tools</span>
-						</div>
+					<div class="stack">
+						<p class="text-sm text-muted">GitHub, Reddit, Bluesky, YouTube: one feed.</p>
+						<ul class="landing-feed">
+							{PREVIEW_MEDIA.map((item) => (
+								<li class="stack landing-feed-item">
+									<span class="row row-between text-xs text-faint">
+										<span>{item.platform}</span>
+										<span>{item.age}</span>
+									</span>
+									<span class="task-title text-sm">{item.text}</span>
+								</li>
+							))}
+						</ul>
 					</div>
 				</TabPanel>
 			</Tabs>
@@ -429,32 +404,20 @@ const structuredData = [
 
 		<section class="landing-section">
 			<h2 class="section-title text-xl font-bold">API-first means you own the integration</h2>
-			<p class="text-muted" style="text-align: center; max-width: 520px; margin: 0 auto;">every button in devpad is an API call. build your own workflows with the REST API, CLI, or MCP server.</p>
+			<p class="text-muted landing-lede">every button in devpad is an API call. build your own workflows with the REST API, CLI, or MCP server.</p>
 
 			<div class="arch-flow">
 				<div class="arch-layer-label text-xs text-faint font-medium">clients</div>
 				<div class="arch-layer">
-					<div class="card card-flat arch-card">
-						<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-xs);">
-							<span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg></span>
-							<h3 class="card-title text-sm">MCP Server</h3>
+					{CLIENTS.map((item) => (
+						<div class="card card-outline arch-card">
+							<div class="row row-sm">
+								<span class="card-icon"><item.icon size={20} /></span>
+								<h3 class="card-title text-sm">{item.title}</h3>
+							</div>
+							<p class="card-description text-xs">{item.body}</p>
 						</div>
-						<p class="card-description text-xs">AI tool integration for Claude, Cursor, and opencode. ask your assistant to create tasks or query data directly.</p>
-					</div>
-					<div class="card card-flat arch-card">
-						<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-xs);">
-							<span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg></span>
-							<h3 class="card-title text-sm">CLI</h3>
-						</div>
-						<p class="card-description text-xs">command-line interface for scripting and automation. pipe devpad data into other tools or manage projects from your terminal.</p>
-					</div>
-					<div class="card card-flat arch-card">
-						<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-xs);">
-							<span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg></span>
-							<h3 class="card-title text-sm">Web App</h3>
-						</div>
-						<p class="card-description text-xs">the devpad dashboard at devpad.tools. manage projects, review scanned tasks, write blog posts, and browse your timeline.</p>
-					</div>
+					))}
 				</div>
 
 				<div class="arch-connector">
@@ -468,8 +431,8 @@ const structuredData = [
 				</div>
 
 				<div class="arch-hub">
-					<Badge client:load variant="accent">devpad API</Badge>
-					<p class="text-sm text-faint" style="margin: 0;">RESTful · Bearer token auth · full CRUD</p>
+					<Badge variant="accent">devpad API</Badge>
+					<p class="text-sm text-faint">RESTful · Bearer token auth · full CRUD</p>
 				</div>
 
 				<div class="arch-connector-merge">
@@ -484,94 +447,52 @@ const structuredData = [
 
 				<div class="arch-layer-label text-xs text-faint font-medium">consumers</div>
 				<div class="arch-layer">
-					<div class="card card-flat arch-card">
-						<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-xs);">
-							<span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></span>
-							<h3 class="card-title text-sm">Portfolio Site</h3>
+					{CONSUMERS.map((item) => (
+						<div class="card card-outline arch-card">
+							<div class="row row-sm">
+								<span class="card-icon"><item.icon size={20} /></span>
+								<h3 class="card-title text-sm">{item.title}</h3>
+							</div>
+							<p class="card-description text-xs">{item.body}</p>
 						</div>
-						<p class="card-description text-xs">pull projects, blog posts, and activity into your personal website. use the API to build a custom portfolio that stays in sync.</p>
-					</div>
-					<div class="card card-flat arch-card">
-						<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-xs);">
-							<span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg></span>
-							<h3 class="card-title text-sm">GitHub Integration</h3>
-						</div>
-						<p class="card-description text-xs">link repositories and scan for TODO comments automatically. devpad detects changes on push and creates or updates tasks.</p>
-					</div>
-					<div class="card card-flat arch-card">
-						<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-xs);">
-							<span class="card-icon"><svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
-							<h3 class="card-title text-sm">Media Aggregation</h3>
-						</div>
-						<p class="card-description text-xs">aggregate your activity from GitHub, Reddit, Bluesky, and more. display a unified timeline of your digital footprint anywhere.</p>
-					</div>
+					))}
 				</div>
 			</div>
 
-			<div class="card card-flat" style="background: var(--bg-alt);">
-				<pre class="font-mono text-sm" style="margin: 0; overflow-x: auto; color: var(--fg-subtle);">$ curl -s https://api.devpad.tools/v1/projects \
-    -H "Authorization: Bearer dp_sk_..." | jq '.[0]'
-
-&#123;
-  "name": "game-engine",
-  "status": "LIVE",
-  "current_version": "2.1.0",
-  "repo_url": "https://github.com/f0rbit/engine"
-&#125;</pre>
-			</div>
+			<CodeBlock client:visible language="bash" code={PROJECTS_CURL} />
 		</section>
 
 		<section class="landing-section">
 			<h2 class="section-title text-xl font-bold">explore</h2>
-			<div class="grid grid-2">
-				<a href="/project" class="explore-link">
-					<div class="card card-interactive">
-						<div class="card-header">
-							<h3 class="card-title">projects</h3>
-						</div>
-						<p class="card-description">manage your project portfolio</p>
-					</div>
-				</a>
-				<a href="/todo" class="explore-link">
-					<div class="card card-interactive">
-						<div class="card-header">
-							<h3 class="card-title">tasks</h3>
-						</div>
-						<p class="card-description">track and organize your work</p>
-					</div>
-				</a>
-				<a href="https://blog.devpad.tools" class="explore-link">
-					<div class="card card-interactive">
-						<div class="card-header">
-							<h3 class="card-title">blog</h3>
-						</div>
-						<p class="card-description">write and publish articles</p>
-					</div>
-				</a>
-				<a href="https://media.devpad.tools" class="explore-link">
-					<div class="card card-interactive">
-						<div class="card-header">
-							<h3 class="card-title">media</h3>
-						</div>
-						<p class="card-description">your digital footprint</p>
-					</div>
-				</a>
+			<div class="landing-grid">
+				{EXPLORE.map((item) => (
+					<a href={item.href} class="card card-outline card-interactive explore-link">
+						<span class="card-title">{item.title}</span>
+						<p class="card-description">{item.body}</p>
+					</a>
+				))}
 			</div>
 		</section>
 
-		<section class="landing-section stack" style="text-align: center; align-items: center;">
-			<h2 class="text-xl font-bold">ready to get started?</h2>
-			<p class="text-muted">sign in with GitHub to begin.</p>
-			<GithubLogin client:load />
-		</section>
+		{!user && (
+			<section class="landing-section landing-cta">
+				<h2 class="text-xl font-bold">ready to get started?</h2>
+				<p class="text-muted">sign in with GitHub to begin.</p>
+				<GithubLogin client:load />
+			</section>
+		)}
 
-		<footer class="landing-footer text-sm text-faint">
-			devpad.tools &middot; &copy; 2026
-		</footer>
+		<footer class="landing-footer text-sm text-faint">devpad.tools</footer>
 	</body>
 </Layout>
 
 <style>
+	.landing-brand {
+		gap: var(--space-sm);
+		text-decoration: none;
+		color: inherit;
+	}
+
 	.landing-nav {
 		max-width: 1000px;
 		margin: 0 auto;
@@ -590,6 +511,18 @@ const structuredData = [
 		flex-direction: column;
 		align-items: center;
 		gap: var(--space-md);
+	}
+
+	.landing-title {
+		font-size: 2.5rem;
+		font-weight: 600;
+		margin: 0;
+	}
+
+	.landing-chips,
+	.landing-actions {
+		justify-content: center;
+		flex-wrap: wrap;
 	}
 
 	.dot-grid {
@@ -639,23 +572,69 @@ const structuredData = [
 		margin: 0;
 	}
 
+	/* Feature/explore grids: auto-fit, and every track may shrink below its content (minmax(0, 1fr)). */
+	.landing-grid {
+		display: grid;
+		gap: var(--space-md);
+		grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+	}
+
+	.landing-grid > * {
+		min-width: 0;
+	}
+
+	.landing-lede {
+		text-align: center;
+		max-width: 520px;
+		margin: 0 auto;
+	}
+
+	.landing-cta {
+		text-align: center;
+		align-items: center;
+	}
+
 	.explore-link {
 		text-decoration: none;
 		color: inherit;
 	}
 
+	.landing-tasks,
+	.landing-feed {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.landing-task {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2xs);
+	}
+
+	.landing-task[data-done] .task-title {
+		text-decoration: line-through;
+		color: var(--fg-faint);
+	}
+
+	.landing-feed-item {
+		gap: var(--space-xs);
+		padding: var(--space-sm) 0;
+		border-bottom: 1px solid var(--border);
+	}
+
+	.landing-feed-item:last-child {
+		border-bottom: none;
+	}
+
+	/* width + max-width together: the global footer rule sets width: 1000px and relies on max-width: 100%. */
 	.landing-footer {
+		width: 100%;
 		max-width: 1000px;
+		box-sizing: border-box;
 		margin: 0 auto;
 		padding: var(--space-xl) var(--space-md);
 		text-align: center;
-	}
-
-	.tag-dot {
-		width: 8px;
-		height: 8px;
-		border-radius: 50%;
-		flex-shrink: 0;
 	}
 
 	@media (max-width: 768px) {
@@ -672,6 +651,19 @@ const structuredData = [
 
 	.pipeline-code, .pipeline-task {
 		flex: 1;
+		min-width: 0;
+	}
+
+	/* The sample scrolls inside its card instead of widening the page. */
+	.pipeline-pre {
+		margin: 0;
+		line-height: 1.6;
+		color: var(--fg-subtle);
+		overflow-x: auto;
+	}
+
+	.pipeline-pre .ln {
+		color: var(--fg-faint);
 	}
 
 	.pipeline-arrow {
@@ -680,12 +672,12 @@ const structuredData = [
 		align-items: center;
 	}
 
+	/* inline-block (not block): a block span plus the newline after it rendered an extra blank line. */
 	.todo-highlight {
+		display: inline-block;
+		min-width: 100%;
 		background: color-mix(in srgb, var(--accent) 15%, transparent);
-		display: block;
-		margin: 0 calc(-1 * var(--space-md));
-		padding: 0 var(--space-md);
-		border-left: 2px solid var(--accent);
+		box-shadow: inset 2px 0 0 var(--accent);
 	}
 
 	.pipeline-steps {
@@ -745,7 +737,7 @@ const structuredData = [
 
 	.arch-layer {
 		display: grid;
-		grid-template-columns: repeat(3, 1fr);
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 		gap: var(--space-md);
 		width: 100%;
 	}
@@ -803,8 +795,12 @@ const structuredData = [
 	@media (max-width: 768px) {
 		.pipeline {
 			flex-direction: column;
+			align-items: stretch;
 		}
 		.pipeline-arrow {
+			justify-content: center;
+		}
+		.pipeline-arrow :global(svg) {
 			transform: rotate(90deg);
 		}
 		.pipeline-steps {

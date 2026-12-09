@@ -1,7 +1,7 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PulseSummary } from "@devpad/api";
 import type { Document, Signoff, Task } from "@devpad/schema";
-import { Badge, Button } from "@f0rbit/ui";
+import { Badge, Button, Textarea } from "@f0rbit/ui";
 import { createSignal, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { diffLines } from "@/utils/text-diff";
@@ -12,9 +12,9 @@ type Classification = "additive" | "breaking" | "unchanged" | "single-version";
 
 /** B3 fast-follow #12 (taste/IA critic) — the exact from→to hop each checkpoint gates (see `stage.ts`'s `missing_checkpoints`, the single source of truth this mirrors for display only). Static: every gate here is a fixed pair, never derived per-task. */
 const CHECKPOINT_GATE_LABEL: Record<"plan" | "types" | "design", string> = {
-	plan: "gates Plan → Build",
-	types: "gates Review → Deploy",
-	design: "gates Review → Deploy",
+	plan: "gates plan → build",
+	types: "gates review → deploy",
+	design: "gates review → deploy",
 };
 
 /**
@@ -107,7 +107,7 @@ function PlanCheckpointCard(props: { task: Task }) {
 			<Show when={doc()}>
 				{(d) => (
 					<a class="checkpoint-doc-link" href={`/project/${props.task.project_id ?? ""}/docs?doc=${d().id}`}>
-						View plan doc →
+						view plan doc →
 					</a>
 				)}
 			</Show>
@@ -117,8 +117,8 @@ function PlanCheckpointCard(props: { task: Task }) {
 				</p>
 			</Show>
 			<Show when={pending()} fallback={<p class="text-xs text-faint">No pending plan checkpoint request.</p>}>
-				<textarea
-					placeholder="Reason (optional)"
+				<Textarea
+					placeholder="reason (optional)"
 					value={reason()}
 					onInput={(e) => {
 						setReason(e.currentTarget.value);
@@ -133,7 +133,7 @@ function PlanCheckpointCard(props: { task: Task }) {
 							run_task(decide("approved"), { component: "checkpoints", action: "decide" });
 						}}
 					>
-						Approve
+						approve
 					</Button>
 					<Button
 						variant="ghost"
@@ -142,7 +142,7 @@ function PlanCheckpointCard(props: { task: Task }) {
 							run_task(decide("changes_requested"), { component: "checkpoints", action: "decide" });
 						}}
 					>
-						Request changes
+						request changes
 					</Button>
 				</div>
 			</Show>
@@ -218,18 +218,19 @@ function TypesCheckpointCard(props: { task: Task }) {
 			<Show when={doc()}>
 				{(d) => (
 					<a class="checkpoint-doc-link" href={`/project/${props.task.project_id ?? ""}/docs?doc=${d().id}`}>
-						View interface report →
+						view interface report →
 					</a>
 				)}
 			</Show>
 			<Show when={classification()}>
 				{(c) => (
-					<span
-						class={`outline-chip ${c() === "breaking" ? "outline-chip-blocked" : c() === "additive" ? "outline-chip-ready" : ""}`}
+					<Badge
+						size="sm"
+						variant={c() === "breaking" ? "error" : c() === "additive" ? "success" : "default"}
 						data-testid="interface-classification-chip"
 					>
 						{c()}
-					</span>
+					</Badge>
 				)}
 			</Show>
 			<Show when={metricName()}>
@@ -260,8 +261,8 @@ function TypesCheckpointCard(props: { task: Task }) {
 				</p>
 			</Show>
 			<Show when={pending()} fallback={<p class="text-xs text-faint">No pending types checkpoint request.</p>}>
-				<textarea
-					placeholder="Reason (optional)"
+				<Textarea
+					placeholder="reason (optional)"
 					value={reason()}
 					onInput={(e) => {
 						setReason(e.currentTarget.value);
@@ -276,7 +277,7 @@ function TypesCheckpointCard(props: { task: Task }) {
 							run_task(decide("approved"), { component: "checkpoints", action: "decide" });
 						}}
 					>
-						Approve
+						approve
 					</Button>
 					<Button
 						variant="ghost"
@@ -285,7 +286,7 @@ function TypesCheckpointCard(props: { task: Task }) {
 							run_task(decide("changes_requested"), { component: "checkpoints", action: "decide" });
 						}}
 					>
-						Request changes
+						request changes
 					</Button>
 				</div>
 			</Show>
@@ -304,7 +305,7 @@ function DesignCheckpointCard(props: { task: Task }) {
 						{CHECKPOINT_GATE_LABEL.design}
 					</p>
 					<a class="checkpoint-doc-link" href={`/project/${props.task.project_id ?? ""}/docs?doc=${d().id}`}>
-						View design doc →
+						view design doc →
 					</a>
 					<p class="text-xs text-faint">Decided from the design doc's own verdict bar.</p>
 				</div>

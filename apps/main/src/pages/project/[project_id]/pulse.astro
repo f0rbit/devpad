@@ -112,7 +112,7 @@ const pulse_ingest_url = import.meta.env.PUBLIC_PULSE_INGEST_URL ?? "https://pul
 const error_count = summary && summary.errors > 0 ? summary.errors : undefined;
 ---
 
-<PageLayout title={`Pulse - ${project_id}`}>
+<PageLayout title={`pulse - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
 		<div class="stack">
 			<PulseNav projectSlug={project_id} tab={active_tab} range={range} errorCount={error_count} />

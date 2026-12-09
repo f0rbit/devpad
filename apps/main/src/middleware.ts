@@ -1,7 +1,8 @@
 import { defineMiddleware } from "astro:middleware";
 import { resolveAuth } from "@devpad/core/ui/middleware";
 import { buffer_html } from "@devpad/core/ui/buffer-html";
-import type { AstroCookieSetOptions, MiddlewareHandler } from "astro";
+import type { APIContext, AstroCookieSetOptions, MiddlewareHandler, MiddlewareNext } from "astro";
+import { error_route, is_error_signal } from "@/utils/error-page";
 
 function verifyRequestOrigin(origin: string, allowed_hosts: string[]): boolean {
 	if (!origin) return false;
@@ -11,6 +12,18 @@ function verifyRequestOrigin(origin: string, allowed_hosts: string[]): boolean {
 
 const history_ignore = ["/api", "/favicon", "/images", "/public", "/_astro"];
 const origin_ignore = ["/api"];
+
+/**
+ * Render the page; a null-body error signal (`rethrow`, guards) is rewritten
+ * to the styled error page, keeping the original status exactly.
+ */
+async function render_page(context: APIContext, next: MiddlewareNext): Promise<Response> {
+	const response = await next();
+	if (!is_error_signal(context.request.method, context.url.pathname, response)) return response;
+	context.locals.error_status = response.status;
+	const page = await next(error_route(response.status));
+	return new Response(page.body, { status: response.status, headers: page.headers });
+}
 
 const API_SERVER_BASE = process.env.PUBLIC_API_SERVER_URL?.replace("/api/v1", "") ?? "";
 
@@ -81,7 +94,7 @@ export const onRequest: MiddlewareHandler = defineMiddleware(async (context, nex
 			task_view: "list",
 		};
 		context.locals.session = { id: "test-session" };
-		return buffer_html(() => next(), { route: context.url.pathname });
+		return buffer_html(() => render_page(context, next), { route: context.url.pathname });
 	}
 
 	const cookies = {
@@ -97,5 +110,5 @@ export const onRequest: MiddlewareHandler = defineMiddleware(async (context, nex
 		return new Response(null, { status: 302, headers: { Location: result.redirect } });
 	}
 
-	return buffer_html(() => next(), { route: context.url.pathname });
+	return buffer_html(() => render_page(context, next), { route: context.url.pathname });
 });

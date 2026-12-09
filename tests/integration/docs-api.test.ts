@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Project } from "@devpad/schema";
 import { setupIntegration } from "../shared/base-integration-test";
+import { createUserSessionCookie } from "../shared/test-utils";
 import { TestDataFactory } from "./factories";
+import { TEST_BASE_URL } from "./setup";
 
 const t = setupIntegration();
 
@@ -91,5 +93,57 @@ describe("Doc store — push/pull/list (task A4.1)", () => {
 		expect(listed.ok).toBe(true);
 		if (!listed.ok) return;
 		expect(listed.value.some((d) => d.id === pushed.value.id)).toBe(true);
+	});
+});
+
+const RENDER_CSP =
+	"default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-ancestors 'self'";
+
+describe("Doc render route — themed, still sandbox-safe (ui-system 4.2)", () => {
+	let project: Project;
+	let cookie: string;
+
+	beforeEach(async () => {
+		const created = await t.client.projects.create(TestDataFactory.createRealisticProject());
+		if (!created.ok) throw new Error(`Failed to create project: ${created.error.message}`);
+		t.cleanup.registerProject(created.value);
+		project = created.value;
+		cookie = await createUserSessionCookie();
+	});
+
+	async function render(html: string): Promise<Response> {
+		const pushed = await t.client.docs.push({ project_id: project.id, kind: "plan", title: "Render doc", html });
+		if (!pushed.ok) throw new Error("push failed");
+		return fetch(`${TEST_BASE_URL}/docs/${pushed.value.id}/render`, { headers: { Cookie: cookie } });
+	}
+
+	test("prepends the token + prose block, keeps the CSP byte-identical and carries no script", async () => {
+		const res = await render("<h1>Themed</h1><p>body</p><script>alert(1)</script>");
+		expect(res.status).toBe(200);
+		expect(res.headers.get("Content-Security-Policy")).toBe(RENDER_CSP);
+		expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+
+		const body = await res.text();
+		const trusted = /<head><meta charset="utf-8"><style>([\s\S]*?)<\/style>/.exec(body)?.[1] ?? "";
+		expect(trusted).toContain("color-scheme:light dark");
+		expect(trusted).toContain("--bg:");
+		expect(trusted).toContain("@media (prefers-color-scheme: dark)");
+		expect(trusted).toContain(".prose");
+		expect(trusted).not.toContain("url(");
+		expect(trusted).not.toContain("@import");
+		expect(body).toContain('<body class="prose">');
+		expect(body).toContain("<h1>Themed</h1>");
+		expect(body.toLowerCase()).not.toContain("<script");
+	});
+
+	test("a stored <style> is still CSS-exfil-filtered — the render gains no url() or @import", async () => {
+		const res = await render(
+			'<style>@import "https://evil.test.invalid/x.css"; p{background:url(https://evil.test.invalid/a.png);color:red}</style><p>x</p>',
+		);
+		expect(res.status).toBe(200);
+		const body = await res.text();
+		expect(body).not.toContain("@import");
+		expect(body).not.toContain("evil.test.invalid");
+		expect(body).toContain("color:red");
 	});
 });

@@ -2,11 +2,20 @@ import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PublicHook } from "@devpad/api";
 import type { HookDelivery, HookDeliveryStatus } from "@devpad/schema";
-import { Badge, Select } from "@f0rbit/ui";
+import { SettingRow, StatusBadge } from "@devpad/core/ui";
+import { Banner, Button, Fieldset, FormField, Select } from "@f0rbit/ui";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 
 export type HookDeliveriesProps = { projectId: string };
+
+const STATUS_LABEL: Record<HookDeliveryStatus | "all", string> = {
+	failed_permanent: "failed",
+	all: "all",
+	pending: "pending",
+	delivered: "delivered",
+	failed_transient: "retrying",
+};
 
 const STATUS_OPTIONS: (HookDeliveryStatus | "all")[] = [
 	"failed_permanent",
@@ -67,84 +76,88 @@ function HookDeliveriesContent(props: HookDeliveriesProps) {
 		setToggleError(null);
 		const result = await client.hooks.setEnabled(hook.id, !hook.enabled);
 		if (!result.ok) {
-			setToggleError(`Couldn't update "${hook.trigger.kinds.join(", ")}": ${result.error.message}`);
+			setToggleError(
+				`couldn't ${hook.enabled ? "disable" : "enable"} "${hook.trigger.kinds.join(", ")}": ${result.error.message}`,
+			);
 			return;
 		}
 		setHooks((prev) => prev.map((h) => (h.id === hook.id ? result.value : h)));
 	}
 
 	return (
-		<div class="hook-deliveries" data-testid="hook-deliveries">
-			<div class="row row-sm">
-				<label class="text-sm" for="hook-delivery-status-filter">
-					Status
-				</label>
-				<Select
-					id="hook-delivery-status-filter"
-					data-testid="hook-delivery-status-filter"
-					value={statusFilter()}
-					onChange={(e) => {
-						run_task(changeFilter(e.currentTarget.value as HookDeliveryStatus | "all"), {
-							component: "hook-deliveries",
-							action: "filter",
-						});
-					}}
-				>
-					<For each={STATUS_OPTIONS}>{(status) => <option value={status}>{status}</option>}</For>
-				</Select>
-			</div>
+		<Fieldset legend="hooks" count={hooks().length} class="hook-deliveries" data-testid="hook-deliveries">
+			<div class="stack">
+				<FormField label="show deliveries" id="hook-delivery-status-filter" class="hook-delivery-filter">
+					<Select
+						id="hook-delivery-status-filter"
+						data-testid="hook-delivery-status-filter"
+						value={statusFilter()}
+						onChange={(e) => {
+							run_task(changeFilter(e.currentTarget.value as HookDeliveryStatus | "all"), {
+								component: "hook-deliveries",
+								action: "filter",
+							});
+						}}
+					>
+						<For each={STATUS_OPTIONS}>{(status) => <option value={status}>{STATUS_LABEL[status]}</option>}</For>
+					</Select>
+				</FormField>
 
-			<Show when={hooks().length === 0}>
-				<p class="text-sm text-faint">No hooks configured for this project yet.</p>
-			</Show>
-			<Show when={toggleError()}>
-				<p class="text-sm" style={{ color: "var(--error-fg)" }} data-testid="hook-toggle-error">
-					{toggleError()}
-				</p>
-			</Show>
+				<Show when={hooks().length === 0}>
+					<p class="text-sm text-faint">No hooks on this project yet. Hooks are created with the CLI or the API.</p>
+				</Show>
+				<Show when={toggleError()}>
+					<Banner tone="error" size="compact" data-testid="hook-toggle-error">
+						{toggleError()}
+					</Banner>
+				</Show>
 
-			<For each={hooks()}>
-				{(hook) => (
-					<div class="hook-delivery-group" data-testid="hook-group" data-hook-id={hook.id}>
-						<div class="row row-sm hook-delivery-head">
-							<span class="text-sm">{hook.trigger.kinds.join(", ")}</span>
-							<Badge variant={hook.enabled ? "success" : "default"}>{hook.enabled ? "enabled" : "disabled"}</Badge>
-							<button
-								type="button"
-								class="thread-action-link"
-								data-testid="hook-toggle-enabled"
-								onClick={() => {
-									run_task(toggle(hook), { component: "hook-deliveries", action: "toggle" });
-								}}
-							>
-								{hook.enabled ? "disable" : "enable"}
-							</button>
-						</div>
-						<ul class="list">
-							<For each={deliveriesByHook()[hook.id] ?? []}>
-								{(delivery) => (
-									<li
-										class={`hook-delivery-item${delivery.status === "failed_permanent" ? " hook-delivery-item-dlq" : ""}`}
-										data-testid="hook-delivery-item"
-										data-status={delivery.status}
+				<For each={hooks()}>
+					{(hook) => {
+						return (
+							<div class="hook-delivery-group" data-testid="hook-group" data-hook-id={hook.id}>
+								<SettingRow
+									label={<span class="text-sm">{hook.trigger.kinds.join(", ")}</span>}
+									description={hook.enabled ? "enabled · deliveries are sent" : "disabled · nothing is sent"}
+								>
+									<Button
+										variant="secondary"
+										size="sm"
+										data-testid="hook-toggle-enabled"
+										onClick={() => {
+											run_task(toggle(hook), { component: "hook-deliveries", action: "toggle" });
+										}}
 									>
-										<span class="outline-chip">{delivery.status}</span>
-										<span class="text-xs text-faint">{delivery.event_id}</span>
-										<Show when={delivery.last_error}>
-											<span class="text-xs" style={{ color: "var(--error-fg)" }}>
-												{delivery.last_error}
-											</span>
-										</Show>
-									</li>
-								)}
-							</For>
-							<Show when={(deliveriesByHook()[hook.id] ?? []).length === 0}>
-								<li class="text-sm text-faint">No deliveries for this filter.</li>
-							</Show>
-						</ul>
-					</div>
-				)}
-			</For>
-		</div>
+										{hook.enabled ? "disable" : "enable"}
+									</Button>
+								</SettingRow>
+								<ul class="hook-delivery-list">
+									<For each={deliveriesByHook()[hook.id] ?? []}>
+										{(delivery) => (
+											<li class="hook-delivery-item" data-testid="hook-delivery-item" data-status={delivery.status}>
+												<div class="row row-sm">
+													<StatusBadge kind="hook_delivery" value={delivery.status} />
+													<span class="text-xs text-faint">{delivery.event_id}</span>
+												</div>
+												<Show when={delivery.last_error}>
+													{(message) => (
+														<Banner tone="error" size="compact">
+															{message()}
+														</Banner>
+													)}
+												</Show>
+											</li>
+										)}
+									</For>
+									<Show when={(deliveriesByHook()[hook.id] ?? []).length === 0}>
+										<li class="text-sm text-faint">No deliveries match this filter.</li>
+									</Show>
+								</ul>
+							</div>
+						);
+					}}
+				</For>
+			</div>
+		</Fieldset>
 	);
 }

@@ -8,6 +8,8 @@ declare global {
 			user: AuthUser;
 			session: { id: string } | null;
 			history: string[];
+			/** Set by the middleware when it rewrites an error signal to an error page. */
+			error_status?: number;
 		}
 	}
 }

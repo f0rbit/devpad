@@ -1,0 +1,4 @@
+# The census unit tests run from this directory so the root bunfig's integration
+# preload (which binds :3001 and boots a Hono server) never loads.
+[test]
+preload = ["../shared/network-guard.ts"]

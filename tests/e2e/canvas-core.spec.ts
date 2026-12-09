@@ -13,11 +13,12 @@ import { E2E_OUTLINE_PROJECT_ID, E2E_SESSION_ID } from "./fixtures/outline-ids";
  * (fast, few nodes) and the dedicated ~500-node synthetic project
  * (`E2E_CANVAS_PROJECT_ID`) for the culling assertion specifically.
  */
+/** The HUD zoom control is a radiogroup; "neighborhood" is labelled "area". */
 const LEVEL_LABEL: Record<CameraLevel, string> = {
-	map: "Map",
-	neighborhood: "Neighborhood",
-	node: "Node",
-	detail: "Detail",
+	map: "map",
+	neighborhood: "area",
+	node: "node",
+	detail: "detail",
 };
 
 const inject_test_user = async (context: BrowserContext) => {
@@ -86,7 +87,7 @@ const waitSettled = async (page: Page): Promise<void> => {
  * delegated click listener has attached.
  */
 const clickLevel = async (page: Page, level: CameraLevel, timeout = 5000): Promise<void> => {
-	const button = page.getByRole("button", { name: LEVEL_LABEL[level], exact: true });
+	const button = page.getByRole("radio", { name: LEVEL_LABEL[level], exact: true });
 	await button.click();
 	try {
 		await expect(anyNodeAtLevel(page, level)).toBeVisible({ timeout: 2000 });
@@ -101,7 +102,7 @@ const screenshot_dir = resolve(dirname(fileURLToPath(import.meta.url)), "..", ".
 
 async function captureLevel(page: Page, theme: "light" | "dark", level: CameraLevel): Promise<void> {
 	await page.emulateMedia({ colorScheme: theme });
-	await page.getByRole("button", { name: LEVEL_LABEL[level], exact: true }).click();
+	await page.getByRole("radio", { name: LEVEL_LABEL[level], exact: true }).click();
 	await expect(anyNodeAtLevel(page, level)).toBeVisible({ timeout: 5000 });
 	// `data-lod`/visibility flip at the START of the 210ms `.canvas-world`
 	// transition (see AGENTS.md's "E2E camera-settle gotcha"), not the end —
@@ -444,7 +445,7 @@ test.describe("canvas home — P2.5 verification", () => {
 			for (const theme of ["light", "dark"] as const) {
 				await page.emulateMedia({ colorScheme: theme });
 				for (const level of ["map", "neighborhood", "node"] as const) {
-					await page.getByRole("button", { name: LEVEL_LABEL[level], exact: true }).click();
+					await page.getByRole("radio", { name: LEVEL_LABEL[level], exact: true }).click();
 					await expect(anyNodeAtLevelAnywhere(page, level)).toHaveCount(1, { timeout: 5000 });
 					await waitSettled(page);
 					await page.evaluate(() => document.querySelector("astro-dev-toolbar")?.remove());
@@ -500,7 +501,7 @@ test.describe("canvas home — P2.5 verification", () => {
 
 			await page.emulateMedia({ colorScheme: "dark" });
 			for (const level of ["map", "neighborhood", "node"] as const) {
-				await page.getByRole("button", { name: LEVEL_LABEL[level], exact: true }).click();
+				await page.getByRole("radio", { name: LEVEL_LABEL[level], exact: true }).click();
 				await expect(anyNodeAtLevelAnywhere(page, level)).toHaveCount(1, { timeout: 5000 });
 				await waitSettled(page);
 				await page.evaluate(() => document.querySelector("astro-dev-toolbar")?.remove());

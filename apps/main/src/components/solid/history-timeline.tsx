@@ -1,127 +1,131 @@
-// takes an array of HistoryAction[], draws a timeline of them.
-// we want to add pagination as well.
-// using solidjs
-
+/**
+ * @module solid/HistoryTimeline
+ *
+ * Action history (account, project and task views) on the library Timeline:
+ * one item per action with a lucide icon per action type, the description as
+ * the title, a relative time as `meta` (absolute time in the `title` attr) and
+ * the action's detail line as the description. Paged with the library
+ * Pagination; an empty history renders an inline empty state, never a bare
+ * heading.
+ */
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import type { HistoryAction } from "@devpad/schema";
+import { Empty, Pagination, Section, Timeline, type TimelineItem } from "@f0rbit/ui";
 import ArrowRight from "lucide-solid/icons/arrow-right";
 import Bot from "lucide-solid/icons/bot";
 import FileMinus2 from "lucide-solid/icons/file-minus-2";
 import FilePen from "lucide-solid/icons/file-pen";
 import FilePlus2 from "lucide-solid/icons/file-plus-2";
+import Flag from "lucide-solid/icons/flag";
 import FolderMinus from "lucide-solid/icons/folder-minus";
 import FolderPen from "lucide-solid/icons/folder-pen";
 import FolderPlus from "lucide-solid/icons/folder-plus";
 import GitBranch from "lucide-solid/icons/git-branch";
+import ListChecks from "lucide-solid/icons/list-checks";
+import ListPlus from "lucide-solid/icons/list-plus";
+import ListX from "lucide-solid/icons/list-x";
+import Milestone from "lucide-solid/icons/milestone";
 import ScanText from "lucide-solid/icons/scan-text";
-import Type from "lucide-solid/icons/type";
-import { createSignal, For, Show } from "solid-js";
+import Signpost from "lucide-solid/icons/signpost";
+import Tag from "lucide-solid/icons/tag";
+import Tags from "lucide-solid/icons/tags";
+import Target from "lucide-solid/icons/target";
+import Trash2 from "lucide-solid/icons/trash-2";
+import { type Component, createMemo, createSignal, type JSX, Show } from "solid-js";
+import { format_date_time, formatRelativeTime } from "@/utils/time-utils";
 
-const pageSize = () => 10;
+type HistoryView = "project" | "task" | "account";
 
-export default function HistoryTimeline(props: { actions: HistoryAction[]; view: "project" | "task" | "account" }) {
-	return (
-		<IslandBoundary component="HistoryTimeline">
-			<HistoryTimelineContent {...props} />
-		</IslandBoundary>
-	);
-}
+type HistoryTimelineProps = {
+	actions: HistoryAction[];
+	view: HistoryView;
+	/** Section heading. Omitted, the timeline renders bare (the page or tab already names it). */
+	title?: string;
+};
 
-function HistoryTimelineContent(props: { actions: HistoryAction[]; view: "project" | "task" | "account" }) {
-	// duplicate the actions x30 for testing
-	const actions = props.actions;
-	const [page, setPage] = createSignal(0);
+const PAGE_SIZE = 10;
 
-	const pageCount = () => Math.ceil(actions.length / pageSize());
+type IconComponent = Component<{ size?: number | string; "aria-hidden"?: boolean }>;
 
-	const PageControls = () => {
-		const renderPageNumbers = () => {
-			const currentPage = page();
-			const totalPages = pageCount();
-			const maxVisiblePages = 5;
-			const pageNumbers: (number | "...")[] = [];
+/**
+ * One icon per action type. Exhaustive on purpose: a new `ActionType` in the
+ * schema fails typecheck here until it gets an icon.
+ */
+const ACTION_ICON: Record<HistoryAction["type"], IconComponent> = {
+	SCAN: ScanText,
+	CREATE_PROJECT: FolderPlus,
+	UPDATE_PROJECT: FolderPen,
+	DELETE_PROJECT: FolderMinus,
+	CREATE_TASK: FilePlus2,
+	UPDATE_TASK: FilePen,
+	DELETE_TASK: FileMinus2,
+	CREATE_TAG: Tag,
+	UPDATE_TAG: Tags,
+	DELETE_TAG: Trash2,
+	CREATE_GOAL: Target,
+	UPDATE_GOAL: Target,
+	DELETE_GOAL: Trash2,
+	CREATE_MILESTONE: Milestone,
+	UPDATE_MILESTONE: Flag,
+	DELETE_MILESTONE: Trash2,
+	CREATE_CHECKLIST: ListPlus,
+	UPDATE_CHECKLIST: ListChecks,
+	DELETE_CHECKLIST: ListX,
+	ADVANCE_STAGE: Signpost,
+};
 
-			if (totalPages <= maxVisiblePages) {
-				for (let i = 0; i < totalPages; i++) {
-					pageNumbers.push(i);
-				}
-			} else {
-				if (currentPage <= 2) {
-					for (let i = 0; i < Math.min(maxVisiblePages - 1, totalPages); i++) {
-						pageNumbers.push(i);
-					}
-					if (totalPages > maxVisiblePages) {
-						pageNumbers.push("...");
-						pageNumbers.push(totalPages - 1);
-					}
-				} else if (currentPage >= totalPages - 3) {
-					pageNumbers.push(0);
-					pageNumbers.push("...");
-					for (let i = totalPages - maxVisiblePages + 1; i < totalPages; i++) {
-						pageNumbers.push(i);
-					}
-				} else {
-					pageNumbers.push(0);
-					pageNumbers.push("...");
-					for (let i = currentPage - 1; i <= currentPage + 1; i++) {
-						pageNumbers.push(i);
-					}
-					pageNumbers.push("...");
-					pageNumbers.push(totalPages - 1);
-				}
-			}
+/** Action timestamps are stored as UTC without a zone ("2026-12-07 20:43:00"); read them as UTC. */
+const parse_utc = (raw: string): Date => {
+	const iso = raw.includes("T") ? raw : raw.replace(" ", "T");
+	return new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`);
+};
 
-			return pageNumbers;
-		};
+const when = (action: HistoryAction): JSX.Element => {
+	if (!action.created_at) return undefined;
+	const at = parse_utc(action.created_at);
+	if (Number.isNaN(at.getTime())) return undefined;
+	return <time title={format_date_time(at)}>{formatRelativeTime(at)}</time>;
+};
 
-		return (
-			<div class="row row-sm">
-				{renderPageNumbers().map((item) => (
-					<a
-						role="button"
-						class="nav-link"
-						aria-current={item === page() ? "page" : undefined}
-						onClick={() => typeof item === "number" && setPage(item)}
-					>
-						{item === "..." ? "..." : item + 1}
-					</a>
-				))}
-			</div>
-		);
-	};
-
-	return (
-		<div class="stack stack-lg">
-			<div class="history-timeline">
-				<For each={actions.slice(page() * pageSize(), page() * pageSize() + pageSize())}>
-					{(action) => <TimelineItem action={action} view={props.view} />}
-				</For>
-			</div>
-			<div>
-				<div class="stack stack-lg">
-					<PageControls />
-				</div>
-			</div>
-		</div>
-	);
-}
-
-function ActionIcon({ type }: { type: HistoryAction["type"] }) {
-	switch (type) {
-		case "SCAN":
-			return <ScanText size={16} />;
-		case "UPDATE_PROJECT":
-			return <FolderPen size={16} />;
-		case "CREATE_PROJECT":
-			return <FolderPlus size={16} />;
-		case "DELETE_PROJECT":
-			return <FolderMinus size={16} />;
+/** The detail line under an action, or nothing when the description already says it all. */
+const detail = (action: HistoryAction, view: HistoryView): JSX.Element => {
+	const data = action.data;
+	switch (action.type) {
+		case "SCAN": {
+			const message = data?.message ?? "";
+			const status = data?.status ?? "";
+			if (!message && !status) return undefined;
+			return (
+				<span class="row row-sm history-detail">
+					<GitBranch size={14} aria-hidden />
+					<span>{message}</span>
+					<Show when={status}>
+						<ArrowRight size={14} aria-hidden />
+						<span>{status.toLowerCase()}</span>
+					</Show>
+				</span>
+			);
+		}
 		case "CREATE_TASK":
-			return <FilePlus2 size={16} />;
 		case "UPDATE_TASK":
-			return <FilePen size={16} />;
 		case "DELETE_TASK":
-			return <FileMinus2 size={16} />;
+			return view === "task" || !data?.title ? undefined : <span class="history-detail">{data.title}</span>;
+		case "CREATE_PROJECT":
+		case "UPDATE_PROJECT":
+		case "DELETE_PROJECT":
+			return data?.name && data.href ? (
+				<a class="history-detail" href={`/project/${data.href}`}>
+					{data.name}
+				</a>
+			) : undefined;
+		case "ADVANCE_STAGE":
+			return data?.from && data.to ? (
+				<span class="row row-sm history-detail">
+					<span>{data.from}</span>
+					<ArrowRight size={14} aria-hidden />
+					<span>{data.to}</span>
+				</span>
+			) : undefined;
 		case "CREATE_TAG":
 		case "UPDATE_TAG":
 		case "DELETE_TAG":
@@ -134,119 +138,83 @@ function ActionIcon({ type }: { type: HistoryAction["type"] }) {
 		case "CREATE_CHECKLIST":
 		case "UPDATE_CHECKLIST":
 		case "DELETE_CHECKLIST":
-		case "ADVANCE_STAGE":
-		default:
-			return <span>?</span>;
+			return undefined;
 	}
+};
+
+/**
+ * Stored descriptions are sentence case ("Created task"); timeline titles are
+ * lowercase chrome. Only a plain capitalised first word is lowered, so a
+ * proper noun such as "GitHub" keeps its casing.
+ */
+const chrome_case = (description: string): string => {
+	const first = description.split(" ", 1)[0] ?? "";
+	return /^[A-Z][a-z]*$/.test(first) ? description.charAt(0).toLowerCase() + description.slice(1) : description;
+};
+
+const to_item = (action: HistoryAction, view: HistoryView): TimelineItem => {
+	const Icon = ACTION_ICON[action.type];
+	return {
+		id: action.id,
+		icon: <Icon size={14} aria-hidden />,
+		title:
+			action.channel === "api" ? (
+				<span class="row row-sm">
+					<span>{chrome_case(action.description)}</span>
+					<span class="ai-provenance" title="AI action">
+						<Bot size={14} aria-hidden />
+					</span>
+				</span>
+			) : (
+				chrome_case(action.description)
+			),
+		meta: when(action),
+		description: detail(action, view),
+	};
+};
+
+export default function HistoryTimeline(props: HistoryTimelineProps) {
+	return (
+		<IslandBoundary component="HistoryTimeline">
+			<HistoryTimelineContent {...props} />
+		</IslandBoundary>
+	);
 }
 
-function TimelineItem({ action, view }: { action: HistoryAction; view: "project" | "task" | "account" }) {
-	const ActionDate = () => {
-		// Ensure 'action' is passed as a prop
-		if (!action.created_at) {
-			return null; // Handle the case where action or created_at is undefined
-		}
+function HistoryTimelineContent(props: HistoryTimelineProps) {
+	const [page, setPage] = createSignal(1);
+	const page_count = () => Math.max(1, Math.ceil(props.actions.length / PAGE_SIZE));
+	// Timeline reads `items` more than once; build each page's JSX once per change.
+	const items = createMemo(() =>
+		props.actions.slice((page() - 1) * PAGE_SIZE, page() * PAGE_SIZE).map((action) => to_item(action, props.view)),
+	);
 
-		// Parse the UTC date and convert it to a Date object
-		const utcDate = new Date(`${action.created_at}Z`);
-
-		// Automatically detect the user's locale
-		const userLocale = navigator.language || "en-US";
-
-		// Format the date and time in the user's locale and convert it to local timezone
-		const dateString = new Intl.DateTimeFormat(userLocale, {
-			year: "numeric",
-			month: "2-digit",
-			day: "2-digit",
-		}).format(utcDate);
-
-		const timeString = new Intl.DateTimeFormat(userLocale, {
-			hour: "2-digit",
-			minute: "2-digit",
-			hour12: true,
-			timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-		}).format(utcDate);
-
-		return (
-			<div class="date-highlighted row row-sm" style={{ color: "var(--fg-subtle)" }}>
-				<div class="date">{timeString}</div>
-				<div class="year">{dateString}</div>
+	const body = (
+		<Show
+			when={props.actions.length > 0}
+			fallback={
+				<Empty
+					size="sm"
+					description="Nothing yet. Actions you take on projects and tasks appear here."
+					data-testid="history-empty"
+				/>
+			}
+		>
+			<div class="stack" data-testid="history-timeline">
+				<Timeline items={items()} />
+				<Show when={page_count() > 1}>
+					<Pagination page={page()} pageCount={page_count()} onPageChange={setPage} label="history pages" />
+				</Show>
 			</div>
-		);
-	};
-
-	const Data = () => {
-		switch (action.type) {
-			case "SCAN": {
-				const message = action.data?.message ?? "";
-				const status = action.data?.status ?? "";
-				return (
-					<div style="display: grid; grid-template-columns: min-content auto; align-items: center; gap: 5px;">
-						<GitBranch size={16} />
-						<span>{message}</span>
-						<ArrowRight size={16} />
-						<span>{status.toLowerCase()}</span>
-					</div>
-				);
-			}
-			case "UPDATE_TASK": {
-				if (view === "task") return null;
-				const title = action.data?.title;
-				if (!title) return null;
-				return (
-					<div style="display: grid; grid-template-columns: min-content auto; align-items: center; gap: 5px;">
-						<Type size={16} />
-						<span>{title}</span>
-					</div>
-				);
-			}
-			case "CREATE_PROJECT":
-			case "UPDATE_PROJECT":
-			case "DELETE_PROJECT": {
-				const { name, href } = action.data ?? {};
-				if (!name || !href) return null;
-				return (
-					<div style="display: grid; grid-template-columns: min-content auto; align-items: center; gap: 5px;">
-						<FolderPlus size={16} />
-						<a href={`/project/${href}`}>{name}</a>
-					</div>
-				);
-			}
-			case "CREATE_TASK":
-			case "DELETE_TASK":
-			case "CREATE_TAG":
-			case "UPDATE_TAG":
-			case "DELETE_TAG":
-			case "CREATE_GOAL":
-			case "UPDATE_GOAL":
-			case "DELETE_GOAL":
-			case "CREATE_MILESTONE":
-			case "UPDATE_MILESTONE":
-			case "DELETE_MILESTONE":
-			case "CREATE_CHECKLIST":
-			case "UPDATE_CHECKLIST":
-			case "DELETE_CHECKLIST":
-			case "ADVANCE_STAGE":
-				break;
-		}
-		return <></>;
-	};
+		</Show>
+	);
 
 	return (
-		<div class="history-timeline-item">
-			<div class="row row-sm" style={{ "font-size": "smaller" }}>
-				<ActionIcon type={action.type} />
-				<Show when={action.channel === "api"}>
-					<span class="ai-provenance" title="AI action">
-						<Bot size={16} />
-					</span>
-				</Show>
-				<ActionDate />
-			</div>
-			<div>{action.description}</div>
-			<div style="padding-left: 15px; border-left: 1px solid var(--border); margin-left: 5px; font-size: 0.9em; color: var(--fg-subtle)">
-				<Data />
-			</div>
-		</div>
+		<Show when={props.title} fallback={body}>
+			{(title) => {
+				const heading = <span class="page-section-title">{title()}</span>;
+				return <Section title={heading}>{body}</Section>;
+			}}
+		</Show>
 	);
 }

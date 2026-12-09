@@ -97,7 +97,7 @@ export default function IslandBoundary(props: IslandBoundaryProps) {
 								"text-align": "left",
 							}}
 						>
-							Retry
+							retry
 						</button>
 					</div>
 				);

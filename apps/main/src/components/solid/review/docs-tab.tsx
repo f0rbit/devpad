@@ -1,16 +1,15 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
+import { StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { DocVersionInfo, PullDocResponse } from "@devpad/api";
 import type { Document } from "@devpad/schema";
-import { Badge } from "@f0rbit/ui";
+import { Banner, Section } from "@f0rbit/ui";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { formatRelativeTime } from "@/utils/time-utils";
 import DocViewer from "./doc-viewer";
 
 export type DocsTabProps = { docs: Document[]; initialDocId?: string | null };
-
-const STATUS_VARIANT = { draft: "default", in_review: "warning", approved: "success" } as const;
 
 type SelectedDoc = { id: string; initial: PullDocResponse; initialVersions: DocVersionInfo[] };
 
@@ -48,8 +47,7 @@ function DocsTabContent(props: DocsTabProps) {
 	});
 
 	return (
-		<section class="docs-list">
-			<h5>project documents</h5>
+		<Section title="project documents" class="docs-list">
 			<Show
 				when={props.docs.length > 0}
 				fallback={
@@ -62,7 +60,7 @@ function DocsTabContent(props: DocsTabProps) {
 				list collapses to a compact strip: the open row stays legible, the
 				rest shrink to title-only so the DocViewer (the thing being worked
 				on) gets the vertical space instead of a full-height list beside it. */}
-				<ul class={`list${selected() ? " docs-list--compact" : ""}`}>
+				<ul class={`docs-list__items${selected() ? " docs-list--compact" : ""}`}>
 					<For each={props.docs}>
 						{(doc) => {
 							const isActive = () => selected()?.id === doc.id;
@@ -79,7 +77,7 @@ function DocsTabContent(props: DocsTabProps) {
 									>
 										<span class="docs-list__title">{doc.title}</span>
 									</button>
-									<Badge variant={STATUS_VARIANT[doc.status]}>{doc.status}</Badge>
+									<StatusBadge kind="signoff" value={doc.status} />
 									<span class="text-xs text-faint">{doc.kind}</span>
 									<span class="text-xs text-faint docs-list__updated">
 										updated {formatRelativeTime(new Date(doc.updated_at))}
@@ -92,12 +90,12 @@ function DocsTabContent(props: DocsTabProps) {
 			</Show>
 
 			<Show when={loadingId()}>
-				<p class="text-sm text-faint">Loading document…</p>
+				<p class="text-sm text-faint">loading document…</p>
 			</Show>
 			<Show when={loadError()}>
-				<p class="text-sm" style={{ color: "var(--error-fg)" }} data-testid="docs-tab-load-error">
+				<Banner tone="error" size="compact" data-testid="docs-tab-load-error">
 					Couldn't load that document: {loadError()}
-				</p>
+				</Banner>
 			</Show>
 			{/* `keyed` — a plain `Show` only re-runs its callback on falsy→truthy
 			transitions; selecting a SECOND, different document would otherwise
@@ -108,6 +106,6 @@ function DocsTabContent(props: DocsTabProps) {
 			<Show when={selected()} keyed>
 				{(data) => <DocViewer documentId={data.id} initial={data.initial} initialVersions={data.initialVersions} />}
 			</Show>
-		</section>
+		</Section>
 	);
 }

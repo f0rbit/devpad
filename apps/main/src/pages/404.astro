@@ -1,63 +1,10 @@
 ---
-import PageLayout from "@/layouts/PageLayout.astro";
+import ErrorPage from "@/components/ErrorPage.astro";
+
+// The middleware renders every non-401 error signal through this page
+// (`utils/error-page.ts`); a direct hit or an unmatched route is a 404.
+const status = Astro.locals.error_status ?? 404;
+Astro.response.status = status;
 ---
 
-<PageLayout title="Page Not Found - devpad">
-	<div class="error-page">
-		<div class="error-content">
-			<h1 class="error-code">404</h1>
-			<h2 class="error-title">Page Not Found</h2>
-			<p class="error-description">
-				The page you're looking for doesn't exist or has been moved.
-			</p>
-			<div class="error-actions">
-				<a href="/" class="btn btn-primary">Go Home</a>
-				<a href="javascript:history.back()" class="btn btn-secondary">Go Back</a>
-			</div>
-		</div>
-	</div>
-</PageLayout>
-
-<style>
-	.error-page {
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		min-height: 60vh;
-		text-align: center;
-	}
-
-	.error-content {
-		max-width: 500px;
-		margin: 0 auto;
-		padding: 2rem;
-	}
-
-	.error-code {
-		font-size: 6rem;
-		font-weight: bold;
-		color: var(--fg-faint);
-		margin: 0;
-		line-height: 1;
-	}
-
-	.error-title {
-		font-size: 2rem;
-		margin: 1rem 0;
-		color: var(--fg);
-	}
-
-	.error-description {
-		font-size: 1.1rem;
-		color: var(--fg-faint);
-		margin: 1.5rem 0 2rem 0;
-		line-height: 1.6;
-	}
-
-	.error-actions {
-		display: flex;
-		gap: 1rem;
-		justify-content: center;
-		flex-wrap: wrap;
-	}
-</style>
+<ErrorPage status={status} />
