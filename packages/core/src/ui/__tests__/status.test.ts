@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { RUN_STATUSES } from "@devpad/schema/database/schema";
+import { RUN_STATUSES, STAGE_EVENT_KINDS } from "@devpad/schema/database/schema";
 import { stage_statuses } from "../stage-track-model";
 import {
 	BADGE_VARIANT,
@@ -10,7 +10,11 @@ import {
 	due_state_of,
 	grant_state_of,
 	PR_STATE,
+	RUN_IN_FLIGHT,
+	RUN_NEEDS_HUMAN_STATUSES,
 	RUN_STATUS,
+	STAGE_EVENT,
+	stage_event_spec,
 	STATUS_MAPS,
 	status_spec,
 } from "../status";
@@ -57,6 +61,12 @@ describe("status maps", () => {
 		expect(Object.keys(RUN_STATUS).toSorted()).toEqual([...RUN_STATUSES].toSorted());
 	});
 
+	test("every STAGE_EVENT_KINDS value has an entry; a request for a human is amber", () => {
+		expect(Object.keys(STAGE_EVENT).toSorted()).toEqual([...STAGE_EVENT_KINDS].toSorted());
+		expect(STAGE_EVENT.approval_requested.tone).toBe("warning");
+		expect(STAGE_EVENT.deploy_failed.tone).toBe("error");
+	});
+
 	test("labels are lowercase and non-empty everywhere", () => {
 		for (const map of Object.values(STATUS_MAPS)) {
 			for (const spec of Object.values<{ label: string }>(map)) {
@@ -64,6 +74,12 @@ describe("status maps", () => {
 				expect(spec.label).toBe(spec.label.toLowerCase());
 			}
 		}
+	});
+
+	test("a draft is the author still working: neutral, not waiting on a reviewer", () => {
+		expect(status_spec("signoff", "draft").tone).toBe("neutral");
+		expect(status_spec("signoff", "in_review").tone).toBe("warning");
+		expect(status_spec("signoff", "pending").tone).toBe("warning");
 	});
 
 	test("no due date is neutral, never red; merged PRs take the chart-6 hue", () => {
@@ -125,5 +141,48 @@ describe("stage_statuses", () => {
 	});
 	test("an unknown current stage highlights nothing", () => {
 		expect(stage_statuses(stages, "nope")).toEqual(["upcoming", "upcoming", "upcoming"]);
+	});
+});
+
+describe("stage_event_spec", () => {
+	test("a manual verdict reads approved / denied", () => {
+		expect(stage_event_spec("gate_verdict", { type: "manual", verdict: "Pass" })).toEqual({
+			tone: "success",
+			label: "approved",
+			icon: "check",
+		});
+		expect(stage_event_spec("gate_verdict", { type: "manual", verdict: "Fail" })).toEqual({
+			tone: "error",
+			label: "denied",
+			icon: "x",
+		});
+	});
+
+	test("an automatic verdict names the gate; lowercase legacy verdicts still read", () => {
+		expect(stage_event_spec("gate_verdict", { type: "auto", verdict: "Pass" }).label).toBe("auto gate passed");
+		expect(stage_event_spec("gate_verdict", { type: "auto", verdict: "pass" }).tone).toBe("success");
+		expect(stage_event_spec("gate_verdict", { type: "analysis", verdict: "Fail" })).toEqual({
+			tone: "error",
+			label: "gate failed",
+			icon: "x",
+		});
+	});
+
+	test("an unreadable payload, a pending verdict or another kind keeps the generic spec", () => {
+		expect(stage_event_spec("gate_verdict", null)).toBe(STAGE_EVENT.gate_verdict);
+		expect(stage_event_spec("gate_verdict", { type: "manual" })).toBe(STAGE_EVENT.gate_verdict);
+		expect(stage_event_spec("gate_verdict", { type: "manual", verdict: "pending" })).toBe(STAGE_EVENT.gate_verdict);
+		expect(stage_event_spec("deploy_started", { verdict: "Pass" })).toBe(STAGE_EVENT.deploy_started);
+	});
+});
+
+describe("run status facts", () => {
+	test("needs-human is exactly the warning-toned statuses", () => {
+		const warning = RUN_STATUSES.filter((status) => RUN_STATUS[status].tone === "warning");
+		expect([...RUN_NEEDS_HUMAN_STATUSES].toSorted()).toEqual(warning.toSorted());
+	});
+
+	test("every needs-human run is still in flight", () => {
+		for (const status of RUN_NEEDS_HUMAN_STATUSES) expect(RUN_IN_FLIGHT[status]).toBe(true);
 	});
 });

@@ -1,5 +1,7 @@
 ---
+import { RUN_NEEDS_HUMAN_STATUSES } from "@devpad/core/ui";
 import { getServerApiClient } from "@devpad/core/ui/api-client";
+import { Badge } from "@f0rbit/ui";
 
 interface Props {
 	project_id: string;
@@ -7,33 +9,34 @@ interface Props {
 
 const { project_id } = Astro.props;
 
-// Best-effort lookup of pending pipeline approvals for the badge on the Pipeline tab.
-// Failures degrade gracefully: no badge, tab still renders (empty-state landing handles the rest).
-let pending_approval_count = 0;
+// Best-effort count of runs that need a human (the amber, warning-tone run statuses: awaiting
+// approval, unconfirmed) for the badge on the Pipeline tab. The set is derived from core's
+// RUN_STATUS tones, never listed here. Failures degrade gracefully: no badge, tab still renders.
+let needs_human_count = 0;
 if (Astro.locals.user) {
 	const client = getServerApiClient(Astro.locals);
 	const project_result = await client.projects.getByName(project_id);
 	if (project_result.ok && project_result.value) {
 		const pkg_result = await client.pipelines.packages.list({ project_id: project_result.value.id });
-		if (pkg_result.ok && pkg_result.value.length > 0) {
-			const pkg_id = pkg_result.value[0]!.id;
-			const runs_result = await client.pipelines.list({ package_id: pkg_id, status: "awaiting_approval" });
-			if (runs_result.ok) pending_approval_count = runs_result.value.length;
+		const pkg_id = pkg_result.ok ? pkg_result.value[0]?.id : undefined;
+		if (pkg_id) {
+			const results = await Promise.all(
+				RUN_NEEDS_HUMAN_STATUSES.map(status => client.pipelines.list({ package_id: pkg_id, status })),
+			);
+			needs_human_count = results.reduce((sum, r) => sum + (r.ok ? r.value.length : 0), 0);
 		}
 	}
 }
-
-const pipeline_label = pending_approval_count > 0 ? `pipeline (${pending_approval_count} awaiting)` : "pipeline";
 
 // Tab order — v2.5 IA consolidation (task P4.1): canvas absorbed both
 // "overview" and "work" as the project home (`/project/:id`, no tab entry of
 // its own — reached via the project title, not a tab). specification folded
 // into "docs" (v2.4). 8 -> 6 tabs. Pipeline slots after pulse, before blog
 // (operational sibling of pulse).
-const pages = [
+const pages: Array<{ name: string; label: string; href: string; count?: number }> = [
 	{ name: "docs", label: "docs", href: `/project/${project_id}/docs` },
 	{ name: "pulse", label: "pulse", href: `/project/${project_id}/pulse` },
-	{ name: "pipeline", label: pipeline_label, href: `/project/${project_id}/pipeline` },
+	{ name: "pipeline", label: "pipeline", href: `/project/${project_id}/pipeline`, count: needs_human_count },
 	{ name: "blog", label: "blog", href: `/project/${project_id}/blog` },
 	{ name: "settings", label: "settings", href: `/project/${project_id}/settings` },
 	{ name: "history", label: "history", href: `/project/${project_id}/history` },
@@ -48,11 +51,17 @@ const active = pages.find(p => Astro.url.pathname.startsWith(p.href))?.name ?? "
 
 <main>
 	<h1><a href={`/project/${project_id}`} class="project-home-link">{project_id}</a></h1>
-	<nav>
+	<nav class="project-tabs" aria-label="project">
 		{
 			pages.map((p) => (
-				<a href={p.href} class="nav-link" aria-current={active == p.name ? "page" : undefined}>
+				<a href={p.href} class="nav-link" aria-current={active == p.name ? "page" : undefined} data-testid={`project-tab-${p.name}`}>
 					{p.label}
+					{(p.count ?? 0) > 0 && (
+						<>
+							<Badge size="sm" variant="warning">{p.count}</Badge>
+							<span class="sr-only">need a human</span>
+						</>
+					)}
 				</a>
 			))
 		}

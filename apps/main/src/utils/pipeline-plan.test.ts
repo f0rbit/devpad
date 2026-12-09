@@ -183,6 +183,80 @@ describe("stages_for_run", () => {
 	});
 });
 
+describe("stages_for_run · orchestrated atomic + completed", () => {
+	const atomic = read_rollout({ type: "atomic" });
+	const gradual = read_rollout({
+		type: "gradual",
+		stages: [
+			{ name: "canary", traffic: 10, bake: null },
+			{ name: "production", traffic: 100, bake: null },
+		],
+	});
+
+	test("atomic run with a known current_stage renders that one stage as current", () => {
+		if (!atomic.ok) throw new Error(atomic.reason);
+		const progress = stages_for_run(
+			{ current_stage: "atomic-prod", commit_sha: null, kind: "deploy", status: "awaiting_approval" },
+			atomic.value,
+		);
+		expect(progress.stages).toEqual(["atomic-prod"]);
+		expect(progress.current_index).toBe(0);
+		expect(progress.done_count).toBeUndefined();
+	});
+
+	test("atomic run without a current_stage renders nothing (the Empty case)", () => {
+		if (!atomic.ok) throw new Error(atomic.reason);
+		const progress = stages_for_run(
+			{ current_stage: null, commit_sha: null, kind: "deploy", status: "queued" },
+			atomic.value,
+		);
+		expect(progress.stages).toEqual([]);
+		expect(progress.current_index).toBe(-1);
+	});
+
+	test("completed atomic run with no recorded stage renders one done atomic node", () => {
+		if (!atomic.ok) throw new Error(atomic.reason);
+		const progress = stages_for_run(
+			{ current_stage: null, commit_sha: null, kind: "deploy", status: "completed" },
+			atomic.value,
+		);
+		expect(progress.stages).toEqual(["atomic"]);
+		expect(progress.done_count).toBe(1);
+	});
+
+	test("completed atomic run marks its one stage done", () => {
+		if (!atomic.ok) throw new Error(atomic.reason);
+		const progress = stages_for_run(
+			{ current_stage: "atomic-prod", commit_sha: null, kind: "deploy", status: "completed" },
+			atomic.value,
+		);
+		expect(progress.stages).toEqual(["atomic-prod"]);
+		expect(progress.current_index).toBe(-1);
+		expect(progress.done_count).toBe(1);
+	});
+
+	test("completed gradual run marks every stage done", () => {
+		if (!gradual.ok) throw new Error(gradual.reason);
+		const progress = stages_for_run(
+			{ current_stage: "production", commit_sha: null, kind: "deploy", status: "completed" },
+			gradual.value,
+		);
+		expect(progress.stages).toEqual(["canary", "production"]);
+		expect(progress.current_index).toBe(-1);
+		expect(progress.done_count).toBe(2);
+	});
+
+	test("in-flight gradual run is unchanged: current highlighted, nothing marked done explicitly", () => {
+		if (!gradual.ok) throw new Error(gradual.reason);
+		const progress = stages_for_run(
+			{ current_stage: "production", commit_sha: null, kind: "deploy", status: "baking" },
+			gradual.value,
+		);
+		expect(progress.current_index).toBe(1);
+		expect(progress.done_count).toBeUndefined();
+	});
+});
+
 const verdict_event = (overrides: Record<string, unknown>): Record<string, unknown> => ({
 	id: "pipeline-stage-event_x",
 	run_id: "run_1",

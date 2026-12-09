@@ -1,25 +1,26 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
-import { Empty, Stat } from "@f0rbit/ui";
+import { Card, Empty, MiniChart } from "@f0rbit/ui";
 import type { PulseSummary } from "@devpad/api";
 import { pulseSummaryHasData } from "@devpad/api";
-import { For, Show } from "solid-js";
-import PulseChart from "./pulse-chart";
+import { Show } from "solid-js";
+import PulseKpis from "./pulse-kpis";
+import PulseReadError from "./pulse-read-error";
+import {
+	overview_series,
+	RANGE_LABEL,
+	type PulseRange,
+	type PulseReadError as ReadError,
+	summary_kpis,
+} from "./pulse-model";
 
 type PulseOverviewProps = {
-	projectId: string;
-	projectSlug: string;
 	summary: PulseSummary | null;
-	error?: string | null;
+	/** The prior window's summary; null means no deltas are shown. */
+	previous: PulseSummary | null;
+	range: PulseRange;
+	/** A failed summary read; replaces the summary entirely. */
+	error?: ReadError | null;
 };
-
-const SPARKS: Array<{ key: "pageviews" | "sessions" | "errors"; label: string; color: string }> = [
-	{ key: "pageviews", label: "pageviews", color: "var(--chart-1)" },
-	{ key: "sessions", label: "sessions", color: "var(--chart-5)" },
-	{ key: "errors", label: "errors", color: "var(--chart-4)" },
-];
-
-const num = (n: number | undefined | null): string => (typeof n === "number" ? n.toLocaleString() : "—");
-const ms = (n: number | undefined | null): string => (typeof n === "number" ? `${String(Math.round(n))} ms` : "—");
 
 export default function PulseOverview(props: PulseOverviewProps) {
 	return (
@@ -30,56 +31,45 @@ export default function PulseOverview(props: PulseOverviewProps) {
 }
 
 function PulseOverviewContent(props: PulseOverviewProps) {
-	const by_day = () => props.summary?.by_day ?? [];
-
-	const seriesValues = (key: "pageviews" | "sessions" | "errors"): number[] => by_day().map((d) => d[key]);
-
 	return (
 		<div class="stack">
-			<Show when={props.error}>
-				<p class="text-sm" style={{ color: "var(--error-fg)", margin: 0 }}>
-					{props.error}
-				</p>
-			</Show>
-
+			<Show when={props.error}>{(error) => <PulseReadError error={error()} />}</Show>
 			<Show
-				when={pulseSummaryHasData(props.summary)}
+				when={!props.error && pulseSummaryHasData(props.summary) ? props.summary : null}
 				fallback={
-					<Empty
-						title="No analytics data yet"
-						description="Once your project starts emitting events, summary stats will appear here."
-					/>
+					<Show when={!props.error}>
+						<Empty
+							size="sm"
+							title="no analytics data yet"
+							description="once your project starts emitting events, summary stats will appear here."
+						/>
+					</Show>
 				}
 			>
-				<div class="row" style={{ gap: "1.25rem", "flex-wrap": "wrap" }}>
-					<Stat value={num(props.summary?.pageviews)} label="pageviews" />
-					<Stat value={num(props.summary?.sessions)} label="sessions" />
-					<Stat value={num(props.summary?.events_total)} label="events" />
-					<Stat value={num(props.summary?.errors)} label="errors" />
-					<Stat value={num(props.summary?.request_count)} label="requests" />
-					<Stat value={ms(props.summary?.p95_latency_ms)} label="p95 latency" />
-				</div>
-
-				<div class="stack stack-sm">
-					<h3 style={{ margin: 0 }}>last 7 days</h3>
-					<div class="row" style={{ gap: "1rem", "flex-wrap": "wrap" }}>
-						<For each={SPARKS}>
-							{(spark) => (
-								<div class="stack stack-sm" style={{ "min-width": "200px" }}>
-									<span class="text-sm text-faint">{spark.label}</span>
-									<PulseChart
-										data={seriesValues(spark.key)}
-										color={spark.color}
-										fill
-										width={220}
-										height={48}
-										aria-label={`${spark.label} sparkline`}
-									/>
-								</div>
-							)}
-						</For>
-					</div>
-				</div>
+				{(summary) => (
+					<>
+						<PulseKpis kpis={summary_kpis(summary(), props.previous)} label="pulse summary" />
+						<Card>
+							<div class="row row-between">
+								<span class="pulse-card-title">pageviews · errors</span>
+								<span class="text-sm text-faint">{RANGE_LABEL[props.range]}</span>
+							</div>
+							<div class="pulse-chart">
+								<MiniChart
+									size="full"
+									series={overview_series(summary().by_day)}
+									ariaLabel={`pageviews and errors, ${RANGE_LABEL[props.range]}`}
+									empty={
+										<>
+											<b>no pageviews in this window</b>
+											events arrive once the pulse SDK is installed
+										</>
+									}
+								/>
+							</div>
+						</Card>
+					</>
+				)}
 			</Show>
 		</div>
 	);

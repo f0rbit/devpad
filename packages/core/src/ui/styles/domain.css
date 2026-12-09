@@ -157,3 +157,8 @@
 .editor-shell-panel {
 	padding-top: var(--space-md);
 }
+
+/* StageTrack: a current stage that waits on a human is amber (the Stepper's current colour is --accent). */
+.stage-track-attention {
+	--accent: var(--warning-fg);
+}

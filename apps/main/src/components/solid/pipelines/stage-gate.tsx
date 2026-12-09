@@ -1,6 +1,7 @@
+import { type GateVerdict, StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineRun, PipelineStageEvent } from "@devpad/schema";
-import { Badge, Button } from "@f0rbit/ui";
+import { Badge, Banner, Button, Card, FormField, Input } from "@f0rbit/ui";
 import { createSignal, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import IslandBoundary, { report_island_error } from "@/components/solid/pipelines/island-boundary";
@@ -40,10 +41,23 @@ const format_relative = (iso: string): string => {
 	return new Date(iso).toLocaleDateString();
 };
 
+/** A config-carried verdict string (historical wire shapes say approved/denied) → the core gate verdict. */
+const verdict_of = (raw: string): GateVerdict => {
+	const value = raw.toLowerCase();
+	if (value === "approved" || value === "pass") return "Pass";
+	if (value === "denied" || value === "fail") return "Fail";
+	return "Pending";
+};
+
+const GATE_NOTE = {
+	manual: "This stage needs a human approval before traffic moves.",
+	auto: "This stage progresses automatically once the bake period completes.",
+	analysis: "Automated analysis decides this stage's verdict.",
+} as const;
+
 const StageGateContent = (props: StageGateProps) => {
 	const [loading, setLoading] = createSignal<"approve" | "deny" | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
-	const [showReason, setShowReason] = createSignal(false);
 	const [reason, setReason] = createSignal("");
 
 	// `resolved_gates` is an already-parsed object on the wire (drizzle
@@ -81,7 +95,7 @@ const StageGateContent = (props: StageGateProps) => {
 		return decided_by === props.viewer_id ? "you" : decided_by;
 	};
 
-	/** " by you · 5m ago — looks good" — each part omitted when absent (old events). */
+	/** "by you · 5m ago — looks good" — each part omitted when absent (old events). */
 	const decision_line = (d: GateDecision): string => {
 		const who = decision_who(d.decided_by);
 		const by = who !== null ? ` by ${who}` : "";
@@ -96,6 +110,11 @@ const StageGateContent = (props: StageGateProps) => {
 		gate_verdict() === null &&
 		gate_config() !== null &&
 		recorded_decision() === null;
+
+	const transition_label = () => {
+		const key = gate_config()?.key ?? "";
+		return key.replace("→", " → ");
+	};
 
 	const submit_decision = async (decision: "approved" | "denied") => {
 		const stage_name = target_stage_name();
@@ -124,193 +143,114 @@ const StageGateContent = (props: StageGateProps) => {
 		window.location.reload();
 	};
 
+	// Banner reads its children twice; element slots are built once and passed by reference
+	// (AGENTS.md, "Slot props read twice").
+	const external_note = (
+		<>
+			Approving dispatches a production deploy via this package's GitHub workflow (
+			<code class="font-mono">
+				{props.external?.repo} / {props.external?.workflow}
+			</code>
+			).
+		</>
+	);
+
 	return (
-		<div class="stack">
-			<div class="card card-flat stack">
-				<Show when={!gates_read.ok}>
-					<div data-testid="stage-gate-read-error" role="alert" class="text-sm" style={{ color: "var(--error-fg)" }}>
-						{GATE_READ_ERROR}
-					</div>
-				</Show>
-				<Show when={gates_read.ok && gate_config() === null}>
-					<div class="text-sm text-muted">No gate configured for this stage transition.</div>
-				</Show>
-				<Show when={gate_config()}>
+		<div class="stack stack-sm">
+			<Show when={!gates_read.ok}>
+				<Banner tone="error" size="compact" data-testid="stage-gate-read-error">
+					{GATE_READ_ERROR}
+				</Banner>
+			</Show>
+			<Show when={gates_read.ok && gate_config() === null}>
+				<p class="text-sm text-muted">no gate configured for this stage transition.</p>
+			</Show>
+			<Show when={gate_config()}>
+				<Card class="run-gate-card" data-attention={show_actions() ? "true" : undefined}>
 					<div class="stack stack-sm">
 						<div class="row row-between">
-							<span class="text-sm text-faint">Gate Type</span>
-							<span
-								style={{
-									padding: "0.25rem 0.75rem",
-									"border-radius": "0.25rem",
-									"background-color": "var(--bg-alt)",
-									"font-size": "0.85rem",
-									"font-weight": "500",
-									color: "var(--fg)",
-								}}
-							>
-								{gate_type()}
+							<span class="run-gate-title">
+								{gate_type()} gate · {transition_label()}
 							</span>
+							<Badge shape="square">{gate_type()}</Badge>
 						</div>
 
-						<Show when={gate_verdict()}>
-							<div class="row row-between">
-								<span class="text-sm text-faint">Verdict</span>
-								<span
-									style={{
-										padding: "0.25rem 0.75rem",
-										"border-radius": "0.25rem",
-										"background-color":
-											gate_verdict() === "approved"
-												? "var(--success-bg)"
-												: gate_verdict() === "denied"
-													? "var(--error-bg)"
-													: "var(--info-bg)",
-										"font-size": "0.85rem",
-										"font-weight": "500",
-										color:
-											gate_verdict() === "approved"
-												? "var(--success-fg)"
-												: gate_verdict() === "denied"
-													? "var(--error-fg)"
-													: "var(--info-fg)",
-									}}
-								>
-									{gate_verdict()}
-								</span>
-							</div>
-						</Show>
+						<Show when={gate_type()}>{(type) => <p class="text-sm text-muted">{GATE_NOTE[type()]}</p>}</Show>
 
-						<Show
-							when={
-								gate_type() === "manual" && props.run.status === "awaiting_approval" && recorded_decision() === null
-							}
-						>
-							<div class="text-xs text-muted" style={{ "margin-top": "var(--space-xs)" }}>
-								This stage requires manual approval before proceeding.
-							</div>
+						<Show when={gate_verdict()}>
+							{(raw) => (
+								<div class="row row-sm">
+									<span class="text-sm text-faint">verdict</span>
+									<StatusBadge kind="gate" value={verdict_of(raw())} />
+								</div>
+							)}
 						</Show>
 
 						<Show when={gate_type() === "manual" && recorded_decision()} keyed>
 							{(d) => (
 								<div
-									class="row row-sm"
+									class="row row-sm run-gate-decision"
 									data-testid={d.verdict === "Pass" ? "stage-gate-decision-pass" : "stage-gate-decision-fail"}
-									style={{ "margin-top": "var(--space-xs)", "flex-wrap": "wrap" }}
 								>
-									<Badge variant={d.verdict === "Pass" ? "success" : "error"}>
-										{d.verdict === "Pass" ? "Approved" : "Denied"}
-									</Badge>
+									<StatusBadge kind="gate" value={d.verdict} label={d.verdict === "Pass" ? "approved" : "denied"} />
 									<span class="text-xs text-muted">{decision_line(d)}</span>
 								</div>
 							)}
 						</Show>
 
 						<Show when={props.external && show_actions()}>
-							<div
-								class="text-xs"
-								data-testid="stage-gate-external-note"
-								style={{ "margin-top": "var(--space-xs)", color: "var(--warning-fg)" }}
-							>
-								Approving dispatches a production deploy via this package's GitHub workflow (
-								<code style={{ "font-family": "monospace" }}>
-									{props.external?.repo} / {props.external?.workflow}
-								</code>
-								).
-							</div>
+							<Banner tone="warning" size="compact" data-testid="stage-gate-external-note">
+								{external_note}
+							</Banner>
 						</Show>
 
-						{gate_type() === "auto" && (
-							<div class="text-xs text-muted" style={{ "margin-top": "var(--space-xs)" }}>
-								This stage will automatically progress after bake period completes.
+						<Show when={show_actions()}>
+							<div class="stack stack-sm" data-testid="stage-gate-actions">
+								<FormField label="reason" description="optional, recorded with your decision" id="stage-gate-reason">
+									<Input
+										id="stage-gate-reason"
+										type="text"
+										value={reason()}
+										onInput={(e) => setReason(e.currentTarget.value)}
+										placeholder="why are you approving or denying this stage?"
+										disabled={loading() !== null}
+										data-testid="stage-gate-reason"
+									/>
+								</FormField>
+								<Show when={error()}>
+									<Banner tone="error" size="compact" data-testid="stage-gate-error">
+										{error()}
+									</Banner>
+								</Show>
+								<div class="row row-end run-gate-actions">
+									<Button
+										variant="secondary"
+										tone="error"
+										disabled={loading() !== null}
+										loading={loading() === "deny"}
+										onClick={() => {
+											run_task(submit_decision("denied"), { component: "stage-gate", action: "deny" });
+										}}
+										data-testid="stage-gate-deny"
+									>
+										deny
+									</Button>
+									<Button
+										variant="primary"
+										disabled={loading() !== null}
+										loading={loading() === "approve"}
+										onClick={() => {
+											run_task(submit_decision("approved"), { component: "stage-gate", action: "approve" });
+										}}
+										data-testid="stage-gate-approve"
+									>
+										approve
+									</Button>
+								</div>
 							</div>
-						)}
-
-						{gate_type() === "analysis" && (
-							<div class="text-xs text-muted" style={{ "margin-top": "var(--space-xs)" }}>
-								This stage uses automated analysis to determine the verdict.
-							</div>
-						)}
-					</div>
-				</Show>
-			</div>
-
-			<Show when={show_actions()}>
-				<div class="card card-flat stack stack-sm" data-testid="stage-gate-actions">
-					<div class="row" style={{ gap: "var(--space-sm)", "flex-wrap": "wrap", "align-items": "center" }}>
-						<Button
-							size="sm"
-							variant="primary"
-							disabled={loading() !== null}
-							onClick={() => {
-								run_task(submit_decision("approved"), { component: "stage-gate", action: "approve" });
-							}}
-							data-testid="stage-gate-approve"
-						>
-							{loading() === "approve" ? "Approving..." : "Approve"}
-						</Button>
-						<Button
-							size="sm"
-							variant="secondary"
-							tone="error"
-							disabled={loading() !== null}
-							onClick={() => {
-								run_task(submit_decision("denied"), { component: "stage-gate", action: "deny" });
-							}}
-							data-testid="stage-gate-deny"
-						>
-							{loading() === "deny" ? "Denying..." : "Deny"}
-						</Button>
-						<Show
-							when={showReason()}
-							fallback={
-								<button
-									type="button"
-									onClick={() => setShowReason(true)}
-									style={{
-										"font-size": "0.85rem",
-										color: "var(--accent)",
-										"text-decoration": "none",
-										background: "none",
-										border: "none",
-										padding: 0,
-										cursor: "pointer",
-									}}
-								>
-									Add reason
-								</button>
-							}
-						>
-							<span class="text-sm text-faint">Reason (optional)</span>
-						</Show>
-						<Show when={error()}>
-							<span class="text-sm" style={{ color: "var(--error-fg)" }} data-testid="stage-gate-error">
-								{error()}
-							</span>
 						</Show>
 					</div>
-					<Show when={showReason()}>
-						<textarea
-							value={reason()}
-							onInput={(e) => setReason(e.currentTarget.value)}
-							placeholder="Why are you approving or denying this stage?"
-							rows={3}
-							disabled={loading() !== null}
-							data-testid="stage-gate-reason"
-							style={{
-								width: "100%",
-								padding: "var(--space-sm)",
-								"border-radius": "var(--radius)",
-								border: "1px solid var(--border)",
-								"background-color": "var(--bg)",
-								color: "var(--fg)",
-								"font-size": "0.9rem",
-								"font-family": "inherit",
-								resize: "vertical",
-							}}
-						/>
-					</Show>
-				</div>
+				</Card>
 			</Show>
 		</div>
 	);

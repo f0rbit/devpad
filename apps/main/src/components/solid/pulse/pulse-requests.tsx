@@ -1,17 +1,28 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
-import { Empty, Stat } from "@f0rbit/ui";
+import { Card, Empty, MiniChart } from "@f0rbit/ui";
 import type { PulseLatencyResult } from "@devpad/api";
 import { Show } from "solid-js";
-import PulseChart from "./pulse-chart";
+import PulseKpis from "./pulse-kpis";
+import PulseReadError from "./pulse-read-error";
+import {
+	latency_series,
+	minute_label,
+	RANGE_LABEL,
+	RANGE_MS,
+	type PulseRange,
+	type PulseReadError as ReadError,
+} from "./pulse-model";
 
 type PulseRequestsProps = {
-	projectId: string;
-	projectSlug: string;
 	latency: PulseLatencyResult | null;
-	error?: string | null;
+	range: PulseRange;
+	error?: ReadError | null;
 };
 
-const fmtMs = (n: number | null | undefined): string => (typeof n === "number" ? `${String(Math.round(n))} ms` : "—");
+const fmt_ms = (n: number | null | undefined): string =>
+	typeof n === "number" ? `${Math.round(n).toLocaleString("en-US")} ms` : "—";
+
+const axis_ms = (n: number): string => `${Math.round(n).toLocaleString("en-US")}ms`;
 
 export default function PulseRequests(props: PulseRequestsProps) {
 	return (
@@ -23,76 +34,51 @@ export default function PulseRequests(props: PulseRequestsProps) {
 
 function PulseRequestsContent(props: PulseRequestsProps) {
 	const percentiles = () => props.latency?.percentiles ?? {};
-	const by_minute = () => props.latency?.by_minute ?? [];
-
-	const seriesValues = (key: "p50" | "p95" | "p99"): number[] =>
-		by_minute()
-			.map((b) => b[key])
-			.filter((v): v is number => typeof v === "number");
-
-	const isEmpty = () => by_minute().length === 0;
+	const buckets = () => props.latency?.by_minute ?? [];
+	const span = () => {
+		const all = buckets();
+		return all.length > 1 ? all[all.length - 1].ts - all[0].ts : 0;
+	};
 
 	return (
 		<div class="stack">
-			<Show when={props.error}>
-				<p class="text-sm" style={{ color: "var(--error-fg)", margin: 0 }}>
-					{props.error}
-				</p>
-			</Show>
+			<Show when={props.error}>{(error) => <PulseReadError error={error()} />}</Show>
 
 			<Show
-				when={!isEmpty()}
+				when={buckets().length > 0}
 				fallback={
-					<Empty
-						title="No request data"
-						description="Latency stats appear once your project starts reporting request timings."
-					/>
+					!props.error && (
+						<Empty
+							size="sm"
+							title="no request data"
+							description="latency stats appear once your project starts reporting request timings."
+						/>
+					)
 				}
 			>
-				<div class="row" style={{ gap: "1.25rem", "flex-wrap": "wrap" }}>
-					<Stat value={fmtMs(percentiles()["50"])} label="p50" />
-					<Stat value={fmtMs(percentiles()["95"])} label="p95" />
-					<Stat value={fmtMs(percentiles()["99"])} label="p99" />
-				</div>
-
-				<div class="stack stack-sm">
-					<h3 style={{ margin: 0 }}>latency over time</h3>
-					<div class="row" style={{ gap: "1rem", "flex-wrap": "wrap" }}>
-						<div class="stack stack-sm">
-							<span class="text-sm text-faint">p50</span>
-							<PulseChart
-								data={seriesValues("p50")}
-								color="var(--chart-1)"
-								fill
-								width={240}
-								height={56}
-								aria-label="p50 latency"
-							/>
-						</div>
-						<div class="stack stack-sm">
-							<span class="text-sm text-faint">p95</span>
-							<PulseChart
-								data={seriesValues("p95")}
-								color="var(--chart-3)"
-								fill
-								width={240}
-								height={56}
-								aria-label="p95 latency"
-							/>
-						</div>
-						<div class="stack stack-sm">
-							<span class="text-sm text-faint">p99</span>
-							<PulseChart
-								data={seriesValues("p99")}
-								color="var(--chart-4)"
-								fill
-								width={240}
-								height={56}
-								aria-label="p99 latency"
-							/>
-						</div>
+				<PulseKpis
+					label="latency percentiles"
+					kpis={[
+						{ id: "p50", label: "p50", value: fmt_ms(percentiles()["50"]), delta: null },
+						{ id: "p95", label: "p95", value: fmt_ms(percentiles()["95"]), delta: null },
+						{ id: "p99", label: "p99", value: fmt_ms(percentiles()["99"]), delta: null },
+					]}
+				/>
+				<Card>
+					<div class="row row-between">
+						<span class="pulse-card-title">latency</span>
+						<span class="text-sm text-faint">{RANGE_LABEL[props.range]}</span>
 					</div>
-				</div>
+					<div class="pulse-chart">
+						<MiniChart
+							size="full"
+							series={latency_series(props.latency)}
+							formatY={axis_ms}
+							formatX={minute_label(span(), RANGE_MS[props.range])}
+							ariaLabel={`request latency percentiles, ${RANGE_LABEL[props.range]}`}
+						/>
+					</div>
+				</Card>
 			</Show>
 		</div>
 	);

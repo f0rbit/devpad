@@ -1,65 +1,29 @@
 /**
  * @module solid/pipelines/StageEventTimeline
  *
- * Phase 2.C — vertical stage-event timeline for the run-detail page.
+ * Stage-event timeline for the run-detail page, on the library Timeline.
  *
- * Fetches via `client.pipelines.events.list(run_id)` on mount. Renders
- * each event as a row with:
- *
- * - colour-coded Badge for the kind (error/warning highlighted;
- *   gate_verdict + deploy_completed accent; informational kinds neutral)
- * - stage name
- * - relative timestamp ("3m ago") with absolute ISO in the `title` attr
- * - expandable payload pretty-print (collapsed by default; long payloads
- *   don't blow out the layout)
- *
- * Empty state uses the `<Empty>` primitive.
+ * Seeded from the page's server-side events read (`initial`); it fetches
+ * `client.pipelines.events.list(run_id)` itself only when that read failed. Each event is
+ * a timeline item: a ring in the kind's core tone (`STAGE_EVENT`, the one
+ * status vocabulary), the kind label + stage as the
+ * title, a relative time as `meta` (absolute ISO in the `title` attr) and
+ * the payload as an expandable CodeBlock.
  */
 
+import { stage_event_spec, TIMELINE_TONE } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
-import type { PipelineStageEvent, StageEventKind } from "@devpad/schema";
+import type { PipelineStageEvent } from "@devpad/schema";
 import { try_catch } from "@f0rbit/corpus";
-import { Badge, Empty } from "@f0rbit/ui";
-import { createSignal, For, onMount, Show } from "solid-js";
+import { Banner, CodeBlock, Empty, Skeleton, Timeline, type TimelineItem } from "@f0rbit/ui";
+import { createMemo, createSignal, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 
 type StageEventTimelineProps = {
 	run_id: string;
-};
-
-type BadgeVariant = "success" | "error" | "warning" | "info" | "accent" | "default";
-
-/**
- * Display labels for every StageEventKind — `Record<StageEventKind, string>`
- * over the schema enum, so a new event kind added to STAGE_EVENT_KINDS
- * fails the typecheck instead of rendering unlabelled.
- */
-const KIND_LABELS: Record<StageEventKind, string> = {
-	deploy_started: "deploy started",
-	deploy_completed: "deploy completed",
-	deploy_failed: "deploy failed",
-	dispatch_requested: "dispatch requested",
-	dispatch_failed: "dispatch failed",
-	timed_out: "timed out",
-	bake_started: "bake started",
-	bake_completed: "bake completed",
-	gate_verdict: "gate verdict",
-	approval_requested: "approval requested",
-	rollback_started: "rollback started",
-	rollback_completed: "rollback completed",
-	warning: "warning",
-	error: "error",
-};
-
-const kind_variant = (kind: StageEventKind): BadgeVariant => {
-	if (kind === "error" || kind === "deploy_failed" || kind === "dispatch_failed") return "error";
-	if (kind === "warning" || kind === "timed_out") return "warning";
-	if (kind === "deploy_completed" || kind === "rollback_completed") return "success";
-	if (kind === "gate_verdict" || kind === "dispatch_requested") return "info";
-	if (kind === "approval_requested") return "accent";
-	// deploy_started, bake_started, bake_completed, rollback_started
-	return "default";
+	/** The page's server-side events read; `null` when that read failed. */
+	initial?: PipelineStageEvent[] | null;
 };
 
 /**
@@ -93,6 +57,17 @@ const stringify_payload = (payload: unknown): string => {
 	return serialized.ok ? serialized.value : "[unserializable payload]";
 };
 
+const to_item = (ev: PipelineStageEvent): TimelineItem => {
+	const spec = stage_event_spec(ev.kind, ev.payload);
+	return {
+		id: ev.id,
+		tone: TIMELINE_TONE[spec.tone],
+		title: `${spec.label} · ${ev.stage_name}`,
+		meta: <time title={ev.ts}>{format_relative(ev.ts)}</time>,
+		children: <CodeBlock language="json" code={stringify_payload(ev.payload)} />,
+	};
+};
+
 export default function StageEventTimeline(props: StageEventTimelineProps) {
 	return (
 		<IslandBoundary component="StageEventTimeline" run_id={props.run_id}>
@@ -102,19 +77,14 @@ export default function StageEventTimeline(props: StageEventTimelineProps) {
 }
 
 const StageEventTimelineContent = (props: StageEventTimelineProps) => {
-	const [events, setEvents] = createSignal<PipelineStageEvent[]>([]);
-	const [loading, setLoading] = createSignal<boolean>(true);
+	// Seeded from the page's server read, so the timeline renders populated with no skeleton.
+	// Only a failed server read (`initial` null) makes the island fetch for itself.
+	const seeded = props.initial ?? null;
+	const [events, setEvents] = createSignal<PipelineStageEvent[]>(seeded ?? []);
+	const [loading, setLoading] = createSignal<boolean>(seeded === null);
 	const [error, setError] = createSignal<string | null>(null);
-	const [expanded, setExpanded] = createSignal<Set<string>>(new Set());
-
-	const toggle = (id: string) => {
-		setExpanded((prev) => {
-			const next = new Set(prev);
-			if (next.has(id)) next.delete(id);
-			else next.add(id);
-			return next;
-		});
-	};
+	// Timeline reads `items` more than once; a memo builds each item's JSX once per change.
+	const items = createMemo(() => events().map(to_item));
 
 	const load = async () => {
 		const client = getBrowserClient();
@@ -129,102 +99,29 @@ const StageEventTimelineContent = (props: StageEventTimelineProps) => {
 	};
 
 	onMount(() => {
+		if (seeded !== null) return;
 		run_task(load(), { component: "stage-event-timeline", action: "load" });
 	});
 
 	return (
-		<div class="stack stack-sm">
+		<div class="stack stack-sm" data-testid="stage-event-timeline">
 			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
+				<Banner tone="error" size="compact">
 					{error()}
-				</p>
-			</Show>
-
-			<Show when={!loading() && events().length === 0 && error() === null}>
-				<Empty title="No events yet" description="Webhook events from CI / external systems will appear here." />
+				</Banner>
 			</Show>
 
 			<Show when={loading()}>
-				<p class="text-sm text-faint" style={{ margin: "0" }}>
-					Loading events…
-				</p>
+				<Skeleton rows={2} label="loading events" />
 			</Show>
 
-			<For each={events()}>
-				{(ev) => (
-					<div
-						style={{
-							display: "flex",
-							"flex-direction": "column",
-							gap: "0.5rem",
-							padding: "0.75rem",
-							"border-radius": "var(--radius)",
-							border: "1px solid var(--border)",
-							"background-color": "transparent",
-						}}
-					>
-						<div
-							style={{
-								display: "flex",
-								"align-items": "center",
-								"justify-content": "space-between",
-								gap: "0.5rem",
-								"flex-wrap": "wrap",
-							}}
-						>
-							<div style={{ display: "flex", "align-items": "center", gap: "0.5rem", "flex-wrap": "wrap" }}>
-								<Badge variant={kind_variant(ev.kind)}>{KIND_LABELS[ev.kind]}</Badge>
-								<span style={{ "font-size": "0.85rem", opacity: 0.85 }}>{ev.stage_name}</span>
-							</div>
-							<span
-								title={ev.ts}
-								style={{ "font-size": "0.8rem", opacity: 0.6, "font-variant-numeric": "tabular-nums" }}
-							>
-								{format_relative(ev.ts)}
-							</span>
-						</div>
+			<Show when={!loading() && events().length === 0 && error() === null}>
+				<Empty size="sm" title="no events yet" description="Deploy, gate and CI events for this run appear here." />
+			</Show>
 
-						<div class="stack stack-sm">
-							<button
-								type="button"
-								onClick={() => {
-									toggle(ev.id);
-								}}
-								style={{
-									"align-self": "flex-start",
-									background: "none",
-									border: "none",
-									color: "var(--accent)",
-									cursor: "pointer",
-									padding: "0",
-									"font-size": "0.8rem",
-								}}
-							>
-								{expanded().has(ev.id) ? "▾ payload" : "▸ payload"}
-							</button>
-							<Show when={expanded().has(ev.id)}>
-								<pre
-									style={{
-										margin: "0",
-										padding: "0.5rem",
-										"background-color": "var(--bg-alt)",
-										"border-radius": "var(--radius)",
-										"font-size": "0.75rem",
-										"font-family": "monospace",
-										"max-height": "240px",
-										"overflow-y": "auto",
-										"overflow-x": "auto",
-										"white-space": "pre-wrap",
-										"word-break": "break-word",
-									}}
-								>
-									{stringify_payload(ev.payload)}
-								</pre>
-							</Show>
-						</div>
-					</div>
-				)}
-			</For>
+			<Show when={events().length > 0}>
+				<Timeline items={items()} />
+			</Show>
 		</div>
 	);
 };

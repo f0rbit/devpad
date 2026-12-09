@@ -1,8 +1,6 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
-import { Button, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle } from "@f0rbit/ui";
-import Check from "lucide-solid/icons/check";
-import Copy from "lucide-solid/icons/copy";
+import { Banner, Button, CodeBlock, Empty, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle } from "@f0rbit/ui";
 import Plus from "lucide-solid/icons/plus";
 import { createSignal, Show } from "solid-js";
 import { track } from "@/lib/pulse";
@@ -10,8 +8,26 @@ import { run_task } from "@/lib/run-task";
 
 type PulseCreateIngestKeyProps = {
 	projectId: string;
+	/** Public ingest endpoint shown in the SDK snippet. */
+	ingestUrl: string;
+	/** An existing ingest key's id, when the project already has one. */
+	existingKeyId?: string | null;
 };
 
+const sdk_snippet = (
+	project_id: string,
+	ingest_url: string,
+): string => `import { createPulse } from "@f0rbit/pulse-client";
+
+const pulse = createPulse({
+  project_id: "${project_id}",
+  ingest_key: "<your-ingest-key>",
+  endpoint: "${ingest_url}",
+});
+
+pulse.event("signup", { plan: "pro" });`;
+
+/** The "no data yet" setup panel: SDK snippet, ingest-key note, and key creation. */
 export default function PulseCreateIngestKey(props: PulseCreateIngestKeyProps) {
 	return (
 		<IslandBoundary component="PulseCreateIngestKey">
@@ -24,13 +40,11 @@ function PulseCreateIngestKeyContent(props: PulseCreateIngestKeyProps) {
 	const [loading, setLoading] = createSignal(false);
 	const [createdKey, setCreatedKey] = createSignal<string | null>(null);
 	const [error, setError] = createSignal<string | null>(null);
-	const [copied, setCopied] = createSignal(false);
 
 	const handleCreate = async () => {
 		setLoading(true);
 		setError(null);
-		const apiClient = getBrowserClient();
-		const result = await apiClient.pulse.keys.create({
+		const result = await getBrowserClient().pulse.keys.create({
 			project_id: props.projectId,
 			name: "default",
 		});
@@ -44,66 +58,54 @@ function PulseCreateIngestKeyContent(props: PulseCreateIngestKeyProps) {
 		setLoading(false);
 	};
 
-	const handleCopy = () => {
-		const key = createdKey();
-		if (!key) return;
-		run_task(navigator.clipboard.writeText(key), { component: "pulse-create-ingest-key", action: "copy" });
-		setCopied(true);
-		setTimeout(() => setCopied(false), 2000);
-	};
-
 	return (
-		<div class="stack stack-sm">
-			<Button
-				variant="primary"
-				onClick={() => {
-					run_task(handleCreate(), { component: "pulse-create-ingest-key", action: "create" });
-				}}
-				disabled={loading()}
-				data-testid="pulse-create-key"
-			>
-				<Plus size={16} /> {loading() ? "creating..." : "Create ingest key"}
-			</Button>
-			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
-					{error()}
-				</p>
+		<div class="stack">
+			<Empty size="sm" title="no analytics data yet" description="add the pulse SDK to start collecting events." />
+			<CodeBlock language="ts" code={sdk_snippet(props.projectId, props.ingestUrl)} />
+
+			<Show when={props.existingKeyId}>
+				{(key_id) => (
+					<p class="text-sm text-faint">
+						this project already has an ingest key (<code>{key_id()}</code>). create another one if you've lost it.
+					</p>
+				)}
 			</Show>
 
-			<Modal open={!!createdKey()} onClose={() => setCreatedKey(null)}>
+			<div class="row">
+				<Button
+					variant="primary"
+					onClick={() => {
+						run_task(handleCreate(), { component: "pulse-create-ingest-key", action: "create" });
+					}}
+					loading={loading()}
+					disabled={loading()}
+					data-testid="pulse-create-key"
+				>
+					<Plus size={16} /> create ingest key
+				</Button>
+			</div>
+
+			<Show when={error()}>
+				{(message) => (
+					<Banner tone="error" size="compact" title="couldn't create a key">
+						{message()}
+					</Banner>
+				)}
+			</Show>
+
+			<Modal open={createdKey() !== null} onClose={() => setCreatedKey(null)}>
 				<ModalHeader>
-					<ModalTitle>Ingest key created</ModalTitle>
+					<ModalTitle>ingest key created</ModalTitle>
 				</ModalHeader>
 				<ModalBody>
-					<p class="text-sm" style={{ margin: "0 0 0.75rem 0", color: "var(--error-fg)" }}>
-						Copy this key now. It won't be shown again.
-					</p>
-					<code
-						style={{
-							display: "block",
-							padding: "0.75rem",
-							background: "var(--bg-alt)",
-							"border-radius": "4px",
-							"font-size": "var(--text-sm)",
-							"word-break": "break-all",
-							"user-select": "all",
-						}}
-					>
-						{createdKey()}
-					</code>
+					<div class="stack stack-sm">
+						<Banner tone="warning" size="compact">
+							copy this key now. it won't be shown again.
+						</Banner>
+						<CodeBlock code={createdKey() ?? ""} />
+					</div>
 				</ModalBody>
 				<ModalFooter>
-					<Button variant="ghost" onClick={handleCopy}>
-						{copied() ? (
-							<>
-								<Check size={16} /> copied
-							</>
-						) : (
-							<>
-								<Copy size={16} /> copy
-							</>
-						)}
-					</Button>
 					<Button
 						variant="primary"
 						onClick={() => {

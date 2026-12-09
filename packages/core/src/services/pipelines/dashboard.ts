@@ -18,12 +18,14 @@
  */
 
 import { pipeline_approval, pipeline_run, pipeline_stage_event } from "@devpad/schema/database/schema";
+import type { RunStatus } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import type { DashboardResponse, ResolvedGates } from "@devpad/schema/validation";
 import { err, ok, type Result } from "@f0rbit/corpus";
 import { and, eq, gte } from "drizzle-orm";
 import type { ServiceError } from "../errors.js";
 import { is_record } from "./is-record.js";
+import { RUN_IN_FLIGHT } from "./run-status.js";
 
 // ─── Types ──────────────────────────────────────────────────────────
 
@@ -122,7 +124,8 @@ export const group_verdicts = (
 
 const extract_verdict = (payload: unknown): VerdictValue | null => {
 	if (!is_record(payload)) return null;
-	const raw = payload.verdict;
+	// The orchestrator writes `Pass` / `Fail` (runs.ts `approve_stage`); older rows are lowercase.
+	const raw = typeof payload.verdict === "string" ? payload.verdict.toLowerCase() : null;
 	return is_verdict_value(raw) ? raw : null;
 };
 
@@ -131,6 +134,36 @@ const lookup_gate_type = (resolved_gates: Record<string, unknown>, from_stage: s
 	for (const [key, value] of Object.entries(resolved_gates)) {
 		if (!key.startsWith(prefix)) continue;
 		if (!is_record(value)) continue;
+		const t = value.type;
+		if (is_gate_type(t)) return t;
+	}
+	return null;
+};
+
+/**
+ * A run in `awaiting_approval` IS a pending verdict: the orchestrator writes a
+ * `gate_verdict` event only once a gate is decided, never a "pending" one, so
+ * pending comes from run status. The waiting gate is the one leaving the run's
+ * `current_stage` (`<stage>→…`), else the one arriving at it (external runs
+ * park on the target stage); a run whose gate can't be resolved isn't counted.
+ */
+export const count_pending_gates = (
+	runs: ReadonlyArray<{ status: RunStatus; current_stage: string | null; resolved_gates: Record<string, unknown> }>,
+): Record<GateType, number> => {
+	const pending: Record<GateType, number> = { manual: 0, auto: 0, analysis: 0 };
+	for (const r of runs) {
+		if (r.status !== "awaiting_approval" || r.current_stage === null) continue;
+		const gate_type =
+			lookup_gate_type(r.resolved_gates, r.current_stage) ?? lookup_gate_type_into(r.resolved_gates, r.current_stage);
+		if (gate_type) pending[gate_type] += 1;
+	}
+	return pending;
+};
+
+const lookup_gate_type_into = (resolved_gates: Record<string, unknown>, to_stage: string): GateType | null => {
+	const suffix = `→${to_stage}`;
+	for (const [key, value] of Object.entries(resolved_gates)) {
+		if (!key.endsWith(suffix) || !is_record(value)) continue;
 		const t = value.type;
 		if (is_gate_type(t)) return t;
 	}
@@ -161,33 +194,19 @@ export const count_rollbacks = (
 // ─── Run-counts helper ──────────────────────────────────────────────
 
 /**
- * Status → counter slot. Statuses outside this map are ignored (defensive
- * against future schema additions). `total` is incremented for every run
- * regardless. "In-flight" rolls up the four transitional statuses so the
- * dashboard panel can show one "still running" KPI.
+ * Status → counter slot. `total` counts every run; "in flight" reads the
+ * shared exhaustive `RUN_IN_FLIGHT` map (also used by the runs tab), so the
+ * dashboard KPI and the runs list always agree.
  */
-const IN_FLIGHT_STATUSES = new Set<string>(["queued", "deploying", "baking", "awaiting_approval", "rolling_back"]);
-
-const count_runs = (runs: ReadonlyArray<{ status: string }>): DashboardResponse["run_counts"] => {
+export const count_runs = (runs: ReadonlyArray<{ status: RunStatus }>): DashboardResponse["run_counts"] => {
 	const counts = { total: 0, completed: 0, failed: 0, cancelled: 0, rolled_back: 0, in_flight: 0 };
 	for (const r of runs) {
 		counts.total += 1;
-		switch (r.status) {
-			case "completed":
-				counts.completed += 1;
-				break;
-			case "failed":
-				counts.failed += 1;
-				break;
-			case "cancelled":
-				counts.cancelled += 1;
-				break;
-			case "rolled_back":
-				counts.rolled_back += 1;
-				break;
-			default:
-				if (IN_FLIGHT_STATUSES.has(r.status)) counts.in_flight += 1;
-		}
+		if (RUN_IN_FLIGHT[r.status]) counts.in_flight += 1;
+		else if (r.status === "completed") counts.completed += 1;
+		else if (r.status === "failed") counts.failed += 1;
+		else if (r.status === "cancelled") counts.cancelled += 1;
+		else counts.rolled_back += 1;
 	}
 	return counts;
 };
@@ -261,7 +280,8 @@ export const get_dashboard = async (
 	let runs: Array<{
 		id: string;
 		kind: string;
-		status: string;
+		status: RunStatus;
+		current_stage: string | null;
 		started_at: string | null;
 		finished_at: string | null;
 		resolved_gates: ResolvedGates;
@@ -272,6 +292,7 @@ export const get_dashboard = async (
 				id: pipeline_run.id,
 				kind: pipeline_run.kind,
 				status: pipeline_run.status,
+				current_stage: pipeline_run.current_stage,
 				started_at: pipeline_run.started_at,
 				finished_at: pipeline_run.finished_at,
 				resolved_gates: pipeline_run.resolved_gates,
@@ -331,6 +352,8 @@ export const get_dashboard = async (
 	// (4) Derive.
 	const run_counts = count_runs(runs);
 	const verdict_counts = group_verdicts(verdict_events, resolved_gates_by_run);
+	const waiting = count_pending_gates(runs);
+	for (const gate_type of GATE_TYPES) verdict_counts[gate_type].pending += waiting[gate_type];
 	const durations = run_durations(runs);
 	const turnarounds = approval_turnarounds(approvals);
 	const { rate: rollback_rate } = count_rollbacks(runs);

@@ -14,9 +14,17 @@
  */
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import { pipeline_approval, pipeline_run, pipeline_stage_event } from "@devpad/schema/database/schema";
+import { pipeline_approval, pipeline_run, pipeline_stage_event, type RunStatus } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
-import { compute_percentile, count_rollbacks, get_dashboard, group_verdicts } from "../../dashboard.js";
+import { RUN_IN_FLIGHT } from "../../run-status.js";
+import {
+	compute_percentile,
+	count_pending_gates,
+	count_rollbacks,
+	count_runs,
+	get_dashboard,
+	group_verdicts,
+} from "../../dashboard.js";
 import { create_test_db, seed_package, seed_user } from "./helpers.js";
 
 // ─── Fixture helpers ────────────────────────────────────────────────
@@ -42,6 +50,7 @@ type SeedRunOpts = {
 		| "cancelled";
 	started_at?: string | null;
 	finished_at?: string | null;
+	current_stage?: string | null;
 	resolved_gates?: Record<string, unknown>;
 };
 
@@ -59,7 +68,7 @@ async function seed_run(db: Database, opts: SeedRunOpts = {}): Promise<string> {
 		shape: "atomic",
 		kind: opts.kind ?? "deploy",
 		status: opts.status ?? "completed",
-		current_stage: null,
+		current_stage: opts.current_stage ?? null,
 		resolved_rollout: { type: "atomic" } as never,
 		resolved_gates: (opts.resolved_gates ?? default_resolved_gates()) as never,
 		forced_atomic_reason: null,
@@ -181,6 +190,23 @@ describe("count_rollbacks", () => {
 	});
 });
 
+describe("count_runs", () => {
+	test("in_flight equals the runs tab's in-flight set for every status (one shared map)", () => {
+		const statuses = Object.keys(RUN_IN_FLIGHT).filter((k): k is RunStatus => Object.hasOwn(RUN_IN_FLIGHT, k));
+		const counts = count_runs(statuses.map((status) => ({ status })));
+		expect(counts.total).toBe(statuses.length);
+		expect(counts.in_flight).toBe(statuses.filter((s) => RUN_IN_FLIGHT[s]).length);
+		expect(counts.completed + counts.failed + counts.cancelled + counts.rolled_back + counts.in_flight).toBe(
+			counts.total,
+		);
+	});
+
+	test("unconfirmed runs count as in flight", () => {
+		const counts = count_runs([{ status: "awaiting_approval" }, { status: "unconfirmed" }]);
+		expect(counts.in_flight).toBe(2);
+	});
+});
+
 describe("group_verdicts", () => {
 	test("reads gate type from resolved_gates JSON keyed on the stage prefix", () => {
 		const events = [
@@ -204,6 +230,16 @@ describe("group_verdicts", () => {
 		expect(out.auto.pending).toBe(1);
 	});
 
+	test("reads the orchestrator's capitalised verdicts (Pass / Fail)", () => {
+		const events = [
+			{ run_id: "r1", stage_name: "staging", payload: { verdict: "Pass" } },
+			{ run_id: "r1", stage_name: "staging", payload: { verdict: "Fail" } },
+		];
+		const resolved = new Map<string, Record<string, unknown>>([["r1", { "staging→production": { type: "manual" } }]]);
+		const out = group_verdicts(events, resolved);
+		expect(out.manual).toEqual({ pass: 1, fail: 1, pending: 0 });
+	});
+
 	test("event with no matching gate in resolved_gates is silently dropped", () => {
 		const events = [{ run_id: "r1", stage_name: "ghost-stage", payload: { verdict: "pass" } }];
 		const resolved = new Map<string, Record<string, unknown>>([["r1", { "staging→atomic-prod": { type: "manual" } }]]);
@@ -211,6 +247,31 @@ describe("group_verdicts", () => {
 		expect(out.manual.pass).toBe(0);
 		expect(out.analysis.pass).toBe(0);
 		expect(out.auto.pass).toBe(0);
+	});
+});
+
+describe("count_pending_gates", () => {
+	const gates = { "staging→production": { type: "manual" }, "wave-1→wave-2": { type: "analysis" } };
+
+	test("an awaiting_approval run is pending on the gate leaving its current stage", () => {
+		const out = count_pending_gates([{ status: "awaiting_approval", current_stage: "wave-1", resolved_gates: gates }]);
+		expect(out).toEqual({ manual: 0, auto: 0, analysis: 1 });
+	});
+
+	test("a run parked on the gate's target stage (external) counts on that gate", () => {
+		const out = count_pending_gates([
+			{ status: "awaiting_approval", current_stage: "production", resolved_gates: gates },
+		]);
+		expect(out).toEqual({ manual: 1, auto: 0, analysis: 0 });
+	});
+
+	test("only awaiting_approval counts; unresolvable gates and unset stages are skipped", () => {
+		const out = count_pending_gates([
+			{ status: "deploying", current_stage: "staging", resolved_gates: gates },
+			{ status: "awaiting_approval", current_stage: "ghost", resolved_gates: gates },
+			{ status: "awaiting_approval", current_stage: null, resolved_gates: gates },
+		]);
+		expect(out).toEqual({ manual: 0, auto: 0, analysis: 0 });
 	});
 });
 
@@ -299,6 +360,17 @@ describe("get_dashboard — multi-run aggregation", () => {
 		// No verdicts in the other buckets.
 		expect(snap.verdict_counts.auto.pass).toBe(0);
 		expect(snap.verdict_counts.analysis.fail).toBe(0);
+	});
+
+	test("a run waiting on a manual gate is a pending manual verdict", async () => {
+		await seed_run(db, {
+			status: "awaiting_approval",
+			current_stage: "staging",
+			finished_at: null,
+			resolved_gates: { "staging→atomic-prod": { type: "manual" } },
+		});
+		const snap = await expect_snapshot(db);
+		expect(snap.verdict_counts.manual).toEqual({ pass: 0, fail: 0, pending: 1 });
 	});
 
 	test("approval turnaround p50", async () => {

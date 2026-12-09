@@ -128,6 +128,13 @@
 		width: 1000px;
 	}
 
+	/* The library Modal is a <dialog>; `.modal` sets a background but no colour, so the UA's
+	   CanvasText (black) wins and dark-mode body text goes black on near-black. Interim until
+	   @f0rbit/ui adds `color: var(--fg)` to `.modal` (src/styles/components/modal.css). */
+	dialog {
+		color: inherit;
+	}
+
 	nav {
 		display: flex;
 		gap: 5px;

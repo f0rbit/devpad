@@ -6,8 +6,9 @@
  * (`createBunDatabase` / `migrateBunDatabase` from `@devpad/schema/database/bun`)
  * so the migrated schema matches exactly. Seeds — idempotently, via
  * delete-then-insert on FIXED ids — a user, a project, a pipeline_package, and
- * two pipeline_run rows (one completed + one awaiting_approval) plus one
- * analysis_template, mirroring the insert shapes in
+ * four pipeline_run rows (orchestrated completed + awaiting_approval, external
+ * awaiting_approval + unconfirmed) with a realistic `pipeline_stage_event`
+ * history each, plus one analysis_template, mirroring the insert shapes in
  * `packages/worker/src/__tests__/pipelines-dashboard.test.ts` (`seed_baseline`)
  * and `packages/pipelines/__tests__/integration/helpers.ts`.
  *
@@ -29,17 +30,22 @@ import { dirname } from "node:path";
 import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
 import {
 	pipeline_analysis_template,
+	pipeline_dispatch,
 	pipeline_package,
 	pipeline_run,
+	pipeline_stage_event,
 	project,
 	session,
+	type StageEventKind,
 	user,
 } from "@devpad/schema/database/schema";
 import type { Database as DrizzleDatabase } from "@devpad/schema/database/types";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
+import { in_chunks, rows_per_insert } from "./d1-batch";
 import {
 	E2E_AWAITING_STAGE,
 	E2E_COMMIT_SHA,
+	E2E_DISPATCH_ID,
 	E2E_EXTERNAL_PROJECT_ID,
 	E2E_PKG_EXTERNAL_ID,
 	E2E_PKG_ID,
@@ -249,7 +255,7 @@ export async function seed_pipeline_fixtures(db: DrizzleDatabase): Promise<void>
 		status: "completed",
 		current_stage: null,
 		resolved_rollout: { type: "atomic" },
-		resolved_gates: {},
+		resolved_gates: { [`staging→${E2E_AWAITING_STAGE}`]: { type: "auto" } },
 		forced_atomic_reason: null,
 		started_at: RUN_STARTED,
 		finished_at: RUN_FINISHED,
@@ -333,6 +339,24 @@ export async function seed_pipeline_fixtures(db: DrizzleDatabase): Promise<void>
 		deleted: false,
 	} as never);
 
+	// The "dispatch requested" event on the unconfirmed run's timeline has its ledger row: the
+	// dispatch went out (status `dispatched`) and CI never reported back.
+	await db.insert(pipeline_dispatch).values({
+		id: E2E_DISPATCH_ID,
+		run_id: E2E_RUN_EXT_UNCONFIRMED,
+		stage_name: "production",
+		commit_sha: E2E_COMMIT_SHA,
+		status: "dispatched",
+		error: null,
+		requested_by: E2E_USER_ID,
+		created_at: RUN_STARTED,
+		updated_at: RUN_STARTED,
+	} as never);
+
+	for (const chunk of in_chunks(stage_event_rows(), rows_per_insert(pipeline_stage_event))) {
+		await db.insert(pipeline_stage_event).values(chunk);
+	}
+
 	await db.insert(pipeline_analysis_template).values({
 		id: E2E_TEMPLATE_ID,
 		owner_id: E2E_USER_ID,
@@ -349,7 +373,163 @@ export async function seed_pipeline_fixtures(db: DrizzleDatabase): Promise<void>
 	} as never);
 }
 
+type StageEventSeed = {
+	run_id: string;
+	stage_name: string;
+	kind: StageEventKind;
+	/** Minutes after the run started. */
+	at_min: number;
+	payload: Record<string, unknown>;
+};
+
+/**
+ * A realistic event history per run, in the shapes the orchestrator writes
+ * (`runs.ts`, `events.ts`). The awaiting runs carry NO `gate_verdict` for
+ * their pending gate — one would read as a recorded decision and hide the
+ * approve/deny controls the crawl requires.
+ */
+const STAGE_EVENTS: readonly StageEventSeed[] = [
+	{
+		run_id: E2E_RUN_COMPLETED,
+		stage_name: "staging",
+		kind: "deploy_started",
+		at_min: 0,
+		payload: { version_set_id: "vs_v1" },
+	},
+	{
+		run_id: E2E_RUN_COMPLETED,
+		stage_name: "staging",
+		kind: "deploy_completed",
+		at_min: 1,
+		payload: { version_id: "ver_staging_1" },
+	},
+	{
+		run_id: E2E_RUN_COMPLETED,
+		stage_name: "staging",
+		kind: "bake_started",
+		at_min: 1.5,
+		payload: { bake_ms: 120_000 },
+	},
+	{ run_id: E2E_RUN_COMPLETED, stage_name: "staging", kind: "bake_completed", at_min: 2, payload: {} },
+	{
+		// The dashboard keys a verdict by its SOURCE stage (`staging→…` in resolved_gates).
+		run_id: E2E_RUN_COMPLETED,
+		stage_name: "staging",
+		kind: "gate_verdict",
+		at_min: 3,
+		payload: { type: "auto", verdict: "Pass", reason: "auto gate" },
+	},
+	{
+		run_id: E2E_RUN_COMPLETED,
+		stage_name: E2E_AWAITING_STAGE,
+		kind: "deploy_started",
+		at_min: 3.5,
+		payload: { version_set_id: "vs_v1" },
+	},
+	{
+		run_id: E2E_RUN_COMPLETED,
+		stage_name: E2E_AWAITING_STAGE,
+		kind: "deploy_completed",
+		at_min: 5,
+		payload: { version_id: "ver_prod_1" },
+	},
+	{
+		run_id: E2E_RUN_AWAITING,
+		stage_name: "staging",
+		kind: "deploy_started",
+		at_min: 0,
+		payload: { version_set_id: "vs_v1" },
+	},
+	{
+		run_id: E2E_RUN_AWAITING,
+		stage_name: "staging",
+		kind: "deploy_completed",
+		at_min: 1,
+		payload: { version_id: "ver_staging_2" },
+	},
+	{ run_id: E2E_RUN_AWAITING, stage_name: "staging", kind: "bake_started", at_min: 1.5, payload: { bake_ms: 120_000 } },
+	{ run_id: E2E_RUN_AWAITING, stage_name: "staging", kind: "bake_completed", at_min: 2.5, payload: {} },
+	{
+		run_id: E2E_RUN_AWAITING,
+		stage_name: E2E_AWAITING_STAGE,
+		kind: "approval_requested",
+		at_min: 3,
+		payload: { gate: "manual" },
+	},
+	{
+		run_id: E2E_RUN_EXT_AWAITING,
+		stage_name: "staging",
+		kind: "deploy_started",
+		at_min: 0,
+		payload: { sha: E2E_COMMIT_SHA },
+	},
+	{
+		run_id: E2E_RUN_EXT_AWAITING,
+		stage_name: "staging",
+		kind: "deploy_completed",
+		at_min: 4,
+		payload: { sha: E2E_COMMIT_SHA },
+	},
+	{
+		run_id: E2E_RUN_EXT_AWAITING,
+		stage_name: "production",
+		kind: "approval_requested",
+		at_min: 4.5,
+		payload: { gate: "manual" },
+	},
+	{
+		run_id: E2E_RUN_EXT_UNCONFIRMED,
+		stage_name: "staging",
+		kind: "deploy_completed",
+		at_min: 4,
+		payload: { sha: E2E_COMMIT_SHA },
+	},
+	{
+		run_id: E2E_RUN_EXT_UNCONFIRMED,
+		stage_name: "production",
+		kind: "gate_verdict",
+		at_min: 9,
+		payload: { type: "manual", verdict: "Pass", decided_by: E2E_USER_ID },
+	},
+	{
+		run_id: E2E_RUN_EXT_UNCONFIRMED,
+		stage_name: "production",
+		kind: "dispatch_requested",
+		at_min: 9.5,
+		payload: { repo: "f0rbit/anthropic-search", workflow: "deploy.yml", sha: E2E_COMMIT_SHA },
+	},
+	{
+		run_id: E2E_RUN_EXT_UNCONFIRMED,
+		stage_name: "production",
+		kind: "deploy_started",
+		at_min: 10,
+		payload: { sha: E2E_COMMIT_SHA },
+	},
+	{
+		run_id: E2E_RUN_EXT_UNCONFIRMED,
+		stage_name: "production",
+		kind: "timed_out",
+		at_min: 55,
+		payload: { timeout_ms: 2_700_000 },
+	},
+];
+
+const STAGE_EVENT_RUNS = [E2E_RUN_COMPLETED, E2E_RUN_AWAITING, E2E_RUN_EXT_AWAITING, E2E_RUN_EXT_UNCONFIRMED];
+
+const stage_event_rows = () =>
+	STAGE_EVENTS.map((event, i) => ({
+		id: `pipeline-stage-event_e2e_${String(i).padStart(2, "0")}`,
+		run_id: event.run_id,
+		stage_name: event.stage_name,
+		kind: event.kind,
+		payload: event.payload,
+		ts: new Date(Date.parse(RUN_STARTED) + event.at_min * 60 * 1000).toISOString(),
+		idempotency_hash: null,
+	}));
+
 async function delete_fixtures(db: DrizzleDatabase): Promise<void> {
+	await db.delete(pipeline_stage_event).where(inArray(pipeline_stage_event.run_id, STAGE_EVENT_RUNS));
+	await db.delete(pipeline_dispatch).where(eq(pipeline_dispatch.id, E2E_DISPATCH_ID));
 	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_AWAITING));
 	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_COMPLETED));
 	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_EXT_AWAITING));

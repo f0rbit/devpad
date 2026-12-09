@@ -1,5 +1,5 @@
 import { Spinner } from "@f0rbit/ui";
-import { type JSX, Show } from "solid-js";
+import { children, type JSX, Show } from "solid-js";
 
 export type SettingRowProps = {
 	label: JSX.Element;
@@ -16,6 +16,11 @@ export type SettingRowProps = {
 
 /** One labelled setting: label + description on the left, control on the right, error beneath. */
 export function SettingRow(props: SettingRowProps) {
+	// Each slot is resolved once: reading a JSX prop in both `<Show when>` and the
+	// body would create its elements twice and break SSR hydration keys.
+	const description = children(() => props.description);
+	const control = children(() => props.children);
+	const error = children(() => props.error);
 	return (
 		<div
 			class={["setting-row", props.class ?? ""].filter(Boolean).join(" ")}
@@ -29,16 +34,16 @@ export function SettingRow(props: SettingRowProps) {
 						<Spinner size="sm" aria-label="saving" />
 					</Show>
 				</div>
-				<Show when={props.description}>
-					<div class="text-sm text-subtle">{props.description}</div>
+				<Show when={description()}>
+					<div class="text-sm text-subtle">{description()}</div>
 				</Show>
 			</div>
-			<Show when={props.children}>
-				<div class="setting-row-control">{props.children}</div>
+			<Show when={control()}>
+				<div class="setting-row-control">{control()}</div>
 			</Show>
-			<Show when={props.error}>
+			<Show when={error()}>
 				<div class="setting-row-error text-xs" role="alert">
-					{props.error}
+					{error()}
 				</div>
 			</Show>
 		</div>

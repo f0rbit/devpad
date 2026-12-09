@@ -1,10 +1,18 @@
-import type { PipelineRun } from "@devpad/schema";
-import { For, Show } from "solid-js";
+import { StageTrack, type StageTrackStage } from "@devpad/core/ui";
+import type { PipelineRun, RunStatus } from "@devpad/schema";
+import { Banner } from "@f0rbit/ui";
+import { Show } from "solid-js";
 import IslandBoundary, { report_island_error } from "@/components/solid/pipelines/island-boundary";
 import { ROLLOUT_READ_ERROR, read_rollout, stages_for_run } from "@/utils/pipeline-plan";
 
 type RunProgressProps = {
 	run: PipelineRun;
+};
+
+/** The current stage's secondary line while it waits on a human — amber in the track. */
+const WAITING_NOTE: Partial<Record<RunStatus, string>> = {
+	awaiting_approval: "waiting on you",
+	unconfirmed: "outcome unknown",
 };
 
 const RunProgressContent = (props: RunProgressProps) => {
@@ -20,100 +28,35 @@ const RunProgressContent = (props: RunProgressProps) => {
 	}
 
 	const progress = () => (rollout_read.ok ? stages_for_run(props.run, rollout_read.value) : null);
-	const stages = () => progress()?.stages ?? [];
-	const current_stage_idx = () => progress()?.current_index ?? -1;
-	const done_through = () => progress()?.done_count ?? current_stage_idx();
-	const is_done = (idx: number) => idx < done_through();
+	const waiting = () => WAITING_NOTE[props.run.status];
+	const current = () => {
+		const p = progress();
+		if (p === null || p.current_index < 0) return null;
+		return p.stages[p.current_index] ?? null;
+	};
+	const stages = (): StageTrackStage[] =>
+		(progress()?.stages ?? []).map((name) => ({
+			name,
+			description: name === current() ? waiting() : undefined,
+		}));
 
 	return (
-		<div class="stack">
+		<div class="stack stack-sm">
 			<Show when={!rollout_read.ok}>
-				<div data-testid="run-progress-read-error" role="alert" class="text-sm" style={{ color: "var(--error-fg)" }}>
+				<Banner tone="error" size="compact" data-testid="run-progress-read-error">
 					{ROLLOUT_READ_ERROR}
-				</div>
+				</Banner>
 			</Show>
-			<div class="row" style="gap: var(--space-xs); overflow-x: auto; padding-bottom: var(--space-xs);">
-				<For each={stages()}>
-					{(stage, idx) => (
-						<div
-							style={{
-								display: "flex",
-								"flex-direction": "column",
-								"align-items": "center",
-								gap: "var(--space-xs)",
-								"flex-shrink": 0,
-							}}
-						>
-							<div
-								style={{
-									width: "44px",
-									height: "44px",
-									"border-radius": "50%",
-									border: `2px solid ${
-										is_done(idx())
-											? "var(--success-fg)"
-											: idx() === current_stage_idx()
-												? "var(--info-fg)"
-												: "var(--border)"
-									}`,
-									background: is_done(idx())
-										? "var(--success-bg)"
-										: idx() === current_stage_idx()
-											? "var(--info-bg)"
-											: "var(--bg-alt)",
-									display: "flex",
-									"align-items": "center",
-									"justify-content": "center",
-									"font-size": "0.85rem",
-									"font-weight": "600",
-									color: is_done(idx())
-										? "var(--success-fg)"
-										: idx() === current_stage_idx()
-											? "var(--info-fg)"
-											: "var(--fg-muted)",
-								}}
-							>
-								{is_done(idx()) ? (
-									<svg
-										xmlns="http://www.w3.org/2000/svg"
-										width="20"
-										height="20"
-										viewBox="0 0 24 24"
-										fill="none"
-										stroke="currentColor"
-										stroke-width="2"
-										stroke-linecap="round"
-										stroke-linejoin="round"
-									>
-										<polyline points="20 6 9 17 4 12" />
-									</svg>
-								) : (
-									String(idx() + 1)
-								)}
-							</div>
-							<div
-								style={{
-									"text-align": "center",
-									"font-size": "0.75rem",
-									color: "var(--fg-muted)",
-									"max-width": "60px",
-									"word-break": "break-word",
-								}}
-							>
-								{stage}
-							</div>
-						</div>
-					)}
-				</For>
-			</div>
-
-			<Show when={stages().length > 0}>
-				<div class="card card-flat">
-					<div class="stack stack-sm">
-						<div class="text-sm text-faint">Current Stage</div>
-						<div style={{ "font-size": "1.1rem", "font-weight": "500" }}>{props.run.current_stage || "—"}</div>
-					</div>
-				</div>
+			{/* An empty list renders nothing: the page omits the "stages" section for it. */}
+			<Show when={rollout_read.ok && stages().length > 0}>
+				<StageTrack
+					stages={stages()}
+					current={current()}
+					done_count={progress()?.done_count}
+					attention={waiting() !== undefined}
+					class={stages().length === 1 ? "run-stage-track run-stage-track-single" : "run-stage-track"}
+					data-testid="run-stage-track"
+				/>
 			</Show>
 		</div>
 	);

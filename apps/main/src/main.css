@@ -2875,3 +2875,301 @@ button.outline-row {
 		display: none;
 	}
 }
+
+/* Run detail (ui-system 3.2): gate card, dispatch ledger, version-set diff. */
+.run-gate-card[data-attention] {
+	border-left: 3px solid var(--warning-fg);
+}
+
+.run-gate-title {
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.run-dispatch-list {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+}
+
+.run-dispatch-error {
+	color: var(--error-fg);
+}
+
+.version-set-diff {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+	gap: var(--space-sm);
+}
+
+.run-header {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2xs);
+}
+
+.run-header-meta {
+	margin: 0;
+}
+
+/* A one-stage track sits at the start of the row, not centred across the page. */
+.run-stage-track-single {
+	max-width: 10rem;
+}
+
+/* ==========================================================================
+   PROJECT TABS + PIPELINE TAB (ui-system 3.1)
+   ========================================================================== */
+
+.project-tabs {
+	overflow-x: auto;
+	white-space: nowrap;
+	scrollbar-width: none;
+}
+
+.project-tabs .nav-link {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-xs);
+}
+
+/* Tabs, then the package line right after them (not pushed to the far edge). */
+.pipeline-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-sm) var(--space-md);
+}
+
+.pipeline-package,
+.pipeline-package > a {
+	min-width: 0;
+	max-width: 100%;
+}
+
+.pipeline-run-list {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+}
+
+/* The ONE joined Stat strip (pipeline dashboard, pulse KPIs): the 1px gaps over
+   a border-coloured fill are the dividers. `.stat-strip-cell` is the cell (set
+   on a Stat via `class`, or on a wrapper holding a Stat + `.stat-strip-delta`);
+   it re-points --border so a Stat inside draws no box of its own. */
+.stat-strip {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1px;
+	background: var(--border);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+}
+
+.stat-strip-cell {
+	/* Wrapped rows stretch to the full width, so no row ends in an empty shaded cell. */
+	flex: 1 1 7.5rem;
+	--border: transparent;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	text-align: left;
+	border: 0;
+	border-radius: 0;
+	background: var(--bg);
+	font-variant-numeric: tabular-nums;
+}
+
+/* A Stat nested inside a wrapper cell (pulse KPI + delta): left-aligned like a bare cell. */
+.stat-strip-stat {
+	align-items: flex-start;
+	text-align: left;
+}
+
+.stat-strip-delta {
+	padding: 0 var(--space-md) var(--space-sm);
+	margin-top: calc(-1 * var(--space-sm));
+	color: var(--fg-faint);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
+}
+
+.stat-strip-delta[data-tone="success"] {
+	color: var(--success-fg);
+}
+
+.stat-strip-delta[data-tone="error"] {
+	color: var(--error-fg);
+}
+
+.pipeline-verdict-row {
+	display: grid;
+	grid-template-columns: 5rem minmax(0, 1fr) 6rem;
+	align-items: center;
+	gap: var(--space-sm);
+}
+
+.pipeline-verdict-track {
+	display: flex;
+	gap: 2px;
+	height: 8px;
+	border-radius: 999px;
+	overflow: hidden;
+	background: var(--bg-alt);
+}
+
+.pipeline-verdict-seg {
+	flex-basis: 0;
+}
+
+.pipeline-verdict-count {
+	text-align: right;
+}
+
+.pipeline-verdict-swatch {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	border-radius: 2px;
+}
+
+.pipeline-verdict-success {
+	background: var(--success-fg);
+}
+
+.pipeline-verdict-error {
+	background: var(--error-fg);
+}
+
+.pipeline-verdict-warning {
+	background: var(--warning-fg);
+}
+
+@media (max-width: 720px) {
+	.pipeline-verdict-row {
+		grid-template-columns: 4rem minmax(0, 1fr) auto;
+	}
+}
+
+/* pulse: tabs, KPI strip, event rows, widget */
+/* Clips MiniChart's visually-hidden data table: a <table> grows to fit every row (hundreds
+   for long ranges) and would stretch the page. Remove once @f0rbit/ui wraps it (0.2.2+). */
+.pulse-chart {
+	position: relative;
+	overflow: clip;
+}
+
+.pulse-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-sm);
+}
+
+/* The tabs scroll sideways on narrow screens instead of wrapping onto a second row. */
+.pulse-tabs-scroll {
+	min-width: 0;
+	max-width: 100%;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.pulse-tabs-scroll > * {
+	flex-wrap: nowrap;
+	max-width: none;
+}
+
+/* Tighter items on phones so all five tabs fit one row; the scroll is only a fallback. */
+@media (max-width: 480px) {
+	.pulse-tabs-scroll a {
+		padding-inline: var(--space-xs);
+	}
+}
+
+.pulse-card-title {
+	font-size: var(--text-sm);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.pulse-mono {
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+}
+
+.pulse-truncate {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pulse-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-sm);
+}
+
+.pulse-filter-search {
+	flex: 1;
+	min-width: 12rem;
+}
+
+.pulse-events,
+.pulse-subs {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+}
+
+.pulse-subs {
+	padding: 0 var(--space-md);
+}
+
+.pulse-event + .pulse-event {
+	border-top: 1px solid var(--border);
+}
+
+/* A common minimum so log levels (info / warn / error / debug) line the messages up. */
+.pulse-event-chip {
+	min-width: 4.5rem;
+	justify-content: center;
+}
+
+.pulse-event-message {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pulse-event-trailing {
+	display: inline-flex;
+	gap: var(--space-sm);
+	color: var(--fg-faint);
+	font-size: var(--text-xs);
+	white-space: nowrap;
+}
+
+.pulse-event-detail {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-xs);
+	padding: var(--space-sm) var(--space-md) var(--space-md);
+}
+
+.pulse-widget-value {
+	color: var(--fg);
+	font-size: var(--text-xl);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.pulse-widget-errors {
+	color: var(--fg-faint);
+}
+
+.pulse-widget-errors[data-has-errors] {
+	color: var(--error-fg);
+}

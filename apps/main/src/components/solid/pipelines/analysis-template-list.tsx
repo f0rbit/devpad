@@ -2,12 +2,13 @@ import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineAnalysisTemplate } from "@devpad/schema";
 import { try_catch } from "@f0rbit/corpus";
-import { Button, Empty } from "@f0rbit/ui";
+import { Banner, Button, DataTable, type DataTableColumn, Empty, Section } from "@f0rbit/ui";
 import Pencil from "lucide-solid/icons/pencil";
 import Plus from "lucide-solid/icons/plus";
 import Trash2 from "lucide-solid/icons/trash-2";
-import { createSignal, For, Show } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
+import { format_duration } from "@/utils/time-utils";
 import AnalysisTemplateEditor from "./analysis-template-editor";
 
 type AnalysisTemplateListProps = {
@@ -87,95 +88,89 @@ function AnalysisTemplateListContent(props: AnalysisTemplateListProps) {
 		setDeletingId(null);
 	};
 
+	const columns: DataTableColumn<PipelineAnalysisTemplate>[] = [
+		{
+			key: "name",
+			header: "name",
+			render: (t) => (
+				<span class="font-mono" data-testid="analysis-template-row">
+					{t.name}
+				</span>
+			),
+		},
+		{ key: "window", header: "window", numeric: true, render: (t) => format_duration(t.window_ms) },
+		{
+			key: "thresholds",
+			header: "rules",
+			numeric: true,
+			render: (t) => String(threshold_line_count(t.threshold_dsl)),
+		},
+		{
+			key: "actions",
+			header: <span class="sr-only">actions</span>,
+			label: "actions",
+			align: "right",
+			render: (t) => (
+				<div class="row row-sm row-end">
+					<Button
+						size="sm"
+						variant="ghost"
+						onClick={() => {
+							openEdit(t);
+						}}
+						data-testid="analysis-template-edit"
+					>
+						<Pencil size={14} /> edit
+					</Button>
+					<Button
+						size="sm"
+						variant="ghost"
+						tone="error"
+						disabled={deletingId() === t.id}
+						onClick={() => {
+							run_task(handleDelete(t), { component: "analysis-template-list", action: "delete" });
+						}}
+						data-testid="analysis-template-delete"
+					>
+						<Trash2 size={14} /> {deletingId() === t.id ? "deleting…" : "delete"}
+					</Button>
+				</div>
+			),
+		},
+	];
+
+	// Section reads `actions` more than once; build the slot once (AGENTS.md, "Slot props read twice").
+	const create_button = (
+		<Button variant="primary" size="sm" onClick={openCreate} data-testid="analysis-template-create">
+			<Plus size={16} /> new template
+		</Button>
+	);
+
 	return (
 		<div class="stack stack-sm">
-			<div class="row row-between" style={{ "align-items": "center" }}>
-				<h3 style={{ margin: "0" }}>analysis templates</h3>
-				<Button variant="primary" size="sm" onClick={openCreate} data-testid="analysis-template-create">
-					<Plus size={16} /> new template
-				</Button>
-			</div>
-
-			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
-					{error()}
-				</p>
-			</Show>
-
-			<Show
-				when={templates().length > 0}
-				fallback={
-					<Empty
-						title="No analysis templates"
-						description="Analysis gates need a template to evaluate metrics. Create one to gate stage transitions on pulse-driven verdicts."
-					/>
-				}
-			>
-				<div class="stack stack-sm" data-testid="analysis-template-table">
-					<div
-						class="row"
-						style={{
-							display: "grid",
-							"grid-template-columns": "2fr 1fr 1fr auto",
-							gap: "0.75rem",
-							padding: "0.5rem 0.75rem",
-							"font-size": "var(--text-xs)",
-							color: "var(--fg-faint)",
-							"text-transform": "uppercase",
-							"letter-spacing": "0.05em",
-						}}
+			<Section title="analysis templates" level={3} actions={create_button}>
+				<div class="stack stack-sm">
+					<Show when={error()}>{(message) => <Banner tone="error" title={message()} />}</Show>
+					<Show
+						when={templates().length > 0}
+						fallback={
+							<Empty
+								size="sm"
+								title="no analysis templates"
+								description="Analysis gates need a template to evaluate metrics. Create one to gate stage transitions on pulse verdicts."
+							/>
+						}
 					>
-						<span>name</span>
-						<span>window</span>
-						<span>thresholds</span>
-						<span />
-					</div>
-					<For each={templates()}>
-						{(t) => (
-							<div
-								class="interactive-row"
-								style={{
-									display: "grid",
-									"grid-template-columns": "2fr 1fr 1fr auto",
-									gap: "0.75rem",
-									"align-items": "center",
-									padding: "0.75rem",
-									border: "1px solid var(--border)",
-									"border-radius": "var(--radius, 4px)",
-								}}
-								data-testid="analysis-template-row"
-							>
-								<span style={{ "font-family": "var(--font-mono, monospace)", "font-size": "0.9rem" }}>{t.name}</span>
-								<span class="text-sm text-faint">{t.window_ms}ms</span>
-								<span class="text-sm text-faint">{threshold_line_count(t.threshold_dsl)} rule(s)</span>
-								<div style={{ display: "flex", gap: "0.5rem" }}>
-									<Button
-										size="sm"
-										variant="ghost"
-										onClick={() => {
-											openEdit(t);
-										}}
-										data-testid="analysis-template-edit"
-									>
-										<Pencil size={14} /> edit
-									</Button>
-									<Button
-										size="sm"
-										variant="ghost"
-										disabled={deletingId() === t.id}
-										onClick={() => {
-											run_task(handleDelete(t), { component: "analysis-template-list", action: "delete" });
-										}}
-										data-testid="analysis-template-delete"
-									>
-										<Trash2 size={14} /> {deletingId() === t.id ? "deleting..." : "delete"}
-									</Button>
-								</div>
-							</div>
-						)}
-					</For>
+						<DataTable
+							label="analysis templates"
+							data-testid="analysis-template-table"
+							rows={templates()}
+							rowKey={(t) => t.id}
+							columns={columns}
+						/>
+					</Show>
 				</div>
-			</Show>
+			</Section>
 
 			<AnalysisTemplateEditor
 				open={editorOpen()}

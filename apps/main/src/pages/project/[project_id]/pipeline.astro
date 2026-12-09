@@ -1,12 +1,16 @@
 ---
-import type { PipelineAnalysisTemplate, PipelineGrant, PipelinePackage, PipelineRun, RunStatus } from "@devpad/schema";
+import { RUN_IN_FLIGHT } from "@devpad/core/ui";
+import type { PipelineAnalysisTemplate, PipelineGrant, PipelinePackage, PipelineRun } from "@devpad/schema";
+import { Badge, Banner, CodeBlock, Empty } from "@f0rbit/ui";
+import ExternalLink from "lucide-solid/icons/external-link";
 import AnalysisTemplateList from "@/components/solid/pipelines/analysis-template-list";
 import GrantsList from "@/components/solid/pipelines/grants-list";
 import PipelineDashboard, { type PipelineDashboardData } from "@/components/solid/pipelines/pipeline-dashboard";
+import RunList from "@/components/solid/pipelines/run-list";
 import PageLayout from "@/layouts/PageLayout.astro";
 import ProjectLayout from "@/layouts/ProjectLayout.astro";
 import { getProject } from "@/utils/api-client";
-import { github_workflow_url, short_sha } from "@/utils/pipeline-external";
+import { github_workflow_url } from "@/utils/pipeline-external";
 
 const project_id = Astro.params.project_id!;
 
@@ -56,17 +60,17 @@ if (pkg) {
 	if (active_tab === "runs") {
 		const runs_result = await client.pipelines.list({ package_id: pkg.id, limit: 25 });
 		if (runs_result.ok) runs = runs_result.value;
-		else runs_error = runs_result.error?.message ?? "Failed to load runs";
+		else runs_error = runs_result.error?.message ?? "failed to load runs";
 	}
 	if (active_tab === "grants") {
 		const grants_result = await client.pipelines.grants.list(pkg.id);
 		if (grants_result.ok) grants = grants_result.value;
-		else grants_error = grants_result.error?.message ?? "Failed to load grants";
+		else grants_error = grants_result.error?.message ?? "failed to load grants";
 	}
 	if (active_tab === "templates") {
 		const templates_result = await client.pipelines.analysis_templates.list({ owner_id: user.id });
 		if (templates_result.ok) templates = templates_result.value;
-		else templates_error = templates_result.error?.message ?? "Failed to load analysis templates";
+		else templates_error = templates_result.error?.message ?? "failed to load analysis templates";
 	}
 }
 
@@ -75,225 +79,97 @@ if (pkg) {
 if (active_tab === "dashboard" && has_shell) {
 	const dash_result = await client.pipelines.dashboard.get({ project_id: project.id, window_ms });
 	if (dash_result.ok) dashboard_data = dash_result.value;
-	else dashboard_error = dash_result.error?.message ?? "Failed to load dashboard";
+	else dashboard_error = dash_result.error?.message ?? "failed to load dashboard";
 }
 
 const EXT_PKG = pkg && pkg.deploy_mode === "external" ? pkg : null;
 // `external_target` is a typed json column validated at the core read boundary — consume it directly.
 const external_target = EXT_PKG?.external_target ?? null;
 
-// Status vocab is a closed enum derived from the schema — a new RunStatus
-// added to RUN_STATUSES makes this Record non-exhaustive and fails the
-// typecheck, which is the point.
-const IN_FLIGHT: Record<RunStatus, boolean> = {
-	queued: true,
-	deploying: true,
-	unconfirmed: true,
-	baking: true,
-	awaiting_approval: true,
-	rolling_back: true,
-	completed: false,
-	rolled_back: false,
-	failed: false,
-	cancelled: false,
-};
-const in_flight_runs = runs.filter(r => IN_FLIGHT[r.status]);
-const recent_runs = runs.filter(r => !IN_FLIGHT[r.status]);
+// One exhaustive in-flight map in core, shared with the dashboard aggregator.
+const in_flight_runs = runs.filter(r => RUN_IN_FLIGHT[r.status]);
+const recent_runs = runs.filter(r => !RUN_IN_FLIGHT[r.status]);
 
-type Tone = { bg: string; fg: string };
-const NEUTRAL_TONE: Tone = { bg: "var(--bg-alt)", fg: "var(--fg-muted)" };
-const TONES: Record<RunStatus, Tone> = {
-	queued: NEUTRAL_TONE,
-	deploying: { bg: "var(--info-bg)", fg: "var(--info-fg)" },
-	unconfirmed: { bg: "var(--warning-bg)", fg: "var(--warning-fg)" },
-	baking: { bg: "var(--info-bg)", fg: "var(--info-fg)" },
-	awaiting_approval: { bg: "var(--warning-bg)", fg: "var(--warning-fg)" },
-	rolling_back: { bg: "var(--info-bg)", fg: "var(--info-fg)" },
-	completed: { bg: "var(--success-bg)", fg: "var(--success-fg)" },
-	rolled_back: { bg: "var(--success-bg)", fg: "var(--success-fg)" },
-	failed: { bg: "var(--error-bg)", fg: "var(--error-fg)" },
-	cancelled: { bg: "var(--error-bg)", fg: "var(--error-fg)" },
-};
-const status_color = (status: string): Tone => (TONES as Record<string, Tone | undefined>)[status] ?? NEUTRAL_TONE;
-
-/** Run target line for a list card: deploy target (commit or version set) or a fallback. */
-const target_label = (run: PipelineRun): string => {
-	if (run.commit_sha) return `commit ${short_sha(run.commit_sha)}`;
-	if (run.version_set_id) return run.version_set_id;
-	return run.current_stage || "queued";
-};
+const tab_href = (name: TabName): string => `/project/${project_id}/pipeline${name === "runs" ? "" : `?tab=${name}`}`;
+const tab_error = { runs: runs_error, grants: grants_error, templates: templates_error, dashboard: dashboard_error }[active_tab];
 ---
 
 <PageLayout title={`Pipeline - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<div class="stack">
-			<h5>project pipeline</h5>
-
+		<div class="stack stack-lg">
 			{!has_shell ? (
-				<div class="stack stack-sm" data-testid="pipeline-empty" style="padding: 1.5rem; border: 1px dashed var(--border); border-radius: var(--radius, 4px);">
-					<h3 style="margin: 0;">no pipeline linked</h3>
-					<p class="text-sm text-faint" style="margin: 0;">
-						This project doesn't have a pipeline package yet. Link one to track deployments, version sets, and approvals here.
-					</p>
-					<pre style="margin: 0; padding: 0.75rem; background: var(--code-bg); border-radius: var(--radius, 4px); font-size: 0.8rem; overflow: auto;"><code>{`devpad pipelines packages create --project ${project_id}`}</code></pre>
+				<div data-testid="pipeline-empty">
+					<Empty title="no pipeline linked" description="Link a pipeline package to track deployments, version sets and approvals here.">
+						<CodeBlock language="bash" copy={false} code={`devpad pipelines packages create --project ${project_id}`} />
+					</Empty>
 				</div>
 			) : (
 				<>
 					{degraded && (
-						<div data-testid="pipeline-degraded" role="alert" class="row row-sm" style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning-border); background: var(--warning-bg); border-radius: var(--radius, 4px);">
-							<span style="padding: 0.15rem 0.6rem; border-radius: 0.25rem; font-size: 0.75rem; background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border);">degraded</span>
-							<span class="text-sm">Pipeline service unavailable — package, run, grant and template data may be missing. The dashboard below still reflects recorded activity.</span>
-						</div>
+						<Banner tone="warning" title="pipeline service unavailable" data-testid="pipeline-degraded">
+							Package, run, grant and template data may be missing. The dashboard still reflects recorded activity.
+							<a slot="actions" class="btn btn-primary btn-sm" href={`${Astro.url.pathname}${Astro.url.search}`}><span class="btn-label">retry</span></a>
+						</Banner>
 					)}
-					<nav aria-label="pipeline tabs" data-testid="pipeline-tabs">
-						{tabs.map(t => (
-							<a
-								href={`/project/${project_id}/pipeline${t.name === "runs" ? "" : `?tab=${t.name}`}`}
-								class={active_tab === t.name ? "nav-link active" : "nav-link"}
-								aria-current={active_tab === t.name ? "page" : undefined}
-								data-tab={t.name}
-								data-testid={`pipeline-tab-${t.name}`}
-							>
-								{t.label}
-							</a>
-						))}
-					</nav>
-					<br />
 
-					{active_tab === "runs" && (
-						<div class="stack stack-lg">
-							{runs_error && (
-								<p class="text-sm" style="color: var(--error-fg); margin: 0;">{runs_error}</p>
-							)}
+					<div class="pipeline-toolbar">
+						<nav aria-label="pipeline tabs" class="segmented" data-testid="pipeline-tabs">
+							{tabs.map(t => (
+								<a
+									href={tab_href(t.name)}
+									class={active_tab === t.name ? "segmented-item segmented-active" : "segmented-item"}
+									aria-current={active_tab === t.name ? "page" : undefined}
+									data-tab={t.name}
+									data-testid={`pipeline-tab-${t.name}`}
+								>
+									<span class="segmented-label">{t.label}</span>
+								</a>
+							))}
+						</nav>
 
-							{pkg && (
-								<div class="stack">
-									<h2>package</h2>
-									<div class="card card-flat stack stack-sm">
-										<div class="row row-sm">
-											<span class="text-sm text-faint" style="min-width: 120px;">Name</span>
-											<span>{pkg.name}</span>
-										</div>
-										{pkg.repo_url && (
-											<div class="row row-sm">
-												<span class="text-sm text-faint" style="min-width: 120px;">Repo</span>
-												<a href={pkg.repo_url} style="color: var(--accent); overflow-wrap: anywhere; min-width: 0;">{pkg.repo_url}</a>
-											</div>
-										)}
-										{pkg.default_template_ref && (
-											<div class="row row-sm">
-												<span class="text-sm text-faint" style="min-width: 120px;">Template</span>
-												<code style="font-family: monospace; color: var(--fg-muted);">{pkg.default_template_ref}</code>
-											</div>
-										)}
-										{EXT_PKG && (
-											<div class="cluster" data-testid="package-external">
-												<span class="text-sm text-faint" style="min-width: 120px;">Deploy</span>
-												<span style="padding: 0.15rem 0.6rem; border-radius: 0.25rem; font-size: 0.75rem; background: var(--info-bg); color: var(--info-fg); border: 1px solid var(--info-border);">external · deployed by CI</span>
-												{external_target && (
-													<a
-														href={github_workflow_url(external_target)}
-														style="color: var(--accent);"
-														data-testid="package-external-target"
-													>
-														<code style="font-family: monospace;">{external_target.repo} / {external_target.workflow}</code>
-													</a>
-												)}
-											</div>
-										)}
-									</div>
-								</div>
-							)}
-
-							{in_flight_runs.length > 0 && (
-								<div class="stack">
-									<h2>in flight</h2>
-									<div class="stack stack-sm">
-										{in_flight_runs.map(run => {
-											const c = status_color(run.status);
-											return (
-												<a href={`/project/${project_id}/pipeline/runs/${run.id}`} style="text-decoration: none; color: inherit;">
-													<div class="card card-interactive stack stack-sm">
-														<div class="row row-between">
-															<div style="flex: 1;">
-																<h3 style="margin: 0; font-size: 0.95rem;">{run.id.substring(0, 8)}</h3>
-																<p class="text-xs text-faint" style="margin: 0.25rem 0 0 0;">
-																	{run.kind} · {run.current_stage || "queued"} · {target_label(run)}
-																</p>
-															</div>
-															<span style={`padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem; background: ${c.bg}; color: ${c.fg};`}>
-																{run.status}
-															</span>
-														</div>
-													</div>
-												</a>
-											);
-										})}
-									</div>
-								</div>
-							)}
-
-							<div class="stack">
-								<h2>recent runs</h2>
-								{recent_runs.length === 0 && in_flight_runs.length === 0 ? (
-									<p class="text-muted">No runs yet for this package.</p>
-								) : recent_runs.length === 0 ? (
-									<p class="text-muted">No completed runs yet.</p>
+						{/* One wrapping cluster beside the tabs. External packages link the workflow (which names the repo), so the bare repo link is for orchestrated ones only. */}
+						{pkg && (
+							<div class="cluster pipeline-package text-xs text-faint" data-testid="pipeline-package">
+								<span class="font-mono">{pkg.name}</span>
+								{EXT_PKG ? (
+									<Badge shape="square" size="sm" variant="info" data-testid="package-external">external · deployed by CI</Badge>
 								) : (
-									<div class="stack stack-sm">
-										{recent_runs.map(run => {
-											const c = status_color(run.status);
-											return (
-												<a href={`/project/${project_id}/pipeline/runs/${run.id}`} style="text-decoration: none; color: inherit;">
-													<div class="card card-interactive stack stack-sm">
-														<div class="row row-between">
-															<div style="flex: 1;">
-																<h3 style="margin: 0; font-size: 0.95rem;">{run.id.substring(0, 8)}</h3>
-																<p class="text-xs text-faint" style="margin: 0.25rem 0 0 0;">
-																	{run.kind} · {run.current_stage || "queued"} · {target_label(run)}
-																</p>
-															</div>
-															<span style={`padding: 0.25rem 0.75rem; border-radius: 0.25rem; font-size: 0.8rem; background: ${c.bg}; color: ${c.fg};`}>
-																{run.status}
-															</span>
-														</div>
-													</div>
-												</a>
-											);
-										})}
-									</div>
+									<Badge shape="square" size="sm">orchestrated</Badge>
+								)}
+								{pkg.default_template_ref && <Badge shape="square" size="sm">{pkg.default_template_ref}</Badge>}
+								{external_target ? (
+									<a href={github_workflow_url(external_target)} class="row row-sm font-mono" data-testid="package-external-target">
+										<span class="truncate">{external_target.repo} / {external_target.workflow}</span>
+										<ExternalLink size={12} aria-hidden="true" />
+									</a>
+								) : (
+									pkg.repo_url && (
+										<a href={pkg.repo_url} class="row row-sm">
+											repository
+											<ExternalLink size={12} aria-hidden="true" />
+										</a>
+									)
 								)}
 							</div>
-						</div>
+						)}
+					</div>
+
+					{tab_error && (
+						<Banner tone="error" title={tab_error} />
 					)}
 
-					{active_tab === "grants" && (
-						<div class="stack">
-							{grants_error && (
-								<p class="text-sm" style="color: var(--error-fg); margin: 0;">{grants_error}</p>
-							)}
-							<GrantsList client:load grants={grants} />
-						</div>
+					{active_tab === "runs" && pkg && (
+						<RunList in_flight={in_flight_runs} recent={recent_runs} project_id={project_id} />
 					)}
+
+					{active_tab === "grants" && <GrantsList client:load grants={grants} />}
 
 					{active_tab === "templates" && (
-						<div class="stack">
-							{templates_error && (
-								<p class="text-sm" style="color: var(--error-fg); margin: 0;">{templates_error}</p>
-							)}
-							<AnalysisTemplateList client:load templates={templates} owner_id={user.id} />
-						</div>
+						<AnalysisTemplateList client:load templates={templates} owner_id={user.id} />
 					)}
 
-					{active_tab === "dashboard" && (
-						<div class="stack">
-							{dashboard_error && (
-								<p class="text-sm" style="color: var(--error-fg); margin: 0;">{dashboard_error}</p>
-							)}
-							{dashboard_data && (
-								<PipelineDashboard client:load data={dashboard_data} project_id={project.id} window_ms={window_ms} />
-							)}
-						</div>
+					{active_tab === "dashboard" && dashboard_data && (
+						<PipelineDashboard client:load data={dashboard_data} project_id={project_id} window_ms={window_ms} />
 					)}
 				</>
 			)}
