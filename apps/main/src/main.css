@@ -7,21 +7,29 @@
 }
 
 .tag-badge {
-	border-radius: 5px;
-	padding: 2px 8px;
-	font-size: small;
-	min-width: 50px;
-	display: flex;
-	align-items: center;
-	gap: 4px;
+	display: inline-flex;
 	flex-direction: row;
+	align-items: center;
 	justify-content: center;
+	gap: 4px;
+	min-width: 50px;
+	padding: 2px 8px;
+	border: 1px solid var(--tag-border, var(--border));
+	border-radius: var(--radius);
+	background: var(--tag-bg, transparent);
+	color: var(--tag-fg, var(--fg-muted));
+	font-size: var(--text-xs);
+	line-height: 1.4;
+	white-space: nowrap;
+}
 
-	svg {
-		width: unset;
-		height: unset;
-		cursor: pointer;
-	}
+.tag-badge-remove {
+	display: inline-flex;
+	padding: 0;
+	border: none;
+	background: none;
+	color: inherit;
+	cursor: pointer;
 }
 
 /* Static marketing previews only (anon /todo); live task rows use the shared DUE_STATE map. */
@@ -353,13 +361,6 @@ article {
 	font-size: smaller;
 }
 
-.editor {
-	display: grid;
-	gap: 5px;
-	grid-template-columns: 1fr 3fr;
-	padding: 7px 0px;
-}
-
 summary {
 	justify-content: center;
 }
@@ -378,11 +379,6 @@ details[open] .up-arrow {
 
 details[open] .down-arrow {
 	display: none;
-}
-
-.icon {
-	margin-left: 10px;
-	vertical-align: middle;
 }
 
 .specification-editor {
@@ -419,38 +415,108 @@ details[open] .down-arrow {
 	gap: 5px;
 }
 
-.combined-row select {
-	width: 100%;
-}
-
+/* Task list filters: inline on wide screens, in a Popover on phones */
 .task-filters {
 	display: flex;
-	flex-direction: row;
-	gap: 10px;
-	margin-top: 10px;
+	flex-wrap: wrap;
 	align-items: center;
+	gap: var(--space-sm);
 }
 
-@media (max-width: 1000px) {
-	.task-filters {
-		display: grid;
-		grid-template-columns: min-content 1fr;
-		gap: 10px;
-		margin-top: 10px;
+.task-filters-search {
+	flex: 1 1 200px;
+	min-width: 0;
+}
+
+.task-filters-inline {
+	display: flex;
+	align-items: center;
+	gap: var(--space-sm);
+}
+
+.task-filters-popover {
+	display: none;
+}
+
+.task-filters-panel {
+	min-width: 220px;
+}
+
+@media (max-width: 720px) {
+	.task-filters-inline {
+		display: none;
+	}
+
+	.task-filters-popover {
+		display: block;
 	}
 }
 
-.tag-grid {
-	display: grid;
-	grid-template-columns: 240px max-content max-content max-content;
-	gap: 10px;
-	margin-top: 10px;
-	align-items: center;
+.task-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 
-.tag-grid .colour-picker,
-.tag-grid .tag-badge {
-	width: 100%;
+.task-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+	gap: var(--space-sm);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+/* Goal picker inside the task editor */
+.goal-selector > :first-child {
+	flex: 1;
+	min-width: 0;
+}
+
+.goal-quick-form {
+	padding: var(--space-md);
+}
+
+.goal-quick-form-title {
+	margin: 0;
+	font-size: var(--text-sm);
+	font-weight: 500;
+}
+
+.tag-picker {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-sm);
+}
+
+/* Scanner settings: one row per tag (name, patterns, remove), stacked on phones */
+.scan-tag-row {
+	display: grid;
+	grid-template-columns: minmax(120px, 180px) minmax(0, 1fr) auto;
+	align-items: start;
+	gap: var(--space-sm);
+}
+
+@media (max-width: 720px) {
+	.scan-tag-row {
+		grid-template-columns: minmax(0, 1fr) auto;
+	}
+
+	.scan-tag-row > :nth-child(2) {
+		grid-column: 1 / -1;
+		grid-row: 2;
+	}
+}
+
+.scan-output {
+	max-height: 240px;
+	margin: 0;
+	padding: var(--space-sm);
+	overflow: auto;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--bg-alt);
+	font-size: var(--text-xs);
 }
 
 .project-blog__title {
@@ -1885,64 +1951,50 @@ button.outline-row {
 	align-self: flex-start;
 }
 
-.scoped-keys,
-.hook-deliveries {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	max-width: 480px;
-}
-
-.scoped-key-reveal {
-	border: 1px solid var(--warning-fg);
-	border-radius: var(--radius);
-	background: var(--warning-bg);
-	padding: 8px;
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-}
-
-.scoped-key-reveal code {
-	word-break: break-all;
-}
-
+/* Settings: project-scoped keys + hook deliveries (fieldsets in the one form system) */
 .scoped-key-create {
-	align-items: center;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: var(--space-sm);
 }
 
-.scoped-key-item {
-	display: flex;
-	align-items: center;
-	gap: 8px;
+.scoped-key-name {
+	flex: 1 1 240px;
 }
 
-.scoped-key-revoke-confirm {
-	display: flex;
-	align-items: center;
-	gap: 6px;
+.scoped-key-raw {
+	font-family: var(--font-mono);
+	word-break: break-all;
+	user-select: all;
+}
+
+.hook-delivery-filter {
+	max-width: 240px;
 }
 
 .hook-delivery-group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-sm);
+	padding: var(--space-sm) var(--space-md);
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
-	padding: 8px;
 }
 
-.hook-delivery-head {
-	align-items: center;
+.hook-delivery-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-xs);
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 
 .hook-delivery-item {
 	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-
-.hook-delivery-item-dlq {
-	border-left: 2px solid var(--error-fg);
-	padding-left: 6px;
+	flex-direction: column;
+	gap: var(--space-xs);
 }
 
 .sdlc-stepper-error {

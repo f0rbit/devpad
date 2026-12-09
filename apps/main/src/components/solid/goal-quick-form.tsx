@@ -1,8 +1,6 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Goal, Milestone } from "@devpad/schema";
-import Check from "lucide-solid/icons/check";
-import Loader from "lucide-solid/icons/loader";
-import X from "lucide-solid/icons/x";
+import { Banner, Button, Card, FormField, Input, Select, Textarea } from "@f0rbit/ui";
 import { createSignal, For, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { log } from "@/lib/pulse";
@@ -31,12 +29,12 @@ export function GoalQuickForm({ mode, goal, milestones, onSuccess, onCancel }: P
 		e.preventDefault();
 
 		if (!state.name.trim()) {
-			setErrorMessage("Goal name is required");
+			setErrorMessage("a goal needs a name");
 			return;
 		}
 
 		if (!state.milestone_id) {
-			setErrorMessage("Please select a milestone");
+			setErrorMessage("pick a milestone for the goal");
 			return;
 		}
 
@@ -58,7 +56,7 @@ export function GoalQuickForm({ mode, goal, milestones, onSuccess, onCancel }: P
 				result = createResult.value;
 			} else {
 				if (!goal) {
-					setErrorMessage("Cannot edit: goal not found");
+					setErrorMessage("this goal no longer exists");
 					setRequestState("error");
 					return;
 				}
@@ -77,7 +75,7 @@ export function GoalQuickForm({ mode, goal, milestones, onSuccess, onCancel }: P
 			}, 500);
 		} catch (error) {
 			log.error(`Error ${mode}ing goal`, error);
-			setErrorMessage(`Failed to ${mode} goal. Please try again.`);
+			setErrorMessage(`couldn't ${mode === "create" ? "create" : "save"} the goal; try again`);
 			setRequestState("error");
 
 			setTimeout(() => {
@@ -86,47 +84,47 @@ export function GoalQuickForm({ mode, goal, milestones, onSuccess, onCancel }: P
 		}
 	};
 
-	return (
-		<div class="card card-flat" style={{ "margin-top": "8px" }}>
-			<h4>{mode === "create" ? "Create New Goal" : "Edit Goal"}</h4>
+	const busy = () => requestState() === "loading";
 
+	return (
+		<Card class="goal-quick-form">
 			<form
 				onSubmit={(e) => {
 					run_task(handleSubmit(e), { component: "goal-quick-form", action: "submit" });
 				}}
 				class="stack stack-sm"
 			>
-				<div class="form-field">
-					<label for="goal-name" class="form-field-label">
-						Goal Name *
-					</label>
-					<input
-						type="text"
+				<h4 class="goal-quick-form-title">{mode === "create" ? "new goal" : "edit goal"}</h4>
+
+				<FormField label="name" id="goal-name" required>
+					<Input
 						id="goal-name"
 						value={state.name}
 						onInput={(e) => {
-							setState({ name: e.target.value });
+							setState({ name: e.currentTarget.value });
 						}}
-						placeholder="Enter goal name..."
-						disabled={requestState() === "loading"}
+						placeholder="what does done look like?"
+						disabled={busy()}
 						required
 					/>
-				</div>
+				</FormField>
 
-				<div class="form-field">
-					<label for="goal-milestone" class="form-field-label">
-						Milestone *
-					</label>
-					<select
+				<FormField
+					label="milestone"
+					id="goal-milestone"
+					required
+					description={mode === "edit" ? "a goal's milestone can't change once it exists" : undefined}
+				>
+					<Select
 						id="goal-milestone"
 						value={state.milestone_id}
 						onChange={(e) => {
-							setState({ milestone_id: e.target.value });
+							setState({ milestone_id: e.currentTarget.value });
 						}}
-						disabled={requestState() === "loading" || mode === "edit"}
+						disabled={busy() || mode === "edit"}
 						required
 					>
-						<option value="">Select milestone</option>
+						<option value="">pick a milestone</option>
 						<For each={milestones}>
 							{(milestone) => (
 								<option value={milestone.id} selected={milestone.id === state.milestone_id}>
@@ -134,65 +132,49 @@ export function GoalQuickForm({ mode, goal, milestones, onSuccess, onCancel }: P
 								</option>
 							)}
 						</For>
-					</select>
-					<Show when={mode === "edit"}>
-						<small class="text-xs text-subtle">Milestone cannot be changed when editing</small>
-					</Show>
-				</div>
+					</Select>
+				</FormField>
 
-				<div class="form-field">
-					<label for="goal-description" class="form-field-label">
-						Description
-					</label>
-					<textarea
+				<FormField label="description" id="goal-description">
+					<Textarea
 						id="goal-description"
 						value={state.description}
 						onInput={(e) => {
-							setState({ description: e.target.value });
+							setState({ description: e.currentTarget.value });
 						}}
-						placeholder="Optional description..."
-						disabled={requestState() === "loading"}
+						placeholder="optional"
+						disabled={busy()}
 						rows={3}
 					/>
-				</div>
+				</FormField>
 
-				<div class="form-field">
-					<label for="goal-target-time" class="form-field-label">
-						Target Date
-					</label>
-					<input
+				<FormField label="target date" id="goal-target-time">
+					<Input
 						type="date"
 						id="goal-target-time"
 						value={state.target_time ? state.target_time.split("T")[0] : ""}
 						onInput={(e) => {
-							setState({ target_time: e.target.value ? e.target.value + "T00:00:00.000Z" : "" });
+							setState({ target_time: e.currentTarget.value ? e.currentTarget.value + "T00:00:00.000Z" : "" });
 						}}
-						disabled={requestState() === "loading"}
+						disabled={busy()}
 					/>
-				</div>
+				</FormField>
 
 				<Show when={errorMessage()}>
-					<div class="form-field-error">{errorMessage()}</div>
+					<Banner tone="error" size="compact">
+						{errorMessage()}
+					</Banner>
 				</Show>
 
-				<div class="row row-end" style={{ "margin-top": "4px" }}>
-					<button type="button" onClick={onCancel} disabled={requestState() === "loading"} class="btn btn-secondary">
-						Cancel
-					</button>
-					<button type="submit" disabled={requestState() === "loading"} class="btn btn-primary">
-						<Show when={requestState() === "loading"}>
-							<Loader class="icon animate-spin" size={16} />
-						</Show>
-						<Show when={requestState() === "success"}>
-							<Check class="icon" style={{ color: "var(--success-fg)" }} size={16} />
-						</Show>
-						<Show when={requestState() === "error"}>
-							<X class="icon" style={{ color: "var(--error-fg)" }} size={16} />
-						</Show>
-						{mode === "create" ? "Create Goal" : "Update Goal"}
-					</button>
+				<div class="row row-end">
+					<Button variant="ghost" type="button" onClick={onCancel} disabled={busy()}>
+						cancel
+					</Button>
+					<Button variant="primary" type="submit" loading={busy()}>
+						{requestState() === "success" ? "saved" : mode === "create" ? "create goal" : "save goal"}
+					</Button>
 				</div>
 			</form>
-		</div>
+		</Card>
 	);
 }

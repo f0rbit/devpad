@@ -3,18 +3,20 @@ import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ApiKey } from "@devpad/schema";
 import {
 	Badge,
+	Banner,
 	Button,
-	Empty,
+	CodeBlock,
 	FormField,
 	Input,
+	ListRow,
 	Modal,
 	ModalBody,
 	ModalFooter,
 	ModalHeader,
 	ModalTitle,
+	Section,
+	Select,
 } from "@f0rbit/ui";
-import Check from "lucide-solid/icons/check";
-import Copy from "lucide-solid/icons/copy";
 import Key from "lucide-solid/icons/key";
 import Plus from "lucide-solid/icons/plus";
 import Trash2 from "lucide-solid/icons/trash-2";
@@ -38,11 +40,11 @@ const formatDate = (dateString?: string | null) => {
 type ApiKeyScope = "devpad" | "blog" | "media" | "pulse" | "all";
 
 const SCOPE_OPTIONS: { value: ApiKeyScope; label: string }[] = [
-	{ value: "all", label: "all — full access (default)" },
-	{ value: "devpad", label: "devpad — projects, tasks, milestones, goals" },
-	{ value: "pulse", label: "pulse — analytics proxy + admin" },
-	{ value: "blog", label: "blog — blog content + drafts" },
-	{ value: "media", label: "media — timeline + platform connections" },
+	{ value: "all", label: "all: full access (default)" },
+	{ value: "devpad", label: "devpad: projects, tasks, milestones, goals" },
+	{ value: "pulse", label: "pulse: analytics proxy + admin" },
+	{ value: "blog", label: "blog: blog content + drafts" },
+	{ value: "media", label: "media: timeline + platform connections" },
 ];
 
 export default function ApiKeyManager(props: ApiKeyManagerProps) {
@@ -61,7 +63,6 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 	const [createdKey, setCreatedKey] = createSignal<string | null>(null);
 	const [deleteTarget, setDeleteTarget] = createSignal<ApiKey | null>(null);
 	const [loading, setLoading] = createSignal(false);
-	const [copied, setCopied] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
 
 	const handleCreate = async () => {
@@ -105,179 +106,129 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 		setLoading(false);
 	};
 
-	const handleCopy = () => {
-		const key = createdKey();
-		if (!key) return;
-		run_task(navigator.clipboard.writeText(key), { component: "api-key-manager", action: "copy" });
-		setCopied(true);
-		setTimeout(() => setCopied(false), 2000);
-	};
-
 	const handleCloseCreated = () => {
 		setCreatedKey(null);
 		setShowCreate(false);
 	};
 
+	const close_create = () => {
+		setShowCreate(false);
+		setNewKeyName("");
+		setError(null);
+	};
+
+	const create_button = (
+		<Button variant="secondary" size="sm" onClick={() => setShowCreate(true)}>
+			<Plus size={16} /> create key
+		</Button>
+	);
+
 	return (
-		<div class="stack stack-sm">
-			<div class="row row-between" style={{ "align-items": "center" }}>
-				<h3 style={{ margin: "0" }}>api keys</h3>
-				<Button variant="primary" size="sm" onClick={() => setShowCreate(true)}>
-					<Plus size={16} /> create key
-				</Button>
+		<Section
+			title="api keys"
+			level={2}
+			description="Keys authenticate the CLI, the MCP server and your own scripts."
+			actions={create_button}
+			data-testid="api-key-manager"
+		>
+			<div class="stack stack-sm">
+				<Show when={error()}>
+					<Banner tone="error" size="compact">
+						{error()}
+					</Banner>
+				</Show>
+
+				<Show
+					when={keys().length > 0}
+					fallback={<p class="text-sm text-faint">No API keys yet. Create one to use the API, CLI or MCP server.</p>}
+				>
+					<For each={keys()}>
+						{(key) => {
+							const leading = <Key size={16} class="text-faint" />;
+							const title = (
+								<span class="row row-sm">
+									<span class={key.name ? undefined : "text-faint"}>{key.name || "unnamed key"}</span>
+									<Badge variant="info">{key.scope}</Badge>
+								</span>
+							);
+							const subtitle = (
+								<span>
+									created {formatDate(key.created_at)}
+									{key.last_used_at ? ` · used ${formatDate(key.last_used_at) ?? ""}` : ""}
+								</span>
+							);
+							const trailing = (
+								<Button
+									variant="ghost"
+									tone="error"
+									size="sm"
+									icon
+									label={`delete ${key.name || "key"}`}
+									onClick={() => setDeleteTarget(key)}
+								>
+									<Trash2 size={16} />
+								</Button>
+							);
+							return <ListRow leading={leading} title={title} subtitle={subtitle} trailing={trailing} />;
+						}}
+					</For>
+				</Show>
 			</div>
 
-			<Show when={error()}>
-				<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
-					{error()}
-				</p>
-			</Show>
-
-			<Show
-				when={keys().length > 0}
-				fallback={<Empty title="No API keys" description="Create an API key to access the devpad API." />}
-			>
-				<div class="stack stack-sm">
-					<For each={keys()}>
-						{(key) => (
-							<div
-								class="interactive-row"
-								style={{
-									display: "flex",
-									"align-items": "center",
-									"justify-content": "space-between",
-									gap: "0.5rem",
-								}}
-							>
-								<div style={{ display: "flex", "align-items": "center", gap: "0.5rem" }}>
-									<Key size={16} class="text-faint" />
-									<span class={key.name ? "text-sm" : "text-sm text-faint"}>{key.name || "Unnamed key"}</span>
-									<Badge variant="info">{key.scope}</Badge>
-								</div>
-								<div style={{ display: "flex", "align-items": "center", gap: "0.75rem" }}>
-									<span class="text-xs text-faint">{formatDate(key.created_at)}</span>
-									<Show when={key.last_used_at}>
-										<span class="text-xs text-muted">used {formatDate(key.last_used_at)}</span>
-									</Show>
-									<button
-										type="button"
-										onClick={() => setDeleteTarget(key)}
-										style={{
-											background: "none",
-											border: "none",
-											cursor: "pointer",
-											padding: "4px",
-											color: "var(--fg-faint)",
-										}}
-										title="Delete key"
-									>
-										<Trash2 size={16} />
-									</button>
-								</div>
-							</div>
-						)}
-					</For>
-				</div>
-			</Show>
-
-			<Modal
-				open={showCreate() && !createdKey()}
-				onClose={() => {
-					setShowCreate(false);
-					setNewKeyName("");
-					setError(null);
-				}}
-			>
+			<Modal open={showCreate() && !createdKey()} onClose={close_create}>
 				<ModalHeader>
-					<ModalTitle>Create API Key</ModalTitle>
+					<ModalTitle>create api key</ModalTitle>
 				</ModalHeader>
 				<ModalBody>
 					<div class="stack stack-sm">
-						<FormField label="Name (optional)">
+						<FormField label="name" id="api-key-name" description="optional; helps you tell keys apart">
 							<Input
+								id="api-key-name"
 								placeholder="e.g. CI pipeline, local dev"
 								value={newKeyName()}
-								onInput={(e: InputEvent & { currentTarget: HTMLInputElement }) => setNewKeyName(e.currentTarget.value)}
+								onInput={(e) => setNewKeyName(e.currentTarget.value)}
 							/>
 						</FormField>
-						<FormField label="Scope" description="What this key can do. Defaults to 'all'.">
-							<select
+						<FormField label="scope" id="api-key-scope" description="what this key can do">
+							<Select
+								id="api-key-scope"
 								value={newKeyScope()}
-								onChange={(e: Event & { currentTarget: HTMLSelectElement }) =>
-									setNewKeyScope(e.currentTarget.value as ApiKeyScope)
-								}
-								style={{
-									width: "100%",
-									padding: "0.5rem 0.625rem",
-									"font-size": "var(--text-sm)",
-									background: "var(--bg-alt)",
-									color: "var(--fg)",
-									border: "1px solid var(--border)",
-									"border-radius": "var(--radius, 4px)",
-								}}
+								onChange={(e) => setNewKeyScope(e.currentTarget.value as ApiKeyScope)}
 							>
 								<For each={SCOPE_OPTIONS}>{(opt) => <option value={opt.value}>{opt.label}</option>}</For>
-							</select>
+							</Select>
 						</FormField>
 					</div>
 				</ModalBody>
 				<ModalFooter>
-					<Button
-						variant="ghost"
-						onClick={() => {
-							setShowCreate(false);
-							setNewKeyName("");
-							setError(null);
-						}}
-					>
+					<Button variant="ghost" onClick={close_create}>
 						cancel
 					</Button>
 					<Button
 						variant="primary"
+						loading={loading()}
 						onClick={() => {
 							run_task(handleCreate(), { component: "api-key-manager", action: "create" });
 						}}
-						disabled={loading()}
 					>
-						{loading() ? "creating..." : "create"}
+						create
 					</Button>
 				</ModalFooter>
 			</Modal>
 
 			<Modal open={!!createdKey()} onClose={handleCloseCreated}>
 				<ModalHeader>
-					<ModalTitle>Key Created</ModalTitle>
+					<ModalTitle>key created</ModalTitle>
 				</ModalHeader>
 				<ModalBody>
-					<p class="text-sm" style={{ margin: "0 0 0.75rem 0", color: "var(--error-fg)" }}>
-						Copy this key now. It won't be shown again.
-					</p>
-					<code
-						style={{
-							display: "block",
-							padding: "0.75rem",
-							background: "var(--bg-alt)",
-							"border-radius": "4px",
-							"font-size": "var(--text-sm)",
-							"word-break": "break-all",
-							"user-select": "all",
-						}}
-					>
-						{createdKey()}
-					</code>
+					<div class="stack stack-sm">
+						<Banner tone="warning" size="compact">
+							Copy this key now. It won't be shown again.
+						</Banner>
+						<CodeBlock code={createdKey() ?? ""} />
+					</div>
 				</ModalBody>
 				<ModalFooter>
-					<Button variant="ghost" onClick={handleCopy}>
-						{copied() ? (
-							<>
-								<Check size={16} /> copied
-							</>
-						) : (
-							<>
-								<Copy size={16} /> copy
-							</>
-						)}
-					</Button>
 					<Button variant="primary" onClick={handleCloseCreated}>
 						done
 					</Button>
@@ -286,12 +237,11 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 
 			<Modal open={!!deleteTarget()} onClose={() => setDeleteTarget(null)}>
 				<ModalHeader>
-					<ModalTitle>Delete API Key</ModalTitle>
+					<ModalTitle>delete api key</ModalTitle>
 				</ModalHeader>
 				<ModalBody>
-					<p class="text-sm" style={{ margin: "0" }}>
-						Are you sure you want to delete <strong>{deleteTarget()?.name || "this key"}</strong>? Any applications
-						using this key will lose access.
+					<p class="text-sm">
+						Delete <strong>{deleteTarget()?.name || "this key"}</strong>? Anything using it loses access straight away.
 					</p>
 				</ModalBody>
 				<ModalFooter>
@@ -301,15 +251,15 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 					<Button
 						variant="primary"
 						tone="error"
+						loading={loading()}
 						onClick={() => {
 							run_task(handleDelete(), { component: "api-key-manager", action: "delete" });
 						}}
-						disabled={loading()}
 					>
-						{loading() ? "deleting..." : "delete"}
+						delete
 					</Button>
 				</ModalFooter>
 			</Modal>
-		</div>
+		</Section>
 	);
 }

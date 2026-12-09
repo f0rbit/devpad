@@ -2,6 +2,7 @@
 import { getServerApiClient } from "@devpad/core/ui/api-client";
 import type { ReviewItem } from "@devpad/api";
 import type { Project, TagWithTypedColor, TaskWithDetails } from "@devpad/schema";
+import { PageHeader } from "@f0rbit/ui";
 import Plus from "lucide-solid/icons/plus";
 import Tag from "lucide-solid/icons/tag";
 import GithubLogin from "@/components/solid/github-login";
@@ -82,22 +83,21 @@ const keywords = [
 >
 	{
 		user ? (
-			<main>
-				<div class="row row-sm">
-					<h1>upcoming tasks</h1>
-					<a href="/todo/new" style="font-size: small;" class="row row-sm">
-						<Plus size={16} />
-						new task
-					</a>
-					<a href="/todo/tags" style="margin-left: auto; font-size: small;" class="row row-sm">
-						<Tag size={16} />
-						tags
-					</a>
-				</div>
+			<main class="stack stack-lg">
+				<PageHeader title="upcoming tasks">
+					<span slot="actions" class="row row-sm">
+						<a href="/todo/tags" class="btn btn-ghost btn-sm">
+							<Tag size={16} />
+							tags
+						</a>
+						<a href="/todo/new" class="btn btn-secondary btn-sm">
+							<Plus size={16} />
+							new task
+						</a>
+					</span>
+				</PageHeader>
 				<WaitingOnYou client:load items={pending_reviews} />
 				<TaskSorter client:load tasks={tasks} project_map={project_map} defaultOption={"upcoming"} tags={tags} user_id={user.id} defaultView={user.task_view || "list"} />
-				<br />
-				<br />
 			</main>
 		) : (
 			<main>

@@ -10,24 +10,24 @@ export type Visibility = TaskWithDetails["task"]["visibility"];
 
 // Progress state management
 export const PROGRESS_OPTIONS = [
-	{ value: "UNSTARTED", label: "Not Started" },
-	{ value: "IN_PROGRESS", label: "In Progress" },
-	{ value: "COMPLETED", label: "Completed" },
+	{ value: "UNSTARTED", label: "not started" },
+	{ value: "IN_PROGRESS", label: "in progress" },
+	{ value: "COMPLETED", label: "completed" },
 ] as const;
 
 export const PRIORITY_OPTIONS = [
-	{ value: "LOW", label: "Low" },
-	{ value: "MEDIUM", label: "Medium" },
-	{ value: "HIGH", label: "High" },
+	{ value: "LOW", label: "low" },
+	{ value: "MEDIUM", label: "medium" },
+	{ value: "HIGH", label: "high" },
 ] as const;
 
 export const VISIBILITY_OPTIONS = [
-	{ value: "PUBLIC", label: "Public" },
-	{ value: "PRIVATE", label: "Private" },
-	{ value: "HIDDEN", label: "Hidden" },
-	{ value: "ARCHIVED", label: "Archived" },
-	{ value: "DRAFT", label: "Draft" },
-	{ value: "DELETED", label: "Deleted" },
+	{ value: "PUBLIC", label: "public" },
+	{ value: "PRIVATE", label: "private" },
+	{ value: "HIDDEN", label: "hidden" },
+	{ value: "ARCHIVED", label: "archived" },
+	{ value: "DRAFT", label: "draft" },
+	{ value: "DELETED", label: "deleted" },
 ] as const;
 
 /**

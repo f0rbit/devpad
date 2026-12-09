@@ -1,4 +1,5 @@
 import type { Project } from "@devpad/schema";
+import { Select } from "@f0rbit/ui";
 import { For, onMount } from "solid-js";
 
 export function ProjectSelector({
@@ -6,11 +7,15 @@ export function ProjectSelector({
 	default_id,
 	callback,
 	disabled,
+	id = "project-selector",
+	placeholder = "no project",
 }: {
 	project_map: Record<string, Project>;
 	default_id: string | null;
 	callback: (project_id: string | null) => void;
 	disabled: boolean;
+	id?: string;
+	placeholder?: string;
 }) {
 	let ref!: HTMLSelectElement;
 
@@ -21,20 +26,20 @@ export function ProjectSelector({
 	});
 
 	return (
-		<select
+		<Select
 			ref={ref}
-			id="project-selector"
+			id={id}
 			value={default_id ?? ""}
 			disabled={disabled}
 			onChange={(e) => {
-				const project_id = e.target.value;
+				const project_id = e.currentTarget.value;
 				callback(project_id === "" ? null : project_id);
 			}}
 		>
-			<option value="">-</option>
+			<option value="">{placeholder}</option>
 			<For each={Object.keys(project_map)}>
 				{(project_id) => <option value={project_id}>{project_map[project_id].name}</option>}
 			</For>
-		</select>
+		</Select>
 	);
 }

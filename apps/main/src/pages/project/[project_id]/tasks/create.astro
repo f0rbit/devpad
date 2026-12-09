@@ -1,7 +1,7 @@
 ---
 import TaskEditor from "@/components/solid/task-editor";
 import PageLayout from "@/layouts/PageLayout.astro";
-import ProjectTasksLayout from "@/layouts/ProjectTasksLayout.astro";
+import ProjectLayout from "@/layouts/ProjectLayout.astro";
 import { getProject, rethrow } from "@/utils/api-client";
 
 const project_id = Astro.params.project_id!;
@@ -20,8 +20,8 @@ if (!tags_result.ok) return rethrow(tags_result.error);
 const user_tags = tags_result.value;
 ---
 
-<PageLayout title={`New Task - ${project_id}`}>
-	<ProjectTasksLayout project_id={project_id}>
+<PageLayout title={`new task - ${project_id}`}>
+	<ProjectLayout project_id={project_id}>
 		<TaskEditor
 			task={null}
 			user_tags={user_tags}
@@ -33,5 +33,5 @@ const user_tags = tags_result.value;
 			default_goal_id={goal_id_param}
 			client:load
 		/>
-	</ProjectTasksLayout>
+	</ProjectLayout>
 </PageLayout>

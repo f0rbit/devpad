@@ -1,5 +1,6 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
+import { PageHeader } from "@f0rbit/ui";
 import TagEditor from "@/components/solid/tag-editor";
 import PageLayout from "@/layouts/PageLayout.astro";
 import { rethrow } from "@/utils/api-client";
@@ -13,12 +14,11 @@ if (!result.ok) return rethrow(result.error);
 const tags = result.value;
 ---
 
-<PageLayout title="Tags - devpad">
+<PageLayout title="tags - devpad">
 	<main>
-		<section>
-			<h5>tags</h5>
-			<br />
+		<div class="stack stack-lg">
+			<PageHeader title="tags" description="Labels for grouping tasks across projects." />
 			<TagEditor client:load tags={tags} owner_id={user.id} />
-		</section>
+		</div>
 	</main>
 </PageLayout>

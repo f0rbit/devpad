@@ -8,12 +8,10 @@ import type {
 	UpsertTag,
 	TagWithTypedColor as UserTag,
 } from "@devpad/schema";
-import FolderSearch from "lucide-solid/icons/folder-search";
+import { Button, Input, Popover, SegmentedControl, Select } from "@f0rbit/ui";
 import LayoutGrid from "lucide-solid/icons/layout-grid";
 import LayoutList from "lucide-solid/icons/layout-list";
-import Search from "lucide-solid/icons/search";
-import ArrowDownWideNarrow from "lucide-solid/icons/sort-desc";
-import Tag from "lucide-solid/icons/tag";
+import SlidersHorizontal from "lucide-solid/icons/sliders-horizontal";
 import { type Accessor, createEffect, createSignal, For } from "solid-js";
 import { ProjectSelector } from "@/components/solid/project-selector";
 import { TagSelect } from "@/components/solid/tag-picker";
@@ -180,6 +178,46 @@ function TaskSorterContent({
 		setTasks(new_tasks);
 	};
 
+	const show_projects = Object.keys(project_map).length > 1;
+
+	/** Sort, project and tag: inline on wide screens, in a Popover on phones. `suffix` keeps ids unique. */
+	const filters = (suffix: string) => (
+		<>
+			<Select
+				id={`task-sort${suffix}`}
+				aria-label="sort tasks by"
+				value={selectedOption()}
+				onChange={(e) => setSelectedOption(e.currentTarget.value as SortOption)}
+			>
+				{options.map((option) => (
+					<option value={option} selected={option === selectedOption()}>
+						{option}
+					</option>
+				))}
+			</Select>
+			{show_projects && (
+				<ProjectSelector
+					id={`task-filter-project${suffix}`}
+					placeholder="all projects"
+					project_map={project_map}
+					default_id={project()}
+					callback={(project_id) => setProject(project_id)}
+					disabled={false}
+				/>
+			)}
+			<TagSelect
+				id={`task-filter-tag${suffix}`}
+				tags={tags}
+				onSelect={(selected_tag) => setTag(selected_tag?.id ?? null)}
+			/>
+		</>
+	);
+
+	const view_items = [
+		{ value: "list", label: <LayoutList size={16} aria-hidden="true" />, attrs: { "aria-label": "list view" } },
+		{ value: "grid", label: <LayoutGrid size={16} aria-hidden="true" />, attrs: { "aria-label": "grid view" } },
+	];
+
 	return (
 		<div class="stack stack-lg">
 			{quick_add && (
@@ -189,51 +227,38 @@ function TaskSorterContent({
 					onCreated={(task) => setTasks((prev) => [task, ...prev])}
 				/>
 			)}
-			<div class="task-filters" style={{ gap: "9px" }}>
-				<Search size={16} />
-				<input type="text" placeholder="Search" value={search()} onInput={(e) => setSearch(e.target.value)} />
-				<ArrowDownWideNarrow size={16} />
-				<select value={selectedOption()} onChange={(e) => setSelectedOption(e.target.value as SortOption)}>
-					{options.map((option) => (
-						<option value={option} selected={option === selectedOption()}>
-							{option}
-						</option>
-					))}
-				</select>
-				{Object.keys(project_map).length > 1 && (
-					<>
-						<FolderSearch size={16} />
-						<ProjectSelector
-							project_map={project_map}
-							default_id={project()}
-							callback={(project_id) => setProject(project_id)}
-							disabled={false}
-						/>
-					</>
-				)}
-				<Tag size={16} />
-				<TagSelect tags={tags} onSelect={(selected_tag) => setTag(selected_tag?.id ?? null)} />
-
-				<div class="row row-sm" style={{ gap: "9px", "margin-left": "auto", "grid-column": "span 2" }}>
-					<a
-						role="button"
-						onClick={(e) => {
-							e.preventDefault();
-							run_task(selectView("list"), { component: "task-sorter" });
-						}}
+			<div class="task-filters" data-testid="task-filters">
+				<Input
+					type="search"
+					class="task-filters-search"
+					aria-label="search tasks"
+					placeholder="search tasks"
+					value={search()}
+					onInput={(e) => setSearch(e.currentTarget.value)}
+				/>
+				<div class="task-filters-inline">{filters("")}</div>
+				<div class="task-filters-popover">
+					<Popover
+						label="task filters"
+						placement="bottom-end"
+						trigger={(trigger) => (
+							<Button variant="secondary" {...trigger}>
+								<SlidersHorizontal size={16} /> filters
+							</Button>
+						)}
 					>
-						<LayoutList size={16} />
-					</a>
-					<a
-						role="button"
-						onClick={(e) => {
-							e.preventDefault();
-							run_task(selectView("grid"), { component: "task-sorter" });
-						}}
-					>
-						<LayoutGrid size={16} />
-					</a>
+						<div class="stack stack-sm task-filters-panel">{filters("-mobile")}</div>
+					</Popover>
 				</div>
+				<SegmentedControl
+					label="task view"
+					size="sm"
+					value={view()}
+					items={view_items}
+					onChange={(next) => {
+						run_task(selectView(next as TaskView), { component: "task-sorter" });
+					}}
+				/>
 			</div>
 			{view() === "list" ? (
 				<ListView tasks={sortedTasks} project_map={project_map} user_tags={tags} update={update} />
@@ -253,7 +278,7 @@ type ListProps = {
 
 function ListView({ tasks, project_map, user_tags, update }: ListProps) {
 	return (
-		<ul class="stack stack-sm" style={{ gap: "9px" }}>
+		<ul class="stack stack-sm task-list">
 			<For each={tasks()}>
 				{(task) => {
 					let project = null;
@@ -278,7 +303,7 @@ function ListView({ tasks, project_map, user_tags, update }: ListProps) {
 
 function GridView({ tasks, project_map, user_tags, update }: ListProps) {
 	return (
-		<ul style={{ display: "grid", "grid-template-columns": "repeat(auto-fill, minmax(300px, 1fr))", gap: "9px" }}>
+		<ul class="task-grid">
 			<For each={tasks()}>
 				{(task) => {
 					let project = null;

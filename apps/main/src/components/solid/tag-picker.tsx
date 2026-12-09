@@ -1,29 +1,30 @@
 /* solid-js component to pick a selection of tags. it should store the list in the data-attribute of the container, so we can access it from other js scripts. input should be a input element with a datalist of tags with the name and value of the id. the user can input a tag that isn't within the list, and this would have the id of null but pass through the name and a random colour that is generated for it. upon saving the item, these new tags are then inserted into the db & saved. the "new" tags should have some sort of bright green outline on the badge. */
 
 import type { TagWithTypedColor as Tag, UpsertTag } from "@devpad/schema";
+import { Button, Input, Select } from "@f0rbit/ui";
 import Plus from "lucide-solid/icons/plus";
 import { createEffect, createSignal, For } from "solid-js";
 import { TagBadge } from "@/components/solid/tag-editor";
 
-export function TagSelect({ tags, onSelect }: { tags: Tag[]; onSelect: (tag: Tag | null) => void }) {
-	// use a select element
-	function select(id: string) {
-		const found = tags.find((t) => t.id === id) ?? null;
+export function TagSelect({ tags, onSelect, id }: { tags: Tag[]; onSelect: (tag: Tag | null) => void; id?: string }) {
+	function select(tag_id: string) {
+		const found = tags.find((t) => t.id === tag_id) ?? null;
 		onSelect(found);
 	}
 
 	return (
-		<select
+		<Select
+			id={id}
+			class="tag-select"
 			onChange={(e) => {
-				select(e.target.value);
+				select(e.currentTarget.value);
 			}}
-			style="min-width: 6rem"
 		>
-			<option value="">-</option>
+			<option value="">any tag</option>
 			{tags.map((tag) => (
 				<option value={tag.id}>{tag.title}</option>
 			))}
-		</select>
+		</Select>
 	);
 }
 
@@ -94,25 +95,28 @@ export function TagPicker({ currentTags, availableTags, owner_id, onChange }: Pr
 	}
 
 	return (
-		<div ref={container} class="row row-sm">
-			<input
-				type="text"
-				list="tags"
-				ref={input}
-				onKeyPress={(e) => {
-					if (e.key === "Enter") add();
-				}}
-			/>
-			<datalist id="tags">
+		<div ref={container} class="tag-picker">
+			<div class="row row-sm">
+				<Input
+					id="tags"
+					list="tag-options"
+					ref={input}
+					placeholder="add a tag…"
+					onKeyPress={(e) => {
+						if (e.key === "Enter") add();
+					}}
+				/>
+				<Button variant="secondary" icon label="add tag" onClick={add}>
+					<Plus size={16} />
+				</Button>
+			</div>
+			<datalist id="tag-options">
 				{availableTags.map((tag) => (
 					<option data-id={tag.id} value={tag.title}>
 						{tag.title}
 					</option>
 				))}
 			</datalist>
-			<a role="button" onClick={add}>
-				<Plus size={16} />
-			</a>
 			<div class="cluster">
 				<For each={tags()}>
 					{(tag) => (

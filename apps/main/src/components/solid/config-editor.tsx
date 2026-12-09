@@ -1,18 +1,11 @@
-import IslandBoundary from "@/components/solid/pipelines/island-boundary";
-import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ConfigSchemaType, TagWithTypedColor } from "@devpad/schema";
-import ChevronLeft from "lucide-solid/icons/chevron-left";
-import ChevronRight from "lucide-solid/icons/chevron-right";
-import GitBranch from "lucide-solid/icons/git-branch";
-import Minus from "lucide-solid/icons/minus";
+import { Banner, Button, ChipInput, Fieldset, FormField, Input, Select } from "@f0rbit/ui";
 import Plus from "lucide-solid/icons/plus";
 import X from "lucide-solid/icons/x";
-import { type Accessor, createEffect, createSignal, For, Index } from "solid-js";
+import { createSignal, For, Index, Show } from "solid-js";
 import { createStore } from "solid-js/store";
-import { log } from "@/lib/pulse";
-import { run_task } from "@/lib/run-task";
 
-// Default configurations for helper tags
+/** Boilerplate match patterns for the common scanner tags. */
 const DEFAULT_CONFIGS = {
 	todo: ["@todo", "// TODO:"],
 	bug: ["@bug", "// BUG:"],
@@ -22,409 +15,225 @@ const DEFAULT_CONFIGS = {
 
 type DefaultConfig = keyof typeof DEFAULT_CONFIGS;
 
+const DEFAULT_NAMES = Object.keys(DEFAULT_CONFIGS) as DefaultConfig[];
+
 type Config = ConfigSchemaType;
 
-const TodoScannerConfigContent = ({
-	config: initial_config,
-	id,
-	branches,
-	scan_branch,
-	user_tags,
-}: {
+export type Branch = { name: string; commit: { message?: string } };
+
+export type ScanningProps = {
 	config: Config;
-	id: string;
-	branches: { name: string; commit: { message: string } }[] | null;
+	branches: Branch[] | null;
 	scan_branch: string | undefined | null;
 	user_tags: TagWithTypedColor[];
-}) => {
-	const [config, setConfig] = createStore({
-		tags: initial_config.tags,
-		ignore: initial_config.ignore,
-		branch: scan_branch ?? branches?.[0]?.name ?? null,
-	});
-	const [errors, setErrors] = createStore({
-		tags: "",
-		ignore: "",
-	});
-
-	const addTag = () => {
-		setConfig("tags", [...config.tags, { name: "", match: [] }]);
-		validate();
-	};
-
-	const updateTagName = (index: number, name: string) => {
-		setConfig("tags", (prev) => {
-			return prev.map((t, i) => (i === index ? { ...t, name } : t));
-		});
-		validate();
-	};
-
-	const removeTag = (index: number) => {
-		setConfig("tags", (prev) => {
-			return prev.filter((_, i) => i !== index);
-		});
-		validate();
-	};
-
-	const addMatch = (index: number) => {
-		setConfig("tags", (prev) => {
-			return prev.map((t, i) => (i === index ? { ...t, match: [...t.match, ""] } : t));
-		});
-		validate();
-	};
-
-	const updateMatch = (index: number, match_index: number, value: string) => {
-		setConfig("tags", (prev) => {
-			return prev.map((t, i) =>
-				i === index ? { ...t, match: t.match.map((m, mi) => (mi === match_index ? value : m)) } : t,
-			);
-		});
-		validate();
-	};
-
-	const removeMatch = (index: number, match_index: number) => {
-		setConfig("tags", (prev) => {
-			return prev.map((t, i) => (i === index ? { ...t, match: t.match.filter((_, mi) => mi !== match_index) } : t));
-		});
-		validate();
-	};
-
-	const addIgnorePath = () => {
-		setConfig("ignore", [...config.ignore, ""]);
-	};
-
-	const updateIgnorePath = (index: number, value: string) => {
-		setConfig("ignore", (prev) => {
-			return prev.map((p, i) => (i === index ? value : p));
-		});
-		validate();
-	};
-
-	const removeIgnorePath = (index: number) => {
-		setConfig("ignore", (prev) => {
-			return prev.filter((_, i) => i !== index);
-		});
-		validate();
-	};
-
-	const selectBranch = (branch: string | null) => {
-		setConfig("branch", branch);
-	};
-
-	const validate = () => {
-		const { tags } = config;
-		const tag_names = new Set();
-		const all_matches = new Set();
-		let valid = true;
-
-		setErrors({ tags: "", ignore: "" });
-
-		for (const tag of tags) {
-			if (!tag.name) continue;
-			if (tag_names.has(tag.name)) {
-				setErrors("tags", `Tag name "${tag.name}" must be unique.`);
-				valid = false;
-			}
-			tag_names.add(tag.name);
-
-			for (const match of tag.match) {
-				if (!match) continue;
-				if (all_matches.has(match)) {
-					setErrors("tags", `Match "${match}" must be unique across tags.`);
-					valid = false;
-				}
-				all_matches.add(match);
-			}
-		}
-
-		// TODO: validate that ignore paths are correct glob/regex patterns
-
-		return valid;
-	};
-
-	const addDefaultTag = (tagName: DefaultConfig) => {
-		const matches = DEFAULT_CONFIGS[tagName];
-		setConfig("tags", (prev) => {
-			if (prev.some((tag) => tag.name === tagName)) return prev; // Tag already exists
-
-			return [
-				...prev,
-				{
-					name: tagName,
-					match: matches,
-				},
-			];
-		});
-		validate();
-	};
-
-	const save = async () => {
-		if (!validate()) return;
-
-		try {
-			const apiClient = getBrowserClient();
-			const result = await apiClient.projects.config.save({
-				config: {
-					tags: config.tags.filter((tag) => tag.name && tag.match.length > 0),
-					ignore: config.ignore.filter((path) => path.trim()),
-				},
-				scan_branch: config.branch ?? undefined,
-				id,
-			});
-			if (!result.ok) {
-				log.error("Error saving config", undefined, { error: result.error });
-				setErrors("tags", "An error occurred while saving.");
-				return;
-			}
-			window.location.reload();
-		} catch (error) {
-			log.error("Error saving config", error);
-			setErrors("tags", "An error occurred while saving.");
-		}
-	};
-
-	const commit_message = () => {
-		const branch = config.branch;
-		if (!branch) return null;
-		if (!branches) return null;
-		// find branch with same name inside branches
-		const found = branches.find((b) => b.name === branch);
-		if (!found) return null;
-		return found.commit.message;
-	};
-
-	return (
-		<div style="font-size: 0.9em">
-			{/* section to pick branch */}
-			{branches != null ? (
-				<div class="stack stack-sm" style="gap: 6px; margin-bottom: 20px">
-					<div class="row" style="gap: 20px">
-						<h6>branch</h6>
-					</div>
-					<div class="row">
-						<GitBranch size={16} />
-						<select
-							value={config.branch ?? ""}
-							onChange={(e) => {
-								selectBranch(e.target.value);
-							}}
-						>
-							<For each={branches}>
-								{(branch) => (
-									<option value={branch.name} selected={branch.name === config.branch}>
-										{branch.name}
-									</option>
-								)}
-							</For>
-						</select>
-						<p style="font-size: small">{commit_message()}</p>
-					</div>
-				</div>
-			) : null}
-			<datalist id="tags">
-				{user_tags.map((tag) => (
-					<option data-id={tag.id} value={tag.title}>
-						{tag.title}
-					</option>
-				))}
-			</datalist>
-			<div class="stack stack-sm" style="gap: 6px">
-				<div class="row" style="gap: 20px">
-					<h6>tags</h6>
-					<a role="button" onClick={addTag} title="Add Tag" class="row row-sm">
-						<Plus size={16} />
-						add tag
-					</a>
-					<ConfigDefaults tags={() => config.tags} add={addDefaultTag} />
-				</div>
-				<Index each={config.tags}>
-					{(tag, index) => (
-						<div class="stack stack-sm" style="gap: 4px">
-							<div class="row" style="gap: 10px">
-								<input
-									type="text"
-									placeholder="Tag Name"
-									list="tags"
-									value={tag().name}
-									onInput={(e) => {
-										updateTagName(index, e.target.value);
-									}}
-								/>
-								<a
-									role="button"
-									onClick={() => {
-										removeTag(index);
-									}}
-									title="Remove Tag"
-									class="row row-sm"
-								>
-									<X size={16} />
-								</a>
-							</div>
-							<div class="stack stack-sm" style="border-left: 1px solid var(--border); padding-left: 10px; gap: 4px;">
-								<For each={tag().match}>
-									{(match, matchIndex) => (
-										<div class="row" style="gap: 10px">
-											<input
-												type="text"
-												placeholder="Match Pattern"
-												value={match}
-												onInput={(e) => {
-													updateMatch(index, matchIndex(), e.target.value);
-												}}
-											/>
-											<a
-												role="button"
-												onClick={() => {
-													removeMatch(index, matchIndex());
-												}}
-												title="Remove Match"
-												class="row row-sm"
-											>
-												<Minus size={16} />
-											</a>
-										</div>
-									)}
-								</For>
-								<a
-									role="button"
-									onClick={() => {
-										addMatch(index);
-									}}
-									title="Add Match"
-									class="row row-sm"
-									style="font-size: small"
-								>
-									<Plus
-										size={16}
-										onClick={() => {
-											addMatch(index);
-										}}
-									/>
-									add match
-								</a>
-							</div>
-						</div>
-					)}
-				</Index>
-				{errors.tags && <p style={{ color: "red" }}>{errors.tags}</p>}
-			</div>
-			<br />
-
-			<div class="stack stack-sm" style="gap: 6px">
-				<div class="row" style="gap: 20px">
-					<h6>ignore paths</h6>
-					<a role="button" onClick={addIgnorePath} title="Add Ignore Path" class="row row-sm">
-						<Plus size={16} />
-						add path
-					</a>
-				</div>
-				<For each={config.ignore}>
-					{(path, index) => (
-						<div class="row row-sm">
-							<input
-								type="text"
-								placeholder="Ignore Path"
-								value={path}
-								onChange={(e) => {
-									updateIgnorePath(index(), e.target.value);
-								}}
-							/>
-							<a
-								role="button"
-								onClick={() => {
-									removeIgnorePath(index());
-								}}
-								title="Remove Path"
-								class="row row-sm"
-							>
-								<Minus size={16} />
-							</a>
-						</div>
-					)}
-				</For>
-				{errors.ignore && <p style={{ color: "red" }}>{errors.ignore}</p>}
-			</div>
-
-			<br />
-			<div class="row" style="gap: 20px">
-				<a
-					role="button"
-					onClick={() => {
-						run_task(save(), { component: "config-editor", action: "save" });
-					}}
-					title="Export Config"
-					class="row row-sm"
-				>
-					save
-				</a>
-			</div>
-		</div>
-	);
 };
 
-function ConfigDefaults({ tags, add }: { tags: Accessor<Config["tags"]>; add: (tag: DefaultConfig) => void }) {
-	const [open, setOpen] = createSignal(false);
-	const [available, setAvailable] = createSignal<DefaultConfig[]>(Object.keys(DEFAULT_CONFIGS) as DefaultConfig[]);
+type ScanTag = Config["tags"][number];
 
-	// if tags is empty, set open to true
-	createEffect(() => {
-		if (tags().length === 0) {
-			setOpen(true);
+/** First rule a tag list breaks: names unique, match patterns unique across tags. */
+export const scan_tags_error = (tags: readonly ScanTag[]): string | null => {
+	const names = new Set<string>();
+	const matches = new Set<string>();
+	for (const tag of tags) {
+		if (!tag.name) continue;
+		if (names.has(tag.name)) return `tag "${tag.name}" appears twice; tag names must be unique`;
+		names.add(tag.name);
+		for (const match of tag.match) {
+			if (!match) continue;
+			if (matches.has(match)) return `"${match}" is used by two tags; each pattern can belong to one tag`;
+			matches.add(match);
 		}
-	});
+	}
+	return null;
+};
 
-	createEffect(() => {
-		// go through default configs, and find the ones that aren't in the tags
-		const remaining = Object.keys(DEFAULT_CONFIGS).filter((tagName) => {
-			return !tags().some((tag) => tag.name === tagName);
-		}) as DefaultConfig[];
-		setAvailable(remaining);
+/** Editable scanner config: the store, its validation and whether it differs from what was loaded. */
+export function create_scanning(props: ScanningProps) {
+	const [config, setConfig] = createStore({
+		tags: props.config.tags,
+		ignore: props.config.ignore,
+		branch: props.scan_branch ?? props.branches?.[0]?.name ?? null,
 	});
+	const snapshot = () => JSON.stringify({ tags: config.tags, ignore: config.ignore, branch: config.branch });
+	const initial = snapshot();
 
-	// have a little > icon that opens the list
-	return (
-		<div class="row" style="gap: 10px; height: 21px">
-			{available().length > 0 && (
-				<a role="button" onClick={() => setOpen(!open())} class="row row-sm">
-					{open() ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
-				</a>
-			)}
-			{open() && (
-				<div class="row row-sm">
-					<For each={available()}>
-						{(name) => (
-							<button
-								onClick={() => {
-									add(name);
-								}}
-								style={{
-									background: "none",
-									font: "inherit",
-									cursor: "pointer",
-									"font-size": "small",
-									border: "1px solid var(--border)",
-									"border-radius": "5px",
-									padding: "2px 8px",
-								}}
-								title={`Add boilerplate config for ${name}`}
-							>
-								<a role="button" class="row row-sm">
-									+ {name}
-								</a>
-							</button>
-						)}
-					</For>
-				</div>
-			)}
-		</div>
-	);
+	return {
+		config,
+		setConfig,
+		error: () => scan_tags_error(config.tags),
+		dirty: () => snapshot() !== initial,
+		request: () => ({
+			config: {
+				tags: config.tags.filter((tag) => tag.name && tag.match.length > 0),
+				ignore: config.ignore.filter((path) => path.trim()),
+			},
+			scan_branch: config.branch ?? undefined,
+		}),
+	};
 }
 
-export default function ConfigEditor(props: Parameters<typeof TodoScannerConfigContent>[0]) {
+export type Scanning = ReturnType<typeof create_scanning>;
+
+export function ScanningFieldset(props: {
+	scanning: Scanning;
+	branches: Branch[] | null;
+	user_tags: TagWithTypedColor[];
+	/** Repository scan action, shown when the project has a repo. */
+	scan?: { run: () => void; busy: boolean; message: string | null; failed: boolean };
+}) {
+	const { config, setConfig } = props.scanning;
+	const [presets_open, setPresetsOpen] = createSignal(config.tags.length === 0);
+
+	const remaining_presets = () => DEFAULT_NAMES.filter((name) => !config.tags.some((tag) => tag.name === name));
+
+	const commit_message = () => props.branches?.find((b) => b.name === config.branch)?.commit.message;
+
+	const add_preset = (name: DefaultConfig) => {
+		setConfig("tags", (prev) => [...prev, { name, match: [...DEFAULT_CONFIGS[name]] }]);
+	};
+
 	return (
-		<IslandBoundary component="ConfigEditor">
-			<TodoScannerConfigContent {...props} />
-		</IslandBoundary>
+		<Fieldset legend="scanning" description="todo comments → tasks">
+			<div class="stack">
+				<Show when={props.branches}>
+					{(branches) => (
+						<FormField label="branch" id="scan-branch" description={commit_message()}>
+							<Select
+								id="scan-branch"
+								value={config.branch ?? ""}
+								onChange={(e) => {
+									setConfig("branch", e.currentTarget.value);
+								}}
+							>
+								<For each={branches()}>
+									{(branch) => (
+										<option value={branch.name} selected={branch.name === config.branch}>
+											{branch.name}
+										</option>
+									)}
+								</For>
+							</Select>
+						</FormField>
+					)}
+				</Show>
+
+				<datalist id="scan-tag-options">
+					<For each={props.user_tags}>{(tag) => <option value={tag.title}>{tag.title}</option>}</For>
+				</datalist>
+
+				<FormField label="match tags" description="each tag turns comments matching its patterns into tasks">
+					<div class="stack stack-sm">
+						<Index each={config.tags}>
+							{(tag, index) => (
+								<div class="scan-tag-row" data-testid="scan-tag-row">
+									<Input
+										aria-label="tag name"
+										placeholder="tag name"
+										list="scan-tag-options"
+										value={tag().name}
+										onInput={(e) => {
+											setConfig("tags", index, "name", e.currentTarget.value);
+										}}
+									/>
+									<ChipInput
+										aria-label={`patterns for ${tag().name || "this tag"}`}
+										value={tag().match}
+										onChange={(match) => {
+											setConfig("tags", index, "match", match);
+										}}
+										placeholder="add a pattern, e.g. // TODO:"
+									/>
+									<Button
+										variant="ghost"
+										size="sm"
+										icon
+										label={`remove ${tag().name || "tag"}`}
+										onClick={() => {
+											setConfig("tags", (prev) => prev.filter((_, i) => i !== index));
+										}}
+									>
+										<X size={16} />
+									</Button>
+								</div>
+							)}
+						</Index>
+						<div class="cluster">
+							<Button
+								variant="secondary"
+								size="sm"
+								onClick={() => {
+									setConfig("tags", (prev) => [...prev, { name: "", match: [] }]);
+								}}
+							>
+								<Plus size={16} /> add tag
+							</Button>
+							<Show when={remaining_presets().length > 0}>
+								<Show
+									when={presets_open()}
+									fallback={
+										<Button variant="ghost" size="sm" onClick={() => setPresetsOpen(true)}>
+											presets…
+										</Button>
+									}
+								>
+									<For each={remaining_presets()}>
+										{(name) => (
+											<Button
+												variant="ghost"
+												size="sm"
+												title={`add the boilerplate patterns for ${name}`}
+												onClick={() => {
+													add_preset(name);
+												}}
+											>
+												+ {name}
+											</Button>
+										)}
+									</For>
+								</Show>
+							</Show>
+						</div>
+					</div>
+				</FormField>
+
+				<Show when={props.scanning.error()}>
+					{(message) => (
+						<Banner tone="error" size="compact">
+							{message()}
+						</Banner>
+					)}
+				</Show>
+
+				<FormField label="ignore paths" id="scan-ignore" description="globs the scanner skips, e.g. node_modules/**">
+					<ChipInput
+						id="scan-ignore"
+						value={config.ignore}
+						onChange={(ignore) => {
+							setConfig("ignore", ignore);
+						}}
+						placeholder="add a path…"
+					/>
+				</FormField>
+
+				<Show when={props.scan}>
+					{(scan) => (
+						<>
+							<Show when={scan().message}>
+								{(message) => (
+									<Banner tone={scan().failed ? "error" : "info"} size="compact">
+										{message()}
+									</Banner>
+								)}
+							</Show>
+							<div class="row row-end">
+								<Button variant="secondary" id="scan-repo" loading={scan().busy} onClick={scan().run}>
+									scan repository
+								</Button>
+							</div>
+						</>
+					)}
+				</Show>
+			</div>
+		</Fieldset>
 	);
 }

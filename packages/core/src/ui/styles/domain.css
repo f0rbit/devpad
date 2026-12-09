@@ -162,3 +162,18 @@
 .stage-track-attention {
 	--accent: var(--warning-fg);
 }
+
+/* Forms: a FormField grid inside a Fieldset, and the row that holds a form's buttons */
+.form-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+	gap: var(--space-md);
+}
+
+.form-grid-wide {
+	grid-column: 1 / -1;
+}
+
+.form-actions {
+	flex-wrap: wrap;
+}
