@@ -669,40 +669,6 @@ button.outline-row {
 	}
 }
 
-/* Shared small chip, still used by the review and waiting-on-you surfaces.
-   Outline rows use library Badges and carry only the variant hook classes. */
-.outline-chip {
-	display: inline-flex;
-	align-items: center;
-	gap: 2px;
-	font-size: 10.5px;
-	font-family: var(--font-mono);
-	letter-spacing: 0.01em;
-	border-radius: var(--radius-full);
-	padding: 1px 7px;
-	white-space: nowrap;
-	border: 1px solid var(--border);
-	color: var(--fg-faint);
-	background: var(--bg-alt);
-}
-
-.outline-chip svg {
-	width: 10px;
-	height: 10px;
-}
-
-.outline-chip.outline-chip-blocked {
-	color: var(--error-fg);
-	border-color: transparent;
-	background: var(--error-bg);
-}
-
-.outline-chip.outline-chip-ready {
-	color: var(--success-fg);
-	border-color: transparent;
-	background: var(--success-bg);
-}
-
 .outline-reopen {
 	display: inline-flex;
 	align-items: center;
@@ -1713,10 +1679,8 @@ button.outline-row {
 	gap: 4px;
 }
 
-/* Craft fast-follow #13a — `.checkpoint-card` is a column flex container;
-   without `align-self`, a bare `.outline-chip` (an inline `<span>` that
-   still becomes a full-stretch flex item) reads as a full-width banner
-   instead of a chip. */
+/* `.checkpoint-card` is a column flex container; without `align-self` the
+   classification Badge stretches to a full-width banner instead of a chip. */
 .checkpoint-card [data-testid="interface-classification-chip"] {
 	align-self: flex-start;
 }

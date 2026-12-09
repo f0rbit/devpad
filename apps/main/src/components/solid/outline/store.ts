@@ -175,7 +175,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 		if (task.progress === "UNSTARTED") {
 			await withPending(id, () => api.startTask(id, input.ownerId)).then((result) => {
 				if (!result.ok) {
-					toast(`Couldn't start "${task.title}": ${result.error.message}`, "error");
+					toast(`couldn't start "${task.title}": ${result.error.message}`, "error");
 					return;
 				}
 				setTasks(id, "progress", "IN_PROGRESS");
@@ -193,7 +193,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 					toast(`"${task.title}" changed elsewhere — reloaded`, "error");
 					return;
 				}
-				toast(`Couldn't complete "${task.title}": ${result.error.message}`, "error");
+				toast(`couldn't complete "${task.title}": ${result.error.message}`, "error");
 				return;
 			}
 
@@ -244,7 +244,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 		if (!task || pending().has(id)) return;
 		const result = await withPending(id, () => api.reopenTask(id));
 		if (!result.ok) {
-			toast(`Couldn't reopen "${task.title}": ${result.error.message}`, "error");
+			toast(`couldn't reopen "${task.title}": ${result.error.message}`, "error");
 			return;
 		}
 		setTasks(id, result.value.reopened);
@@ -259,7 +259,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 		if (!trimmed || trimmed === tasks[id]?.title) return;
 		const result = await api.renameTask(id, trimmed, input.ownerId);
 		if (!result.ok) {
-			toast(`Rename failed: ${result.error.message}`, "error");
+			toast(`rename failed: ${result.error.message}`, "error");
 			return;
 		}
 		setTasks(id, result.value.task);
@@ -278,7 +278,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			rank,
 		});
 		if (!result.ok) {
-			toast(`Couldn't add "${trimmed}": ${result.error.message}`, "error");
+			toast(`couldn't add "${trimmed}": ${result.error.message}`, "error");
 			return;
 		}
 		setTasks(result.value.task.id, result.value.task);
@@ -315,7 +315,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 				toast(`"${task.title}" changed elsewhere — reloaded`, "error");
 				return;
 			}
-			toast(`Couldn't reparent "${task.title}": ${result.error.message}`, "error");
+			toast(`couldn't reparent "${task.title}": ${result.error.message}`, "error");
 			return;
 		}
 		setTasks(id, "parent_id", newParentId);
@@ -340,7 +340,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 
 		const result = await api.reorderTask(id, newRank, input.ownerId);
 		if (!result.ok) {
-			toast(`Couldn't reorder "${task.title}": ${result.error.message}`, "error");
+			toast(`couldn't reorder "${task.title}": ${result.error.message}`, "error");
 			return;
 		}
 		setTasks(id, result.value.task);

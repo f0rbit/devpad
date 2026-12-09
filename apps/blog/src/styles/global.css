@@ -563,3 +563,24 @@ header {
 	flex-direction: column;
 	gap: 1rem;
 }
+
+/* Raw form fields the blog still renders (post editor metadata, token form).
+   The shared element-selector form CSS was deleted from core; this scoped
+   fallback keeps them styled until phase 5 moves them onto the library
+   Input/Select. */
+.post-editor__field :is(input, select),
+.form-row input[type="text"] {
+	font-family: inherit;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--bg-alt);
+	color: var(--fg);
+	padding: 2px 2px 2px 5px;
+	font-size: smaller;
+}
+
+.post-editor__field :is(input, select):focus,
+.form-row input[type="text"]:focus {
+	outline: none;
+	border-color: var(--focus);
+}

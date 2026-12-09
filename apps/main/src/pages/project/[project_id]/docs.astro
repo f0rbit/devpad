@@ -22,7 +22,7 @@ const specification = project.specification ?? "";
 const specification_html = specification.trim() === "" ? "" : await render_specification(specification);
 ---
 
-<PageLayout title={`Docs - ${project_id}`}>
+<PageLayout title={`docs - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
 		<div class="stack stack-lg project-docs">
 			<SpecificationEditor

@@ -41,7 +41,7 @@ const inject_test_user = async (context: BrowserContext) => {
  * this rather than an arbitrary fixed settle-wait.
  */
 const quickAdd = async (page: Page, title: string) => {
-	const placeholder = page.getByPlaceholder("New task title…");
+	const placeholder = page.getByPlaceholder("new task title…");
 	const addButton = page.getByRole("button", { name: /add child/i });
 	await addButton.click();
 	let opened = false;

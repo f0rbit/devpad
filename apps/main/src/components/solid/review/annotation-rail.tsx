@@ -1,7 +1,7 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PullDocResponse } from "@devpad/api";
 import type { Signoff, ThreadMarker } from "@devpad/schema";
-import { Button } from "@f0rbit/ui";
+import { Badge, Button, Textarea } from "@f0rbit/ui";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { anchorFromRange } from "@/utils/dom-text-range";
@@ -151,7 +151,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 				</Show>
 				<Show when={replyingTo() === thread.id}>
 					<div class="thread-reply-box">
-						<textarea
+						<Textarea
 							value={replyBody(thread.id)}
 							onInput={(e) => {
 								setReplyBody(thread.id, e.currentTarget.value);
@@ -165,7 +165,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 								run_task(sendReply(thread.id), { component: "annotation-rail", action: "reply" });
 							}}
 						>
-							Send
+							send
 						</Button>
 					</div>
 				</Show>
@@ -291,9 +291,9 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 								.join(", ")}
 						</p>
 					</Show>
-					<textarea
+					<Textarea
 						class="verdict-reason"
-						placeholder="Reason (optional)"
+						placeholder="reason (optional)"
 						value={verdictReason()}
 						onInput={(e) => {
 							setVerdictReason(e.currentTarget.value);
@@ -308,7 +308,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 								run_task(decide("approved"), { component: "annotation-rail", action: "decide" });
 							}}
 						>
-							Approve
+							approve
 						</Button>
 						<Button
 							variant="ghost"
@@ -318,7 +318,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 								run_task(decide("changes_requested"), { component: "annotation-rail", action: "decide" });
 							}}
 						>
-							Request changes
+							request changes
 						</Button>
 					</div>
 				</div>
@@ -332,7 +332,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 						captureSelection();
 					}}
 				>
-					+ New thread from selection
+					+ new thread from selection
 				</Button>
 				<Show when={selectionHint()}>
 					<p class="text-xs text-faint">{selectionHint()}</p>
@@ -350,8 +350,8 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 					return (
 						<div class="thread-composer" data-testid="thread-composer">
 							<p class="thread-quote">"{anchor().quote}"</p>
-							<textarea
-								placeholder="Add a note…"
+							<Textarea
+								placeholder="add a note…"
 								value={composerBody()}
 								ref={bodyRef}
 								onKeyDown={(e) => {
@@ -369,7 +369,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 										setComposerBlocking(e.currentTarget.checked);
 									}}
 								/>
-								Blocking
+								blocking
 							</label>
 							<div class="thread-composer-actions">
 								<Button
@@ -380,7 +380,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 										run_task(saveThread(), { component: "annotation-rail", action: "save-thread" });
 									}}
 								>
-									Save
+									save
 								</Button>
 								<Button
 									variant="secondary"
@@ -388,7 +388,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 										setPendingAnchor(null);
 									}}
 								>
-									Cancel
+									cancel
 								</Button>
 							</div>
 						</div>
@@ -418,9 +418,11 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 								"{thread.anchor.quote}"
 							</p>
 							<div class="thread-meta">
-								<span class="outline-chip">{STATUS_LABEL[thread.status]}</span>
+								<Badge size="sm">{STATUS_LABEL[thread.status]}</Badge>
 								<Show when={thread.blocking}>
-									<span class="outline-chip outline-chip-blocked">blocking</span>
+									<Badge size="sm" variant="error">
+										blocking
+									</Badge>
 								</Show>
 							</div>
 							<For each={thread.entries}>
@@ -438,7 +440,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 
 			<Show when={props.pulled.orphaned.length > 0}>
 				<div class="thread-list thread-list-orphaned" data-testid="orphaned-thread-list">
-					<h5>Orphaned threads</h5>
+					<h5>orphaned threads</h5>
 					<p class="text-xs text-faint">
 						The anchored text couldn't be found in the current content — kept here so nothing is lost.
 					</p>
@@ -452,9 +454,11 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 							>
 								<p class="thread-quote">"{thread.anchor.quote}"</p>
 								<div class="thread-meta">
-									<span class="outline-chip">{STATUS_LABEL[thread.status]}</span>
+									<Badge size="sm">{STATUS_LABEL[thread.status]}</Badge>
 									<Show when={thread.blocking}>
-										<span class="outline-chip outline-chip-blocked">blocking</span>
+										<Badge size="sm" variant="error">
+											blocking
+										</Badge>
 									</Show>
 								</div>
 								<For each={thread.entries}>

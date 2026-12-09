@@ -37,13 +37,23 @@ const inject_test_user = async (context: any) => {
 
 const create_project = async (page: any, projectId: string) => {
 	await page.goto("/project/create");
+	// The form is a `client:load` island: fields filled before hydration are reset and the
+	// first click can land before its handler is attached.
+	await page.waitForLoadState("networkidle");
 	await page.fill("#project_id", projectId);
 	await page.fill("#name", `Pulse Test ${projectId}`);
 	await page.fill("#description", "Pulse e2e fixture project");
 	await page.selectOption("#status", "development");
 	await page.selectOption("#visibility", "private");
 	await page.click("#submit");
-	await page.waitForURL(`/project/${projectId}`);
+	const navigated = await page.waitForURL(`/project/${projectId}`, { timeout: 5_000 }).then(
+		() => true,
+		() => false,
+	);
+	if (!navigated) {
+		await page.click("#submit");
+		await page.waitForURL(`/project/${projectId}`);
+	}
 };
 
 test.describe("Pulse dashboard", () => {

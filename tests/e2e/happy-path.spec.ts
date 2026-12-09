@@ -1,192 +1,131 @@
-import { expect, test } from "@playwright/test";
+import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import { E2E_SESSION_ID } from "./fixtures/outline-ids";
 
-test.describe("Happy Path Workflow", () => {
-	test("complete workflow: create project, tasks, milestone, goals, and assignments", async ({ page, context }) => {
-		// Add X-Test-User header only to same-origin requests using context route
-		// This avoids issues with page.route intercepting navigations
-		await context.route(
-			() => true,
-			async (route) => {
-				await route.continue({
-					headers: {
-						...route.request().headers(),
-						"X-Test-User": "true",
-					},
-				});
-			},
+/**
+ * The core devpad loop against today's UI: create a project (the save error
+ * Banner first), add tasks, add a milestone and a goal (creating either lands
+ * on the outline at `?view=list`, where `/goals` redirects; milestones and
+ * goals show in its milestone lens, `m`), then read it back in the history.
+ */
+
+const inject_test_user = async (context: BrowserContext) => {
+	await context.route(
+		() => true,
+		async (route) => {
+			await route.continue({ headers: { ...route.request().headers(), "X-Test-User": "true" } });
+		},
+	);
+	// The worker validates the session cookie on browser API calls (project create).
+	await context.addCookies([{ name: "auth_session", value: E2E_SESSION_ID, domain: "localhost", path: "/" }]);
+};
+
+/** The first click on a `client:load` island can land before hydration (AGENTS.md): click, check, click once more. */
+const click_until = async (target: ReturnType<Page["locator"]>, check: () => Promise<void>) => {
+	await target.click();
+	const settled = await check().then(
+		() => true,
+		() => false,
+	);
+	if (settled) return;
+	await target.click();
+	await check();
+};
+
+/** Opens the outline's milestone lens (`m`) — the outline container must hold focus first. */
+const open_milestone_lens = async (page: Page) => {
+	const lens = page.getByTestId("lens-overlay");
+	await page.getByTestId("outline").focus();
+	await page.keyboard.press("m");
+	const open = await lens.waitFor({ state: "visible", timeout: 3_000 }).then(
+		() => true,
+		() => false,
+	);
+	if (open) return;
+	await page.getByTestId("outline").focus();
+	await page.keyboard.press("m");
+	await expect(lens).toBeVisible({ timeout: 5_000 });
+};
+
+/** Forms are `client:load` islands or inline scripts: fill only once the page has settled, or hydration resets the fields. */
+const open_form = async (page: Page, url: string) => {
+	await page.goto(url);
+	await page.waitForLoadState("networkidle");
+};
+
+const create_task = async (page: Page, title: string, project_name: string) => {
+	await open_form(page, "/todo/new");
+	await page.fill("#title", title);
+	await page.fill("#summary", `${title} summary`);
+	await page.fill("#description", `${title} description`);
+	await page.selectOption("#project-selector", { label: project_name });
+	await page.selectOption("#progress", "UNSTARTED");
+	await click_until(page.locator("#save-button"), () => page.waitForURL(/\/todo\/(?!new$)[^/]+$/, { timeout: 5_000 }));
+	await page.waitForLoadState("networkidle");
+};
+
+test.describe("happy path", () => {
+	test("project → tasks → milestone and goal → history", async ({ page, context }) => {
+		await inject_test_user(context);
+
+		const project_id = `test-project-${String(Date.now())}`;
+		const project_name = `Test Project ${project_id.slice(-6)}`;
+		const list_url = new RegExp(`/project/${project_id}\\?view=list$`);
+
+		// 1. Create the project; saving without an id shows the error Banner.
+		await open_form(page, "/project/create");
+		await click_until(page.locator("#submit"), () =>
+			expect(page.getByTestId("project-settings-error")).toBeVisible({ timeout: 3_000 }),
 		);
-		// The worker validates the session cookie on browser API calls (project create).
-		await context.addCookies([{ name: "auth_session", value: E2E_SESSION_ID, domain: "localhost", path: "/" }]);
+		await expect(page.getByTestId("project-settings-error")).toContainText("a project needs an id");
 
-		// Add page error listener
-		page.on("pageerror", (error) => {
-			console.error("Page error:", error.message);
-		});
-
-		// Add console listener for debugging
-		page.on("console", (msg) => {
-			if (msg.type() === "error") {
-				console.error("Browser console error:", msg.text());
-			}
-		});
-
-		// Add response listener to catch failed requests
-		page.on("response", (response) => {
-			if (!response.ok() && !response.url().includes("_astro")) {
-				console.error(`Failed request: ${response.status()} ${response.url()}`);
-			}
-		});
-		// Generate unique IDs to avoid conflicts
-		const timestamp = Date.now();
-		const projectId = `test-project-${timestamp}`;
-
-		// 1. Navigate to project creation page
-		await page.goto("/project/create");
-		await expect(page).toHaveURL("/project/create");
-
-		// 2. Create a project named "test-project" with description and "development" status
-		await page.fill("#project_id", projectId);
-		await page.fill("#name", "Test Project");
+		await page.fill("#project_id", project_id);
+		await page.fill("#name", project_name);
 		await page.fill("#description", "A test project for E2E testing");
 		await page.selectOption("#status", "development");
 		await page.selectOption("#visibility", "private");
 		await page.click("#submit");
-
-		// Wait for navigation to the project page
-		await page.waitForURL(`/project/${projectId}`);
-		await expect(page).toHaveURL(`/project/${projectId}`);
-
-		// 3. Create first task
-		await page.goto("/todo/new");
-		await page.fill("#title", "Test Task 1");
-		await page.fill("#summary", "First test task");
-		await page.fill("#description", "This is the first test task for the project");
-
-		// Select the project using the project selector (by text content since we use database IDs as values now)
-		await page.selectOption("#project-selector", { label: "Test Project" });
-
-		// Progress is in the main editor, priority is in More Options (which we'll skip)
-		await page.selectOption("#progress", "UNSTARTED");
-		await page.click("#save-button");
-
-		// Wait for redirect to task page - be more specific about what we're waiting for
-		try {
-			await page.waitForURL(/\/todo\/.+/, { timeout: 10000 });
-			console.log("First task created, redirected to:", page.url());
-		} catch (error) {
-			console.error("Failed to redirect after first task creation. Current URL:", page.url());
-			console.error("Page content:", await page.content().then((html) => html.substring(0, 500)));
-			throw error;
-		}
-
-		// Ensure the page is fully loaded before continuing
-		await page.waitForLoadState("networkidle", { timeout: 15000 });
-
-		// 4. Create second task - try with different navigation strategies
-		console.log("Navigating to create second task...");
-		try {
-			// First try: normal navigation
-			await page.goto("/todo/new", { waitUntil: "domcontentloaded", timeout: 10000 });
-		} catch (navError) {
-			console.error("Navigation to /todo/new failed:", navError);
-			console.error("Current URL before retry:", page.url());
-
-			// Retry with a click on a link if available
-			const newTaskLink = page.locator('a[href="/todo/new"]').first();
-			if (await newTaskLink.isVisible({ timeout: 1000 }).catch(() => false)) {
-				console.log("Trying to click on 'New Task' link instead");
-				await newTaskLink.click();
-			} else {
-				// Last resort: force navigation
-				console.log("Forcing navigation to /todo/new");
-				await page.evaluate(() => {
-					window.location.href = "/todo/new";
-				});
-				await page.waitForURL("/todo/new", { timeout: 10000 });
-			}
-		}
-		await page.fill("#title", "Test Task 2");
-		await page.fill("#summary", "Second test task");
-		await page.fill("#description", "This is the second test task for the project");
-
-		// Select the project using the project selector (by text content since we use database IDs as values now)
-		await page.selectOption("#project-selector", { label: "Test Project" });
-
-		// Progress is in the main editor, priority is in More Options (which we'll skip)
-		await page.selectOption("#progress", "UNSTARTED");
-		await page.click("#save-button");
-
-		// Wait for redirect to task page
-		await page.waitForURL(/\/todo\/.+/);
-
-		// Wait for page to fully settle before navigating
+		await page.waitForURL(`/project/${project_id}`);
 		await page.waitForLoadState("networkidle");
 
-		// 5. Create a milestone
-		await page.goto(`/project/${projectId}/milestone/new`, { timeout: 15000, waitUntil: "domcontentloaded" });
+		// 2. Two tasks in the project.
+		await create_task(page, "Test Task 1", project_name);
+		await create_task(page, "Test Task 2", project_name);
+
+		// 3. A milestone; creating it lands on the outline, which lists the tasks.
+		await open_form(page, `/project/${project_id}/milestone/new`);
 		await page.fill("#name", "Test Milestone");
 		await page.fill("#description", "A test milestone for the project");
 		await page.fill("#target-version", "v1.0.0");
-		await page.click("#submit-milestone");
+		await click_until(page.locator("#submit-milestone"), () => page.waitForURL(list_url, { timeout: 5_000 }));
+		await page.waitForLoadState("networkidle");
 
-		// Wait for redirect to goals page
-		await page.waitForURL(`/project/${projectId}/goals`);
+		const rows = page.getByTestId("outline").locator(".outline-row[data-task-id]");
+		await expect(rows.filter({ hasText: "Test Task 1" })).toBeVisible({ timeout: 10_000 });
+		await expect(rows.filter({ hasText: "Test Task 2" })).toBeVisible();
 
-		// Navigate to goals page to get milestone information
-		await page.goto(`/project/${projectId}/goals`);
+		await open_milestone_lens(page);
+		const milestone_card = page.getByTestId("lens-milestone-card").filter({ hasText: "Test Milestone" });
+		await expect(milestone_card).toBeVisible();
+		const milestone_id = await milestone_card.getAttribute("data-task-id");
+		expect(milestone_id).toBeTruthy();
 
-		// Wait for the milestone to appear on the page (now using h5 instead of h4)
-		await page.waitForSelector('h5:has-text("Test Milestone")', { timeout: 10000 });
-
-		// Click on the "Edit" button for the milestone to navigate to its page
-		// The edit button is within the timeline item (now using generic classes)
-		const milestoneItem = page
-			.locator(".history-timeline-item")
-			.filter({ has: page.locator('h5:has-text("Test Milestone")') });
-		// locate button with title = "Edit milestone"
-		await milestoneItem.getByTitle("Edit milestone").click();
-
-		// Now we're on the milestone edit page, extract the ID from the URL
-		await page.waitForURL(/\/milestone\/.+$/);
-		const currentUrl = page.url();
-		const milestoneId = currentUrl.split("/milestone/")[1];
-
-		// 6. Create first goal
-		await page.goto(`/project/${projectId}/milestone/${milestoneId}/goal/new`);
+		// 4. A goal under the milestone, listed in its lens card.
+		await open_form(page, `/project/${project_id}/milestone/${milestone_id ?? ""}/goal/new`);
 		await page.fill("#name", "Test Goal 1");
 		await page.fill("#description", "First goal for the milestone");
-		await page.click("#submit-goal");
+		await click_until(page.locator("#submit-goal"), () => page.waitForURL(list_url, { timeout: 5_000 }));
+		await page.waitForLoadState("networkidle");
 
-		// Wait for redirect to goals page
-		await page.waitForURL(`/project/${projectId}/goals`);
+		await open_milestone_lens(page);
+		const card = page.locator(`[data-testid="lens-milestone-card"][data-task-id="${milestone_id ?? ""}"]`);
+		await card.locator(".lens-milestone-expand").click();
+		await expect(card.locator(".lens-milestone-child", { hasText: "Test Goal 1" })).toBeVisible();
 
-		// 7. Create second goal
-		await page.goto(`/project/${projectId}/milestone/${milestoneId}/goal/new`);
-		await page.fill("#name", "Test Goal 2");
-		await page.fill("#description", "Second goal for the milestone");
-		await page.click("#submit-goal");
-
-		// Wait for redirect to goals page
-		await page.waitForURL(`/project/${projectId}/goals`);
-
-		// Note: Goal assignment would require waiting for the async loading of goals
-		// which is complex in the current UI. For now, we'll skip this part.
-		// The main workflow (project, tasks, milestone, goals) has been tested.
-
-		// 8. Verify everything was created correctly
-		// Navigate to project tasks page
-		await page.goto(`/project/${projectId}/tasks`);
-		// Wait for the page to load
-		await page.waitForTimeout(2000);
-		// Check that we're on the tasks page (basic verification)
-		await expect(page).toHaveURL(new RegExp(`/project/${projectId}/tasks`));
-
-		// Navigate to goals page to verify milestone and goals
-		await page.goto(`/project/${projectId}/goals`);
-		// Wait for the page to load
-		await page.waitForTimeout(2000);
-		// Verify the milestone exists by checking for the heading (now h5)
-		await expect(page.locator('h5:has-text("Test Milestone")')).toBeVisible();
+		// 5. The project's history records the work.
+		await page.goto(`/project/${project_id}/history`);
+		const history = page.getByTestId("history-timeline");
+		await expect(history).toBeVisible();
+		await expect(history).toContainText("Test Task 1");
+		await expect(history).toContainText("Test Task 2");
 	});
 });

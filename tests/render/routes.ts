@@ -303,6 +303,16 @@ export const NO_GITHUB_SESSION_COOKIE = `${SESSION_COOKIE_NAME}=${NO_GITHUB_SESS
 const SESSION_EXPIRES_AT = 4_070_908_800; // 2099-01-01T00:00:00Z
 const GITHUB_API = "https://api.github.com";
 
+/** The one repo the crawl user's GitHub account lists: `/project/create`'s importer has something to import. */
+export const IMPORT_REPO = {
+	id: 424_242,
+	name: "render-crawl-import",
+	full_name: "render-crawl-gh/render-crawl-import",
+	description: "A repo the census imports on the create page.",
+	html_url: "https://github.com/render-crawl-gh/render-crawl-import",
+	private: true,
+} as const;
+
 /** The unified Worker dispatches on the host prefix: `blog.*` / `media.*` / anything else → main. */
 export const origin_for = (app: AppName, handle: WorkerdHandle): string => {
 	const url = new URL(handle.url);
@@ -343,7 +353,7 @@ export const PULSE_POPULATED_PROJECT_ID = E2E_OUTLINE_PROJECT_ID;
 /**
  * The main Worker's upstream calls: orchestrator calls are forwarded to the
  * booted orchestrator, pulse answers from the pulse fixture (populated for one
- * project, empty 204 otherwise), GitHub's repo list is empty; anything else is refused.
+ * project, empty 204 otherwise), GitHub's repo list holds `IMPORT_REPO`; anything else is refused.
  */
 const outbound_for =
 	(orchestrator_url: string) =>
@@ -352,7 +362,7 @@ const outbound_for =
 		if (url.origin === HARNESS_ORIGINS.pulse) return pulse_upstream(request, PULSE_POPULATED_PROJECT_ID);
 		const media_sync = media_github.handle(request);
 		if (media_sync !== null) return media_sync;
-		if (url.origin === GITHUB_API && url.pathname === "/user/repos") return Response.json([]);
+		if (url.origin === GITHUB_API && url.pathname === "/user/repos") return Response.json([IMPORT_REPO]);
 		if (url.origin !== HARNESS_ORIGINS.pipelines)
 			return Response.json({ error: "outbound fetch blocked by the render crawl" }, { status: 503 });
 		const body = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();

@@ -106,7 +106,9 @@ const detail = (action: HistoryAction, view: HistoryView): JSX.Element => {
 				</span>
 			);
 		}
+		case "CREATE_TASK":
 		case "UPDATE_TASK":
+		case "DELETE_TASK":
 			return view === "task" || !data?.title ? undefined : <span class="history-detail">{data.title}</span>;
 		case "CREATE_PROJECT":
 		case "UPDATE_PROJECT":
@@ -124,8 +126,6 @@ const detail = (action: HistoryAction, view: HistoryView): JSX.Element => {
 					<span>{data.to}</span>
 				</span>
 			) : undefined;
-		case "CREATE_TASK":
-		case "DELETE_TASK":
 		case "CREATE_TAG":
 		case "UPDATE_TAG":
 		case "DELETE_TAG":
@@ -142,6 +142,16 @@ const detail = (action: HistoryAction, view: HistoryView): JSX.Element => {
 	}
 };
 
+/**
+ * Stored descriptions are sentence case ("Created task"); timeline titles are
+ * lowercase chrome. Only a plain capitalised first word is lowered, so a
+ * proper noun such as "GitHub" keeps its casing.
+ */
+const chrome_case = (description: string): string => {
+	const first = description.split(" ", 1)[0] ?? "";
+	return /^[A-Z][a-z]*$/.test(first) ? description.charAt(0).toLowerCase() + description.slice(1) : description;
+};
+
 const to_item = (action: HistoryAction, view: HistoryView): TimelineItem => {
 	const Icon = ACTION_ICON[action.type];
 	return {
@@ -150,13 +160,13 @@ const to_item = (action: HistoryAction, view: HistoryView): TimelineItem => {
 		title:
 			action.channel === "api" ? (
 				<span class="row row-sm">
-					<span>{action.description}</span>
+					<span>{chrome_case(action.description)}</span>
 					<span class="ai-provenance" title="AI action">
 						<Bot size={14} aria-hidden />
 					</span>
 				</span>
 			) : (
-				action.description
+				chrome_case(action.description)
 			),
 		meta: when(action),
 		description: detail(action, view),

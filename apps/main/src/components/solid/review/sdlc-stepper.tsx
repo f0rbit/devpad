@@ -1,7 +1,7 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { SdlcStage, Task } from "@devpad/schema";
 import { SDLC_STAGES } from "@devpad/schema/database";
-import { Button, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, Step, Stepper } from "@f0rbit/ui";
+import { Button, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, Step, Stepper, Textarea } from "@f0rbit/ui";
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 
@@ -31,12 +31,12 @@ export type SdlcStepperProps = {
 };
 
 const STAGE_LABEL: Record<SdlcStage, string> = {
-	ideate: "Ideate",
-	plan: "Plan",
-	build: "Build",
-	review: "Review",
-	deploy: "Deploy",
-	live: "Live",
+	ideate: "ideate",
+	plan: "plan",
+	build: "build",
+	review: "review",
+	deploy: "deploy",
+	live: "live",
 };
 
 /**
@@ -168,23 +168,23 @@ export default function SdlcStepper(props: SdlcStepperProps) {
 							setOverrideOpen(true);
 						}}
 					>
-						Override (audited)
+						override (audited)
 					</button>
 				</div>
 			</Show>
 
 			<Modal open={overrideOpen()} onClose={() => setOverrideOpen(false)}>
 				<ModalHeader>
-					<ModalTitle>Override stage gate</ModalTitle>
+					<ModalTitle>override stage gate</ModalTitle>
 				</ModalHeader>
 				<ModalBody>
 					<p class="text-sm text-faint">
 						This bypasses the missing checkpoint(s) above. The override is recorded on the task's history with your
 						reason.
 					</p>
-					<textarea
+					<Textarea
 						data-testid="sdlc-override-reason"
-						placeholder="Reason for overriding (required)"
+						placeholder="reason for overriding (required)"
 						value={overrideReason()}
 						ref={overrideReasonRef}
 						onInput={(e) => {
@@ -194,7 +194,7 @@ export default function SdlcStepper(props: SdlcStepperProps) {
 				</ModalBody>
 				<ModalFooter>
 					<Button variant="secondary" onClick={() => setOverrideOpen(false)}>
-						Cancel
+						cancel
 					</Button>
 					<Button
 						variant="primary"
@@ -207,7 +207,7 @@ export default function SdlcStepper(props: SdlcStepperProps) {
 							});
 						}}
 					>
-						Override & advance
+						override & advance
 					</Button>
 				</ModalFooter>
 			</Modal>

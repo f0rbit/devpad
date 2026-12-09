@@ -1,3 +1,4 @@
+import { TASK_PROGRESS } from "@devpad/core/ui";
 import type { Task } from "@devpad/schema";
 import { Avatar, Badge, type BadgeVariant, Tooltip } from "@f0rbit/ui";
 import Layers from "lucide-solid/icons/layers";
@@ -136,7 +137,9 @@ export function OutlineRow(props: OutlineRowProps) {
 							: "advance status (space)"
 				}
 				aria-label={
-					isChildful() ? `Zoom into ${task().title}` : `${task().title} — ${task().progress}, click to advance`
+					isChildful()
+						? `zoom into ${task().title}`
+						: `${task().title} — ${TASK_PROGRESS[task().progress].label}, click to advance`
 				}
 				onClick={onBulletClick}
 			>

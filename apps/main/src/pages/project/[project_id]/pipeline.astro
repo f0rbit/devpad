@@ -100,7 +100,7 @@ const tab_items = tabs.map(t => ({
 const tab_error = { runs: runs_error, grants: grants_error, templates: templates_error, dashboard: dashboard_error }[active_tab];
 ---
 
-<PageLayout title={`Pipeline - ${project_id}`}>
+<PageLayout title={`pipeline - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
 		<div class="stack stack-lg">
 			{!has_shell ? (

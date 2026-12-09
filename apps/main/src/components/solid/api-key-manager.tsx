@@ -241,7 +241,7 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 				</ModalHeader>
 				<ModalBody>
 					<p class="text-sm">
-						Delete <strong>{deleteTarget()?.name || "this key"}</strong>? Anything using it loses access straight away.
+						delete <strong>{deleteTarget()?.name || "this key"}</strong>? Anything using it loses access straight away.
 					</p>
 				</ModalBody>
 				<ModalFooter>

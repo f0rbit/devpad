@@ -37,7 +37,7 @@ const tag_map = new Map(user_tags.map(t => [t.id, t]));
 const current_tags = tags.map(tag_id => tag_map.get(tag_id)!) ?? [];
 ---
 
-<PageLayout title={`${task.task?.title ?? "New Task"} - devpad`}>
+<PageLayout title={`${task.task?.title ?? "new task"} - devpad`}>
 	<main>
 		<TaskEditor task={task} user_tags={user_tags} current_tags={current_tags.filter(Boolean)} history={task_history} user_id={user.id} project_map={project_map} client:load />
 	</main>

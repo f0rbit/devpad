@@ -49,7 +49,7 @@ export function ErrorDisplay(props: ErrorDisplayProps) {
 
 function LoadFailure(props: { prefix: string | undefined; message: string }) {
 	return (
-		<Banner tone="error" size="compact" title={props.prefix ?? "Failed to load"}>
+		<Banner tone="error" size="compact" title={props.prefix ?? "failed to load"}>
 			{props.message}
 		</Banner>
 	);

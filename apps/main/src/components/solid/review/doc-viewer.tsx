@@ -1,3 +1,4 @@
+import { StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { DocVersionInfo, PullDocResponse } from "@devpad/api";
 import { Badge, Button, Empty, SegmentedControl } from "@f0rbit/ui";
@@ -15,8 +16,6 @@ export type DocViewerProps = {
 	initial: PullDocResponse;
 	initialVersions: DocVersionInfo[];
 };
-
-const STATUS_VARIANT = { draft: "default", in_review: "warning", approved: "success" } as const;
 
 /**
  * Task B3.1/B3.2 — DocViewer: renders the corpus-stored, already-sanitized
@@ -149,8 +148,8 @@ export default function DocViewer(props: DocViewerProps) {
 			<div class="doc-viewer-header">
 				<div class="row row-sm doc-viewer-heading">
 					<h4 class="doc-viewer-title">{pulled().document.title}</h4>
-					<Badge variant={STATUS_VARIANT[pulled().document.status]}>{pulled().document.status}</Badge>
-					<span class="outline-chip">{pulled().document.kind}</span>
+					<StatusBadge kind="signoff" value={pulled().document.status} />
+					<Badge size="sm">{pulled().document.kind}</Badge>
 				</div>
 				<Show when={versions().length > 0}>
 					<div class="row row-sm doc-version-picker" data-testid="doc-version-picker">
@@ -170,7 +169,7 @@ export default function DocViewer(props: DocViewerProps) {
 									variant="ghost"
 									size="sm"
 									data-testid="doc-version-diff-link"
-									title={`Diff vs v${versionLabel(previous())}`}
+									title={`diff vs v${versionLabel(previous())}`}
 									onClick={() => {
 										const current = selectedVersion();
 										if (!current) return;
@@ -188,7 +187,7 @@ export default function DocViewer(props: DocViewerProps) {
 
 			<Show when={diffLoading() || diffData()}>
 				<div class="doc-diff-panel" data-testid="doc-diff-panel">
-					<Show when={!diffLoading()} fallback={<p class="text-sm text-faint">Loading diff…</p>}>
+					<Show when={!diffLoading()} fallback={<p class="text-sm text-faint">loading diff…</p>}>
 						<pre class="doc-diff-pre">
 							<For each={diffData()?.lines ?? []}>
 								{(line) => (
@@ -208,7 +207,7 @@ export default function DocViewer(props: DocViewerProps) {
 			<div class="doc-viewer-body">
 				<Show
 					when={pulled().document.head_version}
-					fallback={<Empty title="No content yet" description="This document hasn't been pushed to." />}
+					fallback={<Empty title="no content yet" description="This document hasn't been pushed to." />}
 				>
 					<iframe
 						ref={iframeRef}

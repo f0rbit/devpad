@@ -19,6 +19,7 @@ import { E2E_TASK_CHILD_2 } from "../e2e/fixtures/outline-ids";
 import {
 	type AppName,
 	canvas_context_name,
+	IMPORT_REPO,
 	NO_GITHUB_SESSION_COOKIE_VALUE,
 	PROJECT_HOME,
 	RUN_ROUTE,
@@ -68,6 +69,14 @@ const with_retry = async (action: () => Promise<void>, check: (timeout: number) 
 	await action();
 	await check(STATE_TIMEOUT_MS);
 };
+
+/** Resolves once the form field matched by `selector` holds `value` (an input's value is a property, not an attribute). */
+const expect_value = (page: Page, selector: string, value: string, timeout = STATE_TIMEOUT_MS): Promise<unknown> =>
+	page.waitForFunction(
+		([sel, expected]) => document.querySelector<HTMLInputElement | HTMLTextAreaElement>(sel)?.value === expected,
+		[selector, value] as const,
+		{ timeout },
+	);
 
 const tab_selected = (page: Page, prefix: string, tab: string): Promise<void> =>
 	// The testid sits on the tab's label span in some navs and on the link itself in others;
@@ -258,6 +267,31 @@ export const CENSUS_STATES: readonly CensusState[] = [
 		act: async (page) => {
 			await visible(page.getByTestId("waiting-card"));
 			await page.getByTestId("waiting-on-you").scrollIntoViewIfNeeded();
+		},
+	},
+	{
+		// Importing a repo fills the fields and locks the GitHub url; saving
+		// without an id shows the error Banner (no write reaches the API).
+		name: "github-import",
+		on: { app: "main", template: "/project/create" },
+		act: async (page) => {
+			const importer = page.locator("#project-importer");
+			await with_retry(
+				async () => {
+					await importer.fill(IMPORT_REPO.name);
+					await importer.dispatchEvent("change");
+				},
+				async (timeout) => {
+					await expect_value(page, "#name", IMPORT_REPO.name, timeout);
+				},
+			);
+			await expect_value(page, "#description", IMPORT_REPO.description);
+			await expect_value(page, "#github_url", IMPORT_REPO.html_url);
+			if (!(await page.locator("#github_url").isDisabled()))
+				throw new Error("#github_url is editable while a repo is imported");
+			await page.locator("#project_id").fill("");
+			await page.locator("#submit").click();
+			await visible(page.getByTestId("project-settings-error"));
 		},
 	},
 	{

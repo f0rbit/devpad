@@ -89,7 +89,7 @@ export default function MilestonesManager(props: Props) {
 			<Show
 				when={sortedMilestones().length > 0}
 				fallback={
-					<Empty title="No milestones yet" description="Create your first milestone to start tracking project goals." />
+					<Empty title="no milestones yet" description="Create your first milestone to start tracking project goals." />
 				}
 			>
 				<Stepper orientation="vertical">
@@ -116,7 +116,7 @@ export default function MilestonesManager(props: Props) {
 											<a
 												href={`/project/${props.projectSlug}/milestone/${milestone.id}`}
 												class="text-muted"
-												title="Edit milestone"
+												title="edit milestone"
 												style={{ "flex-shrink": "0", "text-decoration": "none" }}
 											>
 												<Edit size={16} />

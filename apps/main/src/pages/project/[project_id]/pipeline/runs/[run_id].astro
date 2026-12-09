@@ -137,7 +137,7 @@ const show_stages =
 	rollout_read !== null && (!rollout_read.ok || (run !== null && stages_for_run(run, rollout_read.value).stages.length > 0));
 ---
 
-<PageLayout title={`Run ${run_id} - ${project_id}`}>
+<PageLayout title={`run ${run_id} - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
 		<div class="stack stack-lg run-detail">
 			{run === null ? (

@@ -111,7 +111,7 @@ function OutlineContent(props: OutlineProps) {
 	const navigateTo = async (nodeId: string | null, selectAfter: string | null = null) => {
 		const data = await loadOutline(getBrowserClient(), props.project.id, nodeId);
 		if (!data) {
-			store.toast("Couldn't load that node", "error");
+			store.toast("couldn't load that node", "error");
 			return;
 		}
 		store.resetView(data, selectAfter);
@@ -318,7 +318,7 @@ function OutlineContent(props: OutlineProps) {
 							<Input
 								autofocus
 								value={quickAdd()}
-								placeholder="New task title…"
+								placeholder="new task title…"
 								onInput={(e) => setQuickAdd(e.currentTarget.value)}
 								onKeyDown={(e) => {
 									e.stopPropagation();

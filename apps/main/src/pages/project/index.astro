@@ -34,7 +34,6 @@ if (user) {
 	}
 
 	// Fetch pipeline status for all projects
-	const project_ids = projects.map(p => p.id);
 	const pkgs_result = await client.pipelines.packages.list();
 	if (pkgs_result.ok) {
 		// Build map of project_id -> package for quick lookup

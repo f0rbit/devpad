@@ -2,9 +2,10 @@ import { getBrowserClient } from "@devpad/core/ui/client";
 import type { TaskWithDetails } from "@devpad/schema";
 import Loader from "lucide-solid/icons/loader";
 import Plus from "lucide-solid/icons/plus";
-import { createSignal, Show } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { track } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
+import { PRIORITY_OPTIONS } from "@/utils/task-status";
 
 type Props = {
 	project_id: string;
@@ -59,7 +60,7 @@ export function TaskQuickAdd({ project_id, user_id, onCreated }: Props) {
 				type="text"
 				class="input"
 				style={{ flex: 1 }}
-				placeholder="Add task..."
+				placeholder="add task…"
 				value={title()}
 				onInput={(e) => setTitle(e.target.value)}
 				onKeyDown={handleKeyDown}
@@ -72,9 +73,7 @@ export function TaskQuickAdd({ project_id, user_id, onCreated }: Props) {
 				onChange={(e) => setPriority(e.target.value as "LOW" | "MEDIUM" | "HIGH")}
 				disabled={loading()}
 			>
-				<option value="LOW">LOW</option>
-				<option value="MEDIUM">MEDIUM</option>
-				<option value="HIGH">HIGH</option>
+				<For each={PRIORITY_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
 			</select>
 			<button
 				type="button"
