@@ -77,7 +77,7 @@ export default function MilestoneLens(props: MilestoneLensProps) {
 		blocks().some((e) => e.src_id === from_id && e.dst_id === to_id);
 
 	return (
-		<LensShell title="milestones" onClose={props.onClose}>
+		<LensShell title="milestones" size="content" onClose={props.onClose}>
 			<div class="lens-milestones">
 				<Show when={!loading()} fallback={<p class="lens-graph-status">loading milestones…</p>}>
 					<Show when={rows().length > 0} fallback={<p class="lens-graph-status">no milestones yet</p>}>

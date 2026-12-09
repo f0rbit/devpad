@@ -8,6 +8,7 @@ import { ProjectCardGrid } from "../../components/solid/project-card-grid";
 import type { PipelineStatus, TaskCounts } from "@/components/solid/project-card";
 import { StatusBadge } from "@devpad/core/ui";
 import { WelcomeBanner } from "@/components/solid/welcome-banner";
+import { needs_human_count } from "@/utils/pipeline-needs-human";
 
 const user = Astro.locals.user;
 
@@ -22,7 +23,7 @@ if (user) {
 	projects = result.value;
 
 	// Task progress per project, for each card's ring. A failed read degrades to "no tasks", never a broken page.
-	const tasks_result = await client.tasks.list();
+	const [tasks_result, pkgs_result] = await Promise.all([client.tasks.list(), client.pipelines.packages.list()]);
 	if (tasks_result.ok) {
 		for (const { task } of tasks_result.value) {
 			if (!task.project_id) continue;
@@ -33,40 +34,32 @@ if (user) {
 		}
 	}
 
-	// Fetch pipeline status for all projects
-	const pkgs_result = await client.pipelines.packages.list();
+	// Pipeline line per project: the latest run, and the count of runs needing a human, from the same
+	// helper as the pipeline tab badge. All projects are fetched in parallel.
 	if (pkgs_result.ok) {
-		// Build map of project_id -> package for quick lookup
 		const pkg_by_project_id = new Map(
 			pkgs_result.value
 				.filter(pkg => pkg.project_id !== null)
 				.map(pkg => [pkg.project_id!, pkg])
 		);
-
-		// For each project with a package, fetch its latest run and build status
-		for (const project of projects) {
-			const pkg = pkg_by_project_id.get(project.id);
-			if (!pkg) continue;
-
-			// Fetch latest run for this package
-			const runs_result = await client.pipelines.list({ package_id: pkg.id, limit: 1 });
-			const latest_run = runs_result.ok ? runs_result.value[0] : null;
-
-			// Fetch all pending approvals for this package to count them.
-			// Pending = no decision yet (`granted_at` null) — NOT
-			// `granted_by` null, which also matches auto-approved grants.
-			const grants_result = await client.pipelines.grants.list(pkg.id);
-			const pending_count = grants_result.ok
-				? grants_result.value.filter(g => g.granted_at === null).length
-				: 0;
-
-			pipeline_status_map.set(project.id, {
-				package_id: pkg.id,
-				package_name: pkg.name,
-				latest_run,
-				pending_approval_count: pending_count,
-			});
-		}
+		const statuses = await Promise.all(
+			projects.map(async (project) => {
+				const pkg = pkg_by_project_id.get(project.id);
+				if (!pkg) return null;
+				const [runs_result, needs_human] = await Promise.all([
+					client.pipelines.list({ package_id: pkg.id, limit: 1 }),
+					needs_human_count(client, pkg.id),
+				]);
+				const status: PipelineStatus = {
+					package_id: pkg.id,
+					package_name: pkg.name,
+					latest_run: runs_result.ok ? (runs_result.value[0] ?? null) : null,
+					needs_human_count: needs_human,
+				};
+				return [project.id, status] as const;
+			}),
+		);
+		pipeline_status_map = new Map(statuses.filter(entry => entry !== null));
 	}
 }
 

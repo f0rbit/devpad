@@ -1,6 +1,6 @@
 import { AiProvenance, StatusBadge } from "@devpad/core/ui";
 import type { PipelineRun, Project } from "@devpad/schema";
-import { ProgressRing } from "@f0rbit/ui";
+import { Badge, ProgressRing } from "@f0rbit/ui";
 import Lock from "lucide-solid/icons/lock";
 import { Show } from "solid-js";
 import GithubIcon from "@/components/solid/github-icon";
@@ -10,7 +10,8 @@ export type PipelineStatus = {
 	package_id: string;
 	package_name: string;
 	latest_run: PipelineRun | null;
-	pending_approval_count: number;
+	/** Runs needing a human, from the same helper as the pipeline tab badge. */
+	needs_human_count: number;
 };
 
 export type TaskCounts = {
@@ -111,18 +112,19 @@ function PipelineLine(props: { status: PipelineStatus }) {
 			<Show when={run()} fallback={<span class="text-faint">no deploys yet</span>}>
 				{(latest) => (
 					<span class="row row-sm" data-testid="project-card-pipeline">
+						<span class="text-faint">last deploy</span>
 						<StatusBadge kind="run" value={latest().status} size="sm" />
 						<Show when={finished()}>{(age) => <span class="text-faint">{age()}</span>}</Show>
 					</span>
 				)}
 			</Show>
-			<Show when={props.status.pending_approval_count > 0}>
-				<StatusBadge
-					kind="run"
-					value="awaiting_approval"
-					size="sm"
-					label={`${String(props.status.pending_approval_count)} awaiting`}
-				/>
+			<Show when={props.status.needs_human_count > 0}>
+				<span class="row row-sm">
+					<span aria-hidden>·</span>
+					<Badge size="sm" variant="warning" data-testid="project-card-needs-human">
+						{`${String(props.status.needs_human_count)} awaiting`}
+					</Badge>
+				</span>
 			</Show>
 		</>
 	);

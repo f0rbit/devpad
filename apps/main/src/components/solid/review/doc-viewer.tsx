@@ -1,7 +1,6 @@
-import { StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { DocVersionInfo, PullDocResponse } from "@devpad/api";
-import { Badge, Button, Empty, SegmentedControl } from "@f0rbit/ui";
+import { Button, Empty, SegmentedControl } from "@f0rbit/ui";
 import ArrowLeftRight from "lucide-solid/icons/arrow-left-right";
 import Check from "lucide-solid/icons/check";
 import { createMemo, createSignal, For, Show } from "solid-js";
@@ -146,11 +145,6 @@ export default function DocViewer(props: DocViewerProps) {
 	return (
 		<div class="doc-viewer" data-testid="doc-viewer">
 			<div class="doc-viewer-header">
-				<div class="row row-sm doc-viewer-heading">
-					<h4 class="doc-viewer-title">{pulled().document.title}</h4>
-					<StatusBadge kind="signoff" value={pulled().document.status} />
-					<Badge size="sm">{pulled().document.kind}</Badge>
-				</div>
 				<Show when={versions().length > 0}>
 					<div class="row row-sm doc-version-picker" data-testid="doc-version-picker">
 						<SegmentedControl

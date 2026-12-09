@@ -89,6 +89,7 @@ function ProjectSettingsContent({
 
 	const [saving, setSaving] = createSignal(false);
 	const [error, setError] = createSignal<string | null>(null);
+	const [id_error, setIdError] = createSignal<string | undefined>(undefined);
 	const [scan_busy, setScanBusy] = createSignal(false);
 	const [scan_message, setScanMessage] = createSignal<string | null>(null);
 	const [scan_failed, setScanFailed] = createSignal(false);
@@ -117,6 +118,7 @@ function ProjectSettingsContent({
 		setError(null);
 		if (fields.project_id.trim() === "") {
 			setError("a project needs an id");
+			setIdError("required");
 			return;
 		}
 		const scan_error = scanning?.error();
@@ -204,6 +206,7 @@ function ProjectSettingsContent({
 		const repo = repos.find((r) => r.name === name) ?? null;
 		setImported(repo);
 		if (!repo) return;
+		setIdError(undefined);
 		setFields({
 			project_id: repo.name,
 			name: repo.name,
@@ -268,13 +271,16 @@ function ProjectSettingsContent({
 
 			<Fieldset legend="project">
 				<div class="form-grid">
-					<FormField label="project id" id="project_id" required>
+					<FormField label="project id" id="project_id" required error={id_error()}>
 						<Input
 							id="project_id"
 							required
+							error={id_error() !== undefined}
+							aria-invalid={id_error() !== undefined}
 							value={fields.project_id}
 							onInput={(e) => {
 								setFields("project_id", e.currentTarget.value);
+								setIdError(undefined);
 							}}
 						/>
 					</FormField>

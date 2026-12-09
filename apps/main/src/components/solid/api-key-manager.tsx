@@ -123,9 +123,11 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 		</Button>
 	);
 
+	const section_title = <span class="page-section-title">api keys</span>;
+
 	return (
 		<Section
-			title="api keys"
+			title={section_title}
 			level={2}
 			description="Keys authenticate the CLI, the MCP server and your own scripts."
 			actions={create_button}
@@ -138,10 +140,7 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 					</Banner>
 				</Show>
 
-				<Show
-					when={keys().length > 0}
-					fallback={<p class="text-sm text-faint">No API keys yet. Create one to use the API, CLI or MCP server.</p>}
-				>
+				<Show when={keys().length > 0} fallback={<p class="text-sm text-faint">no keys yet</p>}>
 					<For each={keys()}>
 						{(key) => {
 							const leading = <Key size={16} class="text-faint" />;

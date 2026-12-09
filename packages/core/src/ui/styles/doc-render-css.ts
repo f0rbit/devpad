@@ -22,7 +22,9 @@ export function doc_render_css(): string {
 		":root{color-scheme:light dark}" +
 		"html{background:var(--bg)}" +
 		"body{margin:16px;font-family:var(--font);font-size:14px;background:var(--bg);color:var(--fg)}";
-	const css = [tokens, base, prose].join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+	// layered so a document's own (unlayered) <style> always beats the trusted prose rules
+	const layered_prose = `@layer docs-prose{${prose}}`;
+	const css = [tokens, base, layered_prose].join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
 	if (/url\(|@import|<\/style/i.test(css)) {
 		// eslint-disable-next-line functional/no-throw-statements -- a build-time macro: failing the bundle is the point
 		throw new Error("doc_render_css: trusted docs CSS must not contain url(), @import or </style");

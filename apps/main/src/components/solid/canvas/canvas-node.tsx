@@ -83,6 +83,14 @@ const PILL_LABEL_MIN_PX = 64;
 export const map_pills_labelled = (canvas_scale: number): boolean =>
 	PILL_ROOM_WORLD * canvas_scale >= PILL_LABEL_MIN_PX;
 
+/** Structural kinds keep their title at map whatever the density: the map is the overview tier, and these are its landmarks. */
+const MAP_LANDMARK_KINDS: ReadonlySet<Task["kind"]> = new Set(["milestone", "goal", "phase"]);
+const is_map_landmark = (task: Task): boolean => MAP_LANDMARK_KINDS.has(task.kind);
+
+/** Whether one map pill shows its title: landmarks and the selected pill always do, leaves only when there is room. */
+export const map_pill_labelled = (task: Task, density_labelled: boolean, selected: boolean): boolean =>
+	density_labelled || selected || is_map_landmark(task);
+
 /** The map pill's on-screen box as a WORLD-space clip shape, so edges end on the pill's border. */
 export function map_pill_shape(task: Task, canvas_scale: number, labelled: boolean): ClipShape {
 	const scale = Math.max(canvas_scale, 1e-6);

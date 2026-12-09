@@ -662,9 +662,9 @@ button.outline-row {
 	color: var(--fg-subtle);
 }
 
-/* Phones keep the title and the most load-bearing chip. */
+/* Phones keep the title, the most load-bearing chip, and the claim avatar or hook icon. */
 @media (max-width: 480px) {
-	.outline-chips > :nth-child(n + 2):not(.outline-reopen) {
+	.outline-chips > .outline-chip ~ .outline-chip {
 		display: none;
 	}
 }
@@ -1041,9 +1041,25 @@ button.outline-row {
 	overflow: hidden;
 }
 
+/* Content-sized (milestone lens): grows with its cards up to the viewport,
+   then scrolls inside, top-aligned rather than a mostly empty full panel. */
+.lens-panel-content {
+	flex: 0 1 auto;
+	max-height: calc(100dvh - 52px);
+}
+
+.lens-panel-content .lens-body,
+.lens-panel-content .lens-milestones {
+	flex: 0 1 auto;
+}
+
 @media (max-width: 480px) {
 	.lens-panel {
 		margin: 10px;
+	}
+
+	.lens-panel-content {
+		max-height: calc(100dvh - 20px);
 	}
 }
 
@@ -1396,21 +1412,14 @@ button.outline-row {
 	margin-top: 12px;
 }
 
+/* The open document is named by its selected row in the list above, so the
+   header carries only the version picker. */
 .doc-viewer-header {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	justify-content: space-between;
+	justify-content: flex-end;
 	gap: 8px;
-}
-
-.doc-viewer-heading {
-	flex-wrap: wrap;
-	min-width: 0;
-}
-
-.doc-viewer-title {
-	margin: 0;
 }
 
 .doc-version-picker {
@@ -1756,7 +1765,6 @@ button.outline-row {
 	align-items: center;
 	gap: 8px;
 	padding: 4px 8px;
-	margin: 0 -8px;
 	border-radius: var(--radius);
 }
 
@@ -1804,7 +1812,6 @@ button.outline-row {
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
-	margin-bottom: 20px;
 	padding-bottom: 16px;
 	border-bottom: 1px solid var(--border);
 }
@@ -2068,14 +2075,27 @@ button.outline-row {
 	margin: 0;
 }
 
-.canvas-layout-status {
+/* Pinned-layout pill: only shown when there is something to act on. */
+.canvas-layout-pins {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
 	margin: 0;
 	white-space: nowrap;
 }
 
-.canvas-layout-status strong {
+.canvas-layout-pins strong {
 	color: var(--fg-muted);
 	font-weight: 600;
+}
+
+/* Layout readout, tucked under the edge legend. */
+.canvas-legend-layout {
+	margin: 8px 0 0;
+	padding-top: 8px;
+	border-top: 1px solid var(--border);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
 }
 
 .canvas-layout-unsaved {
@@ -2099,7 +2119,7 @@ button.outline-row {
 }
 
 @media (max-width: 720px) {
-	.canvas-layout-status {
+	.canvas-layout-pins {
 		display: none;
 	}
 }
@@ -2179,6 +2199,29 @@ button.outline-row {
 .canvas-edge-metric {
 	stroke: var(--warning-fg);
 	stroke-dasharray: 8 2 2 2;
+}
+
+/* Dark: thin edges on a dark surface wash out (worst at map, where they are
+   the only structure), so every edge draws at full opacity and the hierarchy
+   steps up from faint to subtle. */
+@media (prefers-color-scheme: dark) {
+	:root:not([data-theme="light"]) .canvas-edge {
+		opacity: 1;
+	}
+
+	:root:not([data-theme="light"]) .canvas-edge-hierarchy:not(.canvas-edge-selected) {
+		stroke: var(--fg-subtle);
+		stroke-width: 2;
+	}
+}
+
+:root[data-theme="dark"] .canvas-edge {
+	opacity: 1;
+}
+
+:root[data-theme="dark"] .canvas-edge-hierarchy:not(.canvas-edge-selected) {
+	stroke: var(--fg-subtle);
+	stroke-width: 2;
 }
 
 /* Last, so it wins over any kind-specific stroke above. */
@@ -2716,4 +2759,10 @@ button.outline-row {
 
 .pulse-widget-errors[data-has-errors] {
 	color: var(--error-fg);
+}
+
+/* A page-level Section title (account): body size, so it outranks the rows under it. */
+.page-section-title {
+	font-size: var(--text-base);
+	line-height: var(--text-base-lh);
 }

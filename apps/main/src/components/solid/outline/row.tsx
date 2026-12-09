@@ -56,9 +56,13 @@ export function OutlineRow(props: OutlineRowProps) {
 	const claimedBy = () => (task().progress === "COMPLETED" ? null : task().claimed_by);
 
 	// Most load-bearing first; the budget drops the rest (the rail shows everything).
+	// `high` leads so it survives the phone cap of one chip.
 	const chips = createMemo((): RowChip[] => {
 		const summary = edge();
 		const list: RowChip[] = [];
+		if (task().priority === "HIGH") {
+			list.push({ key: "high", variant: "warning", class: "outline-chip-hi", title: "high priority", label: "high" });
+		}
 		const blocked = summary?.blocked_count ?? 0;
 		if (blocked > 0) {
 			list.push({
@@ -77,9 +81,6 @@ export function OutlineRow(props: OutlineRowProps) {
 				title: "ready to start",
 				label: "ready",
 			});
-		}
-		if (task().priority === "HIGH") {
-			list.push({ key: "high", variant: "warning", class: "outline-chip-hi", title: "high priority", label: "high" });
 		}
 		if (summary?.stale) {
 			list.push({
@@ -213,7 +214,13 @@ export function OutlineRow(props: OutlineRowProps) {
 			<span class="outline-chips">
 				<For each={chips()}>
 					{(chip) => (
-						<Badge variant={chip.variant} shape="square" size="sm" class={chip.class} title={chip.title}>
+						<Badge
+							variant={chip.variant}
+							shape="square"
+							size="sm"
+							class={`outline-chip ${chip.class}`}
+							title={chip.title}
+						>
 							<Show when={chip.linked}>
 								<Link2 size={11} aria-hidden="true" />
 							</Show>

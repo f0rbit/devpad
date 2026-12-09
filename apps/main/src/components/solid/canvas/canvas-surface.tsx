@@ -14,7 +14,7 @@ import RotateCcw from "lucide-solid/icons/rotate-ccw";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { CAMERA_LEVELS, create_camera, type CameraLevel, type ViewportSize } from "./camera";
-import CanvasNode, { map_pill_shape, map_pills_labelled } from "./canvas-node";
+import CanvasNode, { map_pill_labelled, map_pill_shape, map_pills_labelled } from "./canvas-node";
 import {
 	CANVAS_NODE_H,
 	CANVAS_NODE_W,
@@ -366,7 +366,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 
 	// Fire-and-forget, last-write-wins — a failed save leaves the pin live in
 	// memory (never silently reverted, which would surprise a user mid-drag)
-	// but surfaces via `saveFailed` so `.canvas-layout-status` can say
+	// but surfaces via `saveFailed` so `.canvas-layout-pins` can say
 	// "unsaved" instead of implying the pin persisted.
 	const [saveFailed, setSaveFailed] = createSignal(false);
 	const save_view_state = (next_layout: ProjectViewLayoutInput) => {
@@ -627,7 +627,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 				const raw_points = is_dragging_edge ? direct_route(src_pos, dst_pos) : edge.points;
 				const shape = (task: Task) =>
 					level === "map"
-						? map_pill_shape(task, canvas_scale, labelled || task.id === selectedId())
+						? map_pill_shape(task, canvas_scale, map_pill_labelled(task, labelled, task.id === selectedId()))
 						: shape_for(task, level, canvas_scale);
 				const points = clip_edge_endpoints(
 					raw_points,
@@ -784,7 +784,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 							blocked={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).blocked}
 							ready={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).ready}
 							connections={connectionCounts().get(node.task.id) ?? 0}
-							labelled={pillsLabelled() || selectedId() === node.task.id}
+							labelled={map_pill_labelled(node.task, pillsLabelled(), selectedId() === node.task.id)}
 							showPlacementCue={placementCueIds().has(node.task.id)}
 							projection={
 								stableLevel() === "node" || stableLevel() === "detail"
@@ -831,22 +831,29 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 								)}
 							</For>
 						</ul>
+						<p class="canvas-legend-layout text-faint" data-testid="canvas-layout-status">
+							layout {pinnedCount() > 0 ? `${String(pinnedCount())} pinned` : "auto"} · dagre{" "}
+							<span data-testid="canvas-layout-rankdir">{placedLayout().rankdir}</span>
+						</p>
 					</Popover>
-					<p class="canvas-hud-glass canvas-layout-status" data-testid="canvas-layout-status">
-						layout <strong>{pinnedCount() > 0 ? `${String(pinnedCount())} pinned` : "auto"}</strong> · dagre{" "}
-						<strong data-testid="canvas-layout-rankdir">{placedLayout().rankdir}</strong>
-						<Show when={saveFailed()}>
-							<span class="canvas-layout-unsaved" data-testid="canvas-layout-unsaved">
-								unsaved
-							</span>
-						</Show>
-						<Show when={pinnedCount() > 0}>
-							<button type="button" class="canvas-reset-btn" data-testid="canvas-reset-layout" onClick={reset_layout}>
-								<RotateCcw size={12} aria-hidden="true" />
-								reset
-							</button>
-						</Show>
-					</p>
+					<Show when={pinnedCount() > 0 || saveFailed()}>
+						<p class="canvas-hud-glass canvas-layout-pins">
+							<Show when={pinnedCount() > 0}>
+								<strong>{`${String(pinnedCount())} pinned`}</strong>
+							</Show>
+							<Show when={saveFailed()}>
+								<span class="canvas-layout-unsaved" data-testid="canvas-layout-unsaved">
+									unsaved
+								</span>
+							</Show>
+							<Show when={pinnedCount() > 0}>
+								<button type="button" class="canvas-reset-btn" data-testid="canvas-reset-layout" onClick={reset_layout}>
+									<RotateCcw size={12} aria-hidden="true" />
+									reset
+								</button>
+							</Show>
+						</p>
+					</Show>
 				</div>
 				<Popover
 					label="keyboard shortcuts"

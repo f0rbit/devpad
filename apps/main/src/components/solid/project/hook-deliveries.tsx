@@ -85,7 +85,7 @@ function HookDeliveriesContent(props: HookDeliveriesProps) {
 	}
 
 	return (
-		<Fieldset legend="hook deliveries" count={hooks().length} class="hook-deliveries" data-testid="hook-deliveries">
+		<Fieldset legend="hooks" count={hooks().length} class="hook-deliveries" data-testid="hook-deliveries">
 			<div class="stack">
 				<FormField label="show deliveries" id="hook-delivery-status-filter" class="hook-delivery-filter">
 					<Select

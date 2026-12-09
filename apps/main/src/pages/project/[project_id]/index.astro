@@ -111,16 +111,18 @@ if (pulse_result.ok) {
 							)}
 						</p>
 					</div>
-					<div class="canvas-home-surface">
-						{canvas_error && (
-							<Banner tone="warning" data-testid="canvas-degraded" role="alert">
-								canvas data unavailable (<code>{canvas_error}</code>), so the graph may be incomplete.{" "}
-								<a href={`/project/${project_id}?view=list`}>open the list view instead</a>
-							</Banner>
-						)}
-						<CanvasSurface client:load projectId={project.id} projectName={project.project_id} initial={initial_graph} />
+					<div class="stack">
+						<div class="canvas-home-surface">
+							{canvas_error && (
+								<Banner tone="warning" data-testid="canvas-degraded" role="alert">
+									we couldn't load this project's tasks, so the graph may be incomplete.{" "}
+									<a href={`/project/${project_id}?view=list`}>open the list view instead</a>
+								</Banner>
+							)}
+							<CanvasSurface client:load projectId={project.id} projectName={project.project_id} initial={initial_graph} />
+						</div>
+						<PulseWidget projectSlug={project_id} summary={pulse_summary} error={pulse_error} client:visible />
 					</div>
-					<PulseWidget projectSlug={project_id} summary={pulse_summary} error={pulse_error} client:visible />
 				</>
 			)
 		}

@@ -211,7 +211,10 @@ function HistoryTimelineContent(props: HistoryTimelineProps) {
 
 	return (
 		<Show when={props.title} fallback={body}>
-			{(title) => <Section title={title()}>{body}</Section>}
+			{(title) => {
+				const heading = <span class="page-section-title">{title()}</span>;
+				return <Section title={heading}>{body}</Section>;
+			}}
 		</Show>
 	);
 }
