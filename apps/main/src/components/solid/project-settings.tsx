@@ -30,7 +30,13 @@ const VISIBILITY_OPTIONS: { value: ProjectVisibility; label: string }[] = [
 	{ value: "DELETED", label: "deleted" },
 ];
 
-export type ImportRepo = { name: string; id: number | null; description: string | null; html_url: string | null; private: boolean };
+export type ImportRepo = {
+	name: string;
+	id: number | null;
+	description: string | null;
+	html_url: string | null;
+	private: boolean;
+};
 export type ImportState = "ok" | "unlinked" | "unavailable";
 
 export type ProjectSettingsProps = {
@@ -54,7 +60,13 @@ export default function ProjectSettings(props: ProjectSettingsProps) {
 
 const text = (value: string): string | null => (value.trim() === "" ? null : value.trim());
 
-function ProjectSettingsContent({ project, owner_id, scanning: scanning_props, repos = [], import_state }: ProjectSettingsProps) {
+function ProjectSettingsContent({
+	project,
+	owner_id,
+	scanning: scanning_props,
+	repos = [],
+	import_state,
+}: ProjectSettingsProps) {
 	const mode = project ? "edit" : "create";
 	const [fields, setFields] = createStore({
 		project_id: project?.project_id ?? "",
