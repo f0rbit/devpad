@@ -1,5 +1,7 @@
 ---
+import { StatusBadge } from "@devpad/core/ui";
 import type { PipelinePackage, RunStatus } from "@devpad/schema";
+import { Banner, Breadcrumb, PageHeader, Section } from "@f0rbit/ui";
 import DispatchStatusPanel from "@/components/solid/pipelines/dispatch-status";
 import RollbackButton from "@/components/solid/pipelines/rollback-button";
 import RunProgress from "@/components/solid/pipelines/run-progress";
@@ -14,6 +16,8 @@ import {
 	github_workflow_url,
 	short_sha,
 } from "@/utils/pipeline-external";
+import { gate_for_stage, read_gates } from "@/utils/pipeline-plan";
+import { formatRelativeTime } from "@/utils/time-utils";
 
 const project_id = Astro.params.project_id!;
 const run_id = Astro.params.run_id!;
@@ -61,6 +65,7 @@ const run_events = events_result && events_result.ok ? events_result.value : [];
 // column validated at the core read boundary — consume it directly.
 const pkg: PipelinePackage | null = run ? run_package : null;
 const external_target = pkg && pkg.deploy_mode === "external" ? pkg.external_target : null;
+const external = external_target && { repo: external_target.repo, workflow: external_target.workflow };
 const repo = external_target?.repo ?? github_repo_from_url(pkg?.repo_url) ?? null;
 const commit_url = run && run.commit_sha && repo ? github_commit_url(repo, run.commit_sha) : null;
 
@@ -79,144 +84,146 @@ const ROLLBACK_ELIGIBLE: Record<RunStatus, boolean> = {
 	failed: false,
 	cancelled: false,
 };
+
+// The gate section only renders when the current stage has a gate to show,
+// or when the gate config can't be read (StageGate renders that error).
+const gates_read = run ? read_gates(run.resolved_gates) : null;
+const show_gate =
+	run !== null &&
+	run.current_stage !== null &&
+	gates_read !== null &&
+	(!gates_read.ok || gate_for_stage(gates_read.value, run.current_stage) !== null);
+
+const pipeline_href = `/project/${project_id}/pipeline`;
+const breadcrumb = [
+	{ label: project.name, href: `/project/${project_id}` },
+	{ label: "pipeline", href: pipeline_href },
+	{ label: "run" },
+];
+
+/** Compact span for the header meta: 45s, 12m, 3h 5m. */
+const format_span = (ms: number): string => {
+	const seconds = Math.max(0, Math.round(ms / 1000));
+	if (seconds < 60) return `${String(seconds)}s`;
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 60) return `${String(minutes)}m`;
+	const hours = Math.floor(minutes / 60);
+	const rest = minutes % 60;
+	return rest === 0 ? `${String(hours)}h` : `${String(hours)}h ${String(rest)}m`;
+};
+
+const target_label = run ? (run.commit_sha ? short_sha(run.commit_sha) : (run.version_set_id ?? null)) : null;
+const started = run?.started_at ? new Date(run.started_at) : null;
+const finished = run?.finished_at ? new Date(run.finished_at) : null;
+const meta_parts = run
+	? [
+			run.shape,
+			started ? `started ${formatRelativeTime(started)}` : null,
+			started && finished ? `took ${format_span(finished.getTime() - started.getTime())}` : null,
+		].filter((part): part is string => part !== null)
+	: [];
+const format_when = (date: Date) => date.toLocaleString();
 ---
 
 <PageLayout title={`Run ${run_id} - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<div class="stack">
-			<a href={`/project/${project_id}/pipeline`} style="text-decoration: none; color: var(--accent); font-size: 0.9rem;">
-				← back to pipeline
-			</a>
+		<div class="stack stack-lg run-detail">
 			{run === null ? (
-				<div data-testid="pipeline-degraded" role="alert" class="row row-sm" style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning-border); background: var(--warning-bg); border-radius: var(--radius, 4px);">
-					<span style="padding: 0.15rem 0.6rem; border-radius: 0.25rem; font-size: 0.75rem; background: var(--warning-bg); color: var(--warning-fg); border: 1px solid var(--warning-border);">degraded</span>
-					<span class="text-sm">Pipeline service unavailable — run {run_id} can't be loaded right now.</span>
-				</div>
+				<>
+					<Breadcrumb items={breadcrumb} />
+					<Banner tone="warning" title="degraded" data-testid="pipeline-degraded">
+						Pipeline service unavailable — run {run_id} can't be loaded right now.
+					</Banner>
+				</>
 			) : (
 				<>
-				<h1 style="margin: 0;">{run.id.substring(0, 12)}</h1>
-				<p class="text-sm text-faint" style="margin: 0;">
-					Status: <strong>{run.status}</strong> · Shape: <strong>{run.shape}</strong>
-				</p>
+				{/* The meta line sits outside PageHeader: with a description the library bottom-aligns the actions under the title row. */}
+				<div class="run-header">
+				<PageHeader title={run.kind}>
+					<Breadcrumb slot="breadcrumb" items={breadcrumb} />
+					<span slot="meta" class="row row-sm">
+						{target_label && <code class="font-mono text-sm text-muted">{target_label}</code>}
+						<StatusBadge kind="run" value={run.status} data-testid="run-status" />
+					</span>
+					{ROLLBACK_ELIGIBLE[run.status] && (
+						<RollbackButton slot="actions" client:load run_id={run.id} external={external} />
+					)}
+				</PageHeader>
+				<p class="text-sm text-subtle run-header-meta">{meta_parts.join(" · ")}</p>
+				</div>
 
 				{run.status === "unconfirmed" && (
-					<div
-						data-testid="run-unconfirmed"
-						role="status"
-						class="stack stack-sm"
-						style="padding: 0.6rem 0.9rem; border: 1px solid var(--warning-border); background: var(--warning-bg); border-radius: var(--radius, 4px);"
-					>
-						<span class="text-sm" style="color: var(--warning-fg);">
-							CI never reported back — outcome unknown. Check the workflow run, then wait for CI or cancel.
-						</span>
+					<Banner tone="warning" data-testid="run-unconfirmed">
+						CI never reported back — outcome unknown. Check the workflow run, then wait for CI or cancel.
 						{external_target && (
-							<a
-								class="text-sm"
-								href={github_workflow_url(external_target)}
-								style="color: var(--accent);"
-							>
-								Open the workflow run on GitHub ({external_target.repo} / {external_target.workflow})
+							<a slot="actions" class="btn btn-primary btn-sm" href={github_workflow_url(external_target)}>
+								<span class="btn-label">open workflow ↗</span>
 							</a>
 						)}
-					</div>
+					</Banner>
 				)}
 
-				<div class="stack stack-lg">
-					<div class="stack">
-						<h2>stage progress</h2>
-						<RunProgress client:load run={run} />
-					</div>
+				<Section title="stages" level={2}>
+					<RunProgress client:load run={run} />
+				</Section>
 
-					{run.current_stage && (
-						<div class="stack">
-							<h2>current stage gate</h2>
-							<StageGate
-							client:load
-							run={run}
-							events={run_events}
-							viewer_id={user.id}
-							external={external_target && { repo: external_target.repo, workflow: external_target.workflow }}
-						/>
-						</div>
-					)}
+				{show_gate && (
+					<Section title="gate" level={2}>
+						<StageGate client:load run={run} events={run_events} viewer_id={user.id} external={external} />
+					</Section>
+				)}
 
-					{external_target && (
-						<div class="stack">
-							<h2>dispatches</h2>
-							<DispatchStatusPanel client:load run_id={run.id} />
-						</div>
-					)}
+				{external_target && (
+					<Section title="dispatches" level={2}>
+						<DispatchStatusPanel client:load run_id={run.id} />
+					</Section>
+				)}
 
-					<div class="stack">
-						<h2>stage events</h2>
-						<StageEventTimeline client:visible run_id={run.id} />
-					</div>
+				<Section title="events" level={2}>
+					<StageEventTimeline client:visible run_id={run.id} />
+				</Section>
 
-					<div class="stack">
-						<div class="row row-between">
-							<h2 style="margin: 0;">actions</h2>
-						</div>
-						<div class="row" style="gap: var(--space-sm); flex-wrap: wrap;">
-							{ROLLBACK_ELIGIBLE[run.status] && (
-								<RollbackButton
-									client:load
-									run_id={run.id}
-									external={external_target && { repo: external_target.repo, workflow: external_target.workflow }}
-								/>
-							)}
-						</div>
-					</div>
-
-					<div class="stack">
-						<h2>run details</h2>
-						<div class="card card-flat stack stack-sm">
-							<div class="row row-sm">
-								<span class="text-sm text-faint" style="min-width: 120px;">Run ID</span>
-								<code style="font-family: monospace; color: var(--fg-muted);">{run.id}</code>
-							</div>
-							{run.version_set_id && (
-								<div class="row row-sm" data-testid="run-version-set">
-									<span class="text-sm text-faint" style="min-width: 120px;">Version Set</span>
-									<code style="font-family: monospace; color: var(--fg-muted);">{run.version_set_id}</code>
-								</div>
-							)}
-							{run.commit_sha && (
-								<div class="row row-sm" data-testid="run-commit">
-									<span class="text-sm text-faint" style="min-width: 120px;">Commit</span>
-									{commit_url ? (
-										<a href={commit_url} style="color: var(--accent);">
-											<code style="font-family: monospace;">{short_sha(run.commit_sha)}</code>
-										</a>
-									) : (
-										<code style="font-family: monospace; color: var(--fg-muted);">{short_sha(run.commit_sha)}</code>
-									)}
-								</div>
-							)}
-							<div class="row row-sm">
-								<span class="text-sm text-faint" style="min-width: 120px;">Rollout Shape</span>
-								<span style="color: var(--fg);">{run.shape}</span>
-							</div>
-							{run.forced_atomic_reason && (
-								<div class="row row-sm">
-									<span class="text-sm text-faint" style="min-width: 120px;">Forced Atomic</span>
-									<span style="color: var(--warning-fg);">{run.forced_atomic_reason}</span>
-								</div>
-							)}
-							{run.started_at && (
-								<div class="row row-sm">
-									<span class="text-sm text-faint" style="min-width: 120px;">Started</span>
-									<span style="color: var(--fg-muted);">{new Date(run.started_at).toLocaleString()}</span>
-								</div>
-							)}
-							{run.finished_at && (
-								<div class="row row-sm">
-									<span class="text-sm text-faint" style="min-width: 120px;">Finished</span>
-									<span style="color: var(--fg-muted);">{new Date(run.finished_at).toLocaleString()}</span>
-								</div>
-							)}
-						</div>
-					</div>
-				</div>
+				{/* The library KeyValue's markup: a Solid component's static slot would wrap the dt/dd pairs and break its grid. */}
+				<Section title="details" level={2}>
+					<dl class="kv" data-testid="run-details">
+						<dt class="kv-label">run</dt>
+						<dd class="kv-value kv-mono">{run.id}</dd>
+						{run.version_set_id && (
+							<>
+								<dt class="kv-label">version set</dt>
+								<dd class="kv-value kv-mono" data-testid="run-version-set">{run.version_set_id}</dd>
+							</>
+						)}
+						{run.commit_sha && (
+							<>
+								<dt class="kv-label">commit</dt>
+								<dd class="kv-value kv-mono" data-testid="run-commit">
+									{commit_url ? <a href={commit_url}>{short_sha(run.commit_sha)}</a> : short_sha(run.commit_sha)}
+								</dd>
+							</>
+						)}
+						<dt class="kv-label">rollout</dt>
+						<dd class="kv-value">{run.shape}</dd>
+						{run.forced_atomic_reason && (
+							<>
+								<dt class="kv-label">forced atomic</dt>
+								<dd class="kv-value">{run.forced_atomic_reason}</dd>
+							</>
+						)}
+						{started && (
+							<>
+								<dt class="kv-label">started</dt>
+								<dd class="kv-value">{format_when(started)}</dd>
+							</>
+						)}
+						{finished && (
+							<>
+								<dt class="kv-label">finished</dt>
+								<dd class="kv-value">{format_when(finished)}</dd>
+							</>
+						)}
+					</dl>
+				</Section>
 				</>
 			)}
 		</div>

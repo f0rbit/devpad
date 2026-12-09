@@ -2875,3 +2875,39 @@ button.outline-row {
 		display: none;
 	}
 }
+
+/* Run detail (ui-system 3.2): gate card, dispatch ledger, version-set diff. */
+.run-gate-card[data-attention] {
+	border-left: 3px solid var(--warning-fg);
+}
+
+.run-gate-title {
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.run-dispatch-list {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+}
+
+.run-dispatch-error {
+	color: var(--error-fg);
+}
+
+.version-set-diff {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+	gap: var(--space-sm);
+}
+
+.run-header {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2xs);
+}
+
+.run-header-meta {
+	margin: 0;
+}

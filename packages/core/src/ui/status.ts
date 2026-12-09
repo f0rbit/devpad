@@ -15,10 +15,16 @@
  * Pure module: type-only imports, no Solid, no icons — `status-badge.tsx`
  * resolves `icon` names to lucide components.
  */
-import type { DispatchStatus, DocumentStatus, RunStatus, SignoffDecision } from "@devpad/schema/database/schema";
+import type {
+	DispatchStatus,
+	DocumentStatus,
+	RunStatus,
+	SignoffDecision,
+	StageEventKind,
+} from "@devpad/schema/database/schema";
 import type { PullRequestPayload } from "@devpad/schema/media/timeline";
 import type { Project, Task } from "@devpad/schema/types";
-import type { BadgeVariant } from "@f0rbit/ui";
+import type { BadgeVariant, TimelineTone } from "@f0rbit/ui";
 
 export type StatusTone = "success" | "error" | "warning" | "info" | "neutral" | "accent";
 
@@ -31,6 +37,16 @@ export const BADGE_VARIANT = {
 	neutral: "default",
 	accent: "accent",
 } as const satisfies Record<StatusTone, BadgeVariant>;
+
+/** Tone → library Timeline tone. The timeline has no accent ring, so accent reads as info. */
+export const TIMELINE_TONE = {
+	success: "success",
+	error: "error",
+	warning: "warning",
+	info: "info",
+	neutral: "default",
+	accent: "info",
+} as const satisfies Record<StatusTone, TimelineTone>;
 
 /** Lucide icon names (kebab-case, `lucide-solid/icons/<name>`), resolved by StatusBadge. */
 export type StatusIcon =
@@ -95,6 +111,24 @@ export const RUN_STATUS = {
 	cancelled: { tone: "neutral", label: "cancelled", icon: "ban" },
 } as const satisfies Record<RunStatus, StatusSpec>;
 
+/** Pipeline stage events (run-detail timeline). Machine progress is info; a request for a human is warning. */
+export const STAGE_EVENT = {
+	deploy_started: { tone: "info", label: "deploy started", icon: "rocket" },
+	deploy_completed: { tone: "success", label: "deploy completed", icon: "check" },
+	deploy_failed: { tone: "error", label: "deploy failed", icon: "x" },
+	dispatch_requested: { tone: "info", label: "dispatch requested", icon: "rocket" },
+	dispatch_failed: { tone: "error", label: "dispatch failed", icon: "x" },
+	timed_out: { tone: "warning", label: "timed out", icon: "clock" },
+	bake_started: { tone: "info", label: "bake started", icon: "hourglass" },
+	bake_completed: { tone: "success", label: "bake completed", icon: "check" },
+	gate_verdict: { tone: "neutral", label: "gate verdict", icon: "hand" },
+	approval_requested: { tone: "warning", label: "approval requested", icon: "hand" },
+	rollback_started: { tone: "info", label: "rollback started", icon: "rotate-ccw" },
+	rollback_completed: { tone: "neutral", label: "rollback completed", icon: "rotate-ccw" },
+	warning: { tone: "warning", label: "warning", icon: "triangle-alert" },
+	error: { tone: "error", label: "error", icon: "x" },
+} as const satisfies Record<StageEventKind, StatusSpec>;
+
 export const TASK_PROGRESS = {
 	UNSTARTED: { tone: "neutral", label: "unstarted", icon: "circle-dashed" },
 	IN_PROGRESS: { tone: "info", label: "in progress", icon: "circle-dot" },
@@ -133,7 +167,7 @@ export const SIGNOFF_STATE = {
 	changes_requested: { tone: "warning", label: "changes requested", icon: "triangle-alert" },
 	pending: { tone: "warning", label: "awaiting review", icon: "hand" },
 	in_review: { tone: "warning", label: "in review", icon: "hand" },
-	draft: { tone: "warning", label: "draft", icon: "circle-dashed" },
+	draft: { tone: "neutral", label: "draft", icon: "circle-dashed" },
 	superseded: { tone: "neutral", label: "superseded", icon: "archive" },
 } as const satisfies Record<SignoffState, StatusSpec>;
 
@@ -157,6 +191,7 @@ export const PROJECT_STATUS = {
 /** Every status kind StatusBadge accepts, keyed to its value union. */
 export type StatusKinds = {
 	run: RunStatus;
+	stage_event: StageEventKind;
 	task: TaskProgress;
 	due: DueState;
 	gate: GateVerdict;
@@ -171,6 +206,7 @@ export type StatusKind = keyof StatusKinds;
 
 export const STATUS_MAPS: { [K in StatusKind]: Record<StatusKinds[K], StatusSpec> } = {
 	run: RUN_STATUS,
+	stage_event: STAGE_EVENT,
 	task: TASK_PROGRESS,
 	due: DUE_STATE,
 	gate: GATE_VERDICT,

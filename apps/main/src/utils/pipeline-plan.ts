@@ -147,7 +147,10 @@ const external_stage_list = (rollout_stages: string[]): string[] => {
  * CI owns that deploy), so `staging` is ALWAYS rendered first for them —
  * not only while `current_stage` is missing from the rollout — and a
  * terminal-successful run marks every stage done. External rollback runs
- * keep `[production]` only. Orchestrated runs are unchanged.
+ * keep `[production]` only. Orchestrated runs render their rollout stages,
+ * or just the known `current_stage` for an atomic rollout; a `completed`
+ * orchestrated run marks every stage done. An empty list means the plan
+ * genuinely says nothing (atomic with no current stage).
  */
 export const stages_for_run = (
 	run: { current_stage: string | null; commit_sha: string | null; kind: string; status: string },
@@ -168,8 +171,9 @@ export const stages_for_run = (
 		const idx = current !== null ? stages.indexOf(current) : -1;
 		return { stages, current_index: idx };
 	}
-	if (current !== null && rollout_stages.includes(current)) {
-		return { stages: rollout_stages, current_index: rollout_stages.indexOf(current) };
-	}
-	return { stages: rollout_stages, current_index: current === null ? -1 : rollout_stages.indexOf(current) };
+	// Orchestrated: an atomic rollout has no stage list, so the known current
+	// stage is the one stage to render.
+	const stages = rollout_stages.length === 0 && current !== null ? [current] : rollout_stages;
+	if (run.status === "completed") return { stages, current_index: -1, done_count: stages.length };
+	return { stages, current_index: current === null ? -1 : stages.indexOf(current) };
 };

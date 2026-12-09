@@ -5,12 +5,13 @@
  * map's `satisfies`. `status.test.ts` re-runs the second check WITHOUT the
  * `@ts-expect-error` through tsc to show the failure is real.
  */
-import type { DispatchStatus, RunStatus } from "@devpad/schema/database/schema";
+import type { DispatchStatus, RunStatus, StageEventKind } from "@devpad/schema/database/schema";
 import {
 	DISPATCH_STATUS,
 	PROJECT_STATUS,
 	type ProjectStatus,
 	RUN_STATUS,
+	STAGE_EVENT,
 	type StatusSpec,
 	TASK_PROGRESS,
 	type TaskProgress,
@@ -20,6 +21,7 @@ type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ?
 type Expect<T extends true> = T;
 
 export type RunKeys = Expect<Equal<keyof typeof RUN_STATUS, RunStatus>>;
+export type StageEventKeys = Expect<Equal<keyof typeof STAGE_EVENT, StageEventKind>>;
 export type DispatchKeys = Expect<Equal<keyof typeof DISPATCH_STATUS, DispatchStatus>>;
 export type TaskKeys = Expect<Equal<keyof typeof TASK_PROGRESS, TaskProgress>>;
 export type ProjectKeys = Expect<Equal<keyof typeof PROJECT_STATUS, ProjectStatus>>;

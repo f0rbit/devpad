@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { RUN_STATUSES } from "@devpad/schema/database/schema";
+import { RUN_STATUSES, STAGE_EVENT_KINDS } from "@devpad/schema/database/schema";
 import { stage_statuses } from "../stage-track-model";
 import {
 	BADGE_VARIANT,
@@ -11,6 +11,7 @@ import {
 	grant_state_of,
 	PR_STATE,
 	RUN_STATUS,
+	STAGE_EVENT,
 	STATUS_MAPS,
 	status_spec,
 } from "../status";
@@ -57,6 +58,12 @@ describe("status maps", () => {
 		expect(Object.keys(RUN_STATUS).toSorted()).toEqual([...RUN_STATUSES].toSorted());
 	});
 
+	test("every STAGE_EVENT_KINDS value has an entry; a request for a human is amber", () => {
+		expect(Object.keys(STAGE_EVENT).toSorted()).toEqual([...STAGE_EVENT_KINDS].toSorted());
+		expect(STAGE_EVENT.approval_requested.tone).toBe("warning");
+		expect(STAGE_EVENT.deploy_failed.tone).toBe("error");
+	});
+
 	test("labels are lowercase and non-empty everywhere", () => {
 		for (const map of Object.values(STATUS_MAPS)) {
 			for (const spec of Object.values<{ label: string }>(map)) {
@@ -64,6 +71,12 @@ describe("status maps", () => {
 				expect(spec.label).toBe(spec.label.toLowerCase());
 			}
 		}
+	});
+
+	test("a draft is the author still working: neutral, not waiting on a reviewer", () => {
+		expect(status_spec("signoff", "draft").tone).toBe("neutral");
+		expect(status_spec("signoff", "in_review").tone).toBe("warning");
+		expect(status_spec("signoff", "pending").tone).toBe("warning");
 	});
 
 	test("no due date is neutral, never red; merged PRs take the chart-6 hue", () => {
