@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { E2E_SESSION_ID } from "./fixtures/outline-ids";
 
 test.describe("Happy Path Workflow", () => {
 	test("complete workflow: create project, tasks, milestone, goals, and assignments", async ({ page, context }) => {
@@ -15,6 +16,8 @@ test.describe("Happy Path Workflow", () => {
 				});
 			},
 		);
+		// The worker validates the session cookie on browser API calls (project create).
+		await context.addCookies([{ name: "auth_session", value: E2E_SESSION_ID, domain: "localhost", path: "/" }]);
 
 		// Add page error listener
 		page.on("pageerror", (error) => {

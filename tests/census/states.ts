@@ -16,7 +16,14 @@
 import type { Locator, Page } from "playwright";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "../e2e/fixtures/canvas-staging";
 import { E2E_TASK_CHILD_2 } from "../e2e/fixtures/outline-ids";
-import { type AppName, canvas_context_name, PROJECT_HOME, RUN_ROUTE } from "../render/routes";
+import {
+	type AppName,
+	canvas_context_name,
+	NO_GITHUB_SESSION_COOKIE_VALUE,
+	PROJECT_HOME,
+	RUN_ROUTE,
+	SESSION_COOKIE_NAME,
+} from "../render/routes";
 
 export type StateTarget = {
 	app: AppName;
@@ -251,6 +258,19 @@ export const CENSUS_STATES: readonly CensusState[] = [
 		act: async (page) => {
 			await visible(page.getByTestId("waiting-card"));
 			await page.getByTestId("waiting-on-you").scrollIntoViewIfNeeded();
+		},
+	},
+	{
+		// The same user, signed in through a session without a GitHub token:
+		// the import field gives way to the "connect GitHub" banner.
+		name: "no-github",
+		on: { app: "main", template: "/project/create" },
+		act: async (page) => {
+			await page
+				.context()
+				.addCookies([{ name: SESSION_COOKIE_NAME, value: NO_GITHUB_SESSION_COOKIE_VALUE, url: page.url() }]);
+			await page.reload();
+			await visible(page.getByTestId("github-connect"));
 		},
 	},
 ];

@@ -4,12 +4,14 @@ import { getServerApiClient } from "@devpad/core/ui/api-client";
 import type { Project } from "@devpad/schema";
 
 /**
- * An upstream failure as the page's response. Errors without an HTTP status
- * (network failures) answer 502 — never the implicit 200 an undefined status
- * gives a `Response`, which served bare error codes as successful pages.
+ * An upstream failure as the page's response: a null-body error signal the
+ * middleware renders as the styled error page with this exact status
+ * (`utils/error-page.ts`). Errors without an HTTP status (network failures)
+ * answer 502 — never the implicit 200 an undefined status gives a
+ * `Response`, and never the raw error code as the body.
  */
 export function rethrow(error: ApiResultError) {
-	return new Response(error.code, { status: error.status_code ?? 502, statusText: error.code });
+	return new Response(null, { status: error.status_code ?? 502, statusText: error.code });
 }
 
 type ProjectGuardOk = {

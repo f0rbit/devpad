@@ -10,8 +10,8 @@
  *
  * Per page: 200 (or a 3xx for pages that `Astro.redirect`, whose same-origin
  * target is rendered too), a complete document (`</html>`), and no
- * `island-error` / `render-error` testid — the SSR failures a status code
- * alone does not reveal. Context-specific requirements (the approve control
+ * `island-error` / `render-error` testid and no raw API error code as visible
+ * text — the SSR failures a status code alone does not reveal. Context-specific requirements (the approve control
  * on an awaiting-approval run, no degraded banner while the orchestrator is
  * up) ride on the contexts in `./routes.ts` (shared with the screenshot census).
  *
@@ -28,14 +28,17 @@ import {
 	contexts_for,
 	discover,
 	EXPECTED_STATUS,
+	NO_GITHUB_SESSION_COOKIE,
 	origin_for,
 	type Planned,
 	plan,
+	RAW_ERROR_CODES,
 	type Rendered,
 	render,
 	type RenderTemplate,
 	type Seeded,
 	SKIPS,
+	visible_text,
 } from "./routes";
 
 const SETUP_TIMEOUT_MS = 180_000;
@@ -76,6 +79,9 @@ const document_problems = (
 		if (has_testid(page.body, testid)) problems.push(`renders data-testid="${testid}"`);
 	for (const testid of required) if (!has_testid(page.body, testid)) problems.push(`missing data-testid="${testid}"`);
 	for (const text of contained) if (!page.body.includes(text)) problems.push(`missing ${JSON.stringify(text)}`);
+	const text = visible_text(page.body);
+	for (const code of RAW_ERROR_CODES)
+		if (text.includes(code)) problems.push(`renders the raw error code ${code} as text`);
 	return problems;
 };
 
@@ -185,3 +191,54 @@ for (const app of APPS) {
 		}
 	});
 }
+
+// ─── error answers: styled pages with the exact status ───────────────
+
+/** One request outside the crawl's template plan, checked like a crawled page. */
+const check_answer = async (
+	path: string,
+	/** `undefined` = the crawl's session, `null` = signed out. */
+	cookie: string | null | undefined,
+	status: number,
+	required: readonly string[],
+): Promise<string[]> => {
+	if (main === null) return ["render crawl setup did not complete"];
+	const url = `${origin_for("main", main)}${path}`;
+	const rendered = await render(url, RENDER_TIMEOUT_MS, cookie);
+	if (!rendered.ok) return [rendered.error];
+	const page = rendered.value;
+	const problems = page.status === status ? [] : [`status ${String(page.status)}, expected ${String(status)}`];
+	problems.push(...document_problems(page, required, [], []));
+	return problems.map((problem) => `${url}: ${problem}`);
+};
+
+describe("render crawl: error answers", () => {
+	// Without a GitHub token the repo list 401s; the page stays usable (200)
+	// and offers to connect GitHub instead of answering with the raw error.
+	test(
+		"/project/create without a GitHub token offers to connect GitHub",
+		async () => {
+			const problems = await check_answer("/project/create", NO_GITHUB_SESSION_COOKIE, 200, ["github-connect"]);
+			expect(problems).toEqual([]);
+		},
+		RENDER_TIMEOUT_MS,
+	);
+
+	test(
+		"a page's 401 signal renders the sign-in error page",
+		async () => {
+			const problems = await check_answer("/project/create", null, 401, ["error-state", "error-sign-in"]);
+			expect(problems).toEqual([]);
+		},
+		RENDER_TIMEOUT_MS,
+	);
+
+	test(
+		"rethrow() of an upstream 404 renders the error page with its status",
+		async () => {
+			const problems = await check_answer("/project/render-crawl-missing/history", undefined, 404, ["error-state"]);
+			expect(problems).toEqual([]);
+		},
+		RENDER_TIMEOUT_MS,
+	);
+});

@@ -1,45 +1,70 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
+import { Banner } from "@f0rbit/ui";
 import ProjectSettings from "@/components/ProjectSettings.astro";
 import PageLayout from "@/layouts/PageLayout.astro";
-import { rethrow } from "@/utils/api-client";
 
 const user = Astro.locals.user;
 if (!user) return new Response(null, { status: 401, statusText: "Unauthorized" });
 
 const client = getServerApiClient(Astro.locals);
 
+// The repo list only powers the import field: without a GitHub token (401)
+// the page offers to connect GitHub, any other failure says the list is
+// unavailable. Manual creation works either way.
 const result = await client.github.repos();
-if (!result.ok) return rethrow(result.error);
-const repos_result = result.value;
+const repos = result.ok ? result.value : [];
+const github = result.ok ? "ok" : result.error.status_code === 401 ? "unlinked" : "unavailable";
 ---
 
-<PageLayout title="Create Project - devpad">
-	<main>
-		<h3>create project</h3>
-		<p class="description" style="font-size: smaller">enter project details or import via github. importing via github allows for searching codebase for tasks automatically.</p>
-		<br />
-		<h5 class="row row-sm">github import</h5>
-		<input id="project-importer" type="text" list="repo-list" />
-		<a id="importer-clear" role="button">clear</a>
-		<br />
-		<br />
-		<h5>settings</h5>
-		<div>
-			<ProjectSettings project={null} />
-		</div>
-		<br />
+<PageLayout title="create project - devpad">
+	<main class="stack stack-lg create-project">
+		<header class="stack stack-sm">
+			<h1>create project</h1>
+			<p class="text-muted">Enter the project details, or import a GitHub repo so devpad can scan its codebase for tasks.</p>
+		</header>
+
+		{github === "unlinked" && (
+			<Banner tone="info" title="connect GitHub to import a repo" data-testid="github-connect">
+				<Fragment slot="actions">
+					<a href="/api/auth/login" class="btn btn-secondary btn-sm">connect GitHub</a>
+				</Fragment>
+				devpad has no GitHub access for this session. You can still create a project by hand below.
+			</Banner>
+		)}
+		{github === "unavailable" && (
+			<Banner tone="warning" title="your GitHub repos couldn't be loaded" data-testid="github-unavailable">
+				Importing is unavailable right now. You can still create a project by hand below.
+			</Banner>
+		)}
+
+		{github === "ok" && (
+			<fieldset class="fieldset">
+				<legend class="fieldset-legend">import from GitHub</legend>
+				<div class="fieldset-body">
+					<div class="form-field">
+						<label class="form-field-label" for="project-importer">repository</label>
+						<span class="form-field-description">Pick a repo to fill in the fields below.</span>
+						<div class="row row-sm">
+							<input class="input create-project-importer" id="project-importer" type="text" list="repo-list" placeholder="search your repos" />
+							<button type="button" class="btn btn-ghost btn-sm" id="importer-clear">clear</button>
+						</div>
+					</div>
+				</div>
+			</fieldset>
+		)}
+
+		<ProjectSettings project={null} />
 	</main>
 
 	<datalist id="repo-list">
-		{repos_result.map((r: any) => <option value={r.name}>{r.name}</option>)}
+		{repos.map((r) => <option value={r.name}>{r.name}</option>)}
 	</datalist>
 </PageLayout>
 
-<script define:vars={{ repos_result }} is:inline>
-	function import_project() {
-		const project_name = event.target.value;
-		const project_data = repos_result?.find((p) => p.name == project_name);
+<script define:vars={{ repos }} is:inline>
+	function import_project(event) {
+		const project_data = repos.find((p) => p.name == event.target.value);
 		if (!project_data) {
 			clear_data();
 			return;
@@ -47,7 +72,7 @@ const repos_result = result.value;
 		// fill in input fields with data from github project
 		document.getElementById("project_id").value = project_data["name"];
 		document.getElementById("name").value = project_data["name"];
-		document.getElementById("description").value = project_data["description"];
+		document.getElementById("description").value = project_data["description"] ?? "";
 		document.getElementById("visibility").value = project_data["visibility"];
 
 		document.getElementById("github_url").value = project_data["html_url"];
@@ -56,12 +81,22 @@ const repos_result = result.value;
 	}
 
 	function clear_data() {
-		["project-importer", "project_id", "name", "description", "visibility", "github_url", "github_repo_id"].forEach((id) => {
+		["project-importer", "project_id", "name", "description", "github_url", "github_repo_id"].forEach((id) => {
 			document.getElementById(id).value = "";
 			document.getElementById(id).disabled = false;
 		});
 	}
 
-	document.getElementById("project-importer").addEventListener("change", import_project);
-	document.getElementById("importer-clear").addEventListener("click", clear_data);
+	document.getElementById("project-importer")?.addEventListener("change", import_project);
+	document.getElementById("importer-clear")?.addEventListener("click", clear_data);
 </script>
+
+<style>
+	.create-project {
+		max-width: 48rem;
+	}
+
+	.create-project-importer {
+		flex: 1;
+	}
+</style>

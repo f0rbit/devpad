@@ -70,10 +70,26 @@ export function discover(app: AppName): Result<RenderTemplate[], string> {
  */
 export const SKIPS: Readonly<Partial<Record<string, string>>> = {};
 
-/** Pages whose correct answer is not 200: Astro serves the `404.astro` error page with its own status. */
+/** Pages whose correct answer is not 200: the error pages answer with the status they render. */
 export const EXPECTED_STATUS: Readonly<Partial<Record<string, number>>> = {
 	"main:/404": 404,
+	"main:/401": 401,
 };
+
+/**
+ * API error codes that must never reach a page as visible text — the symptom
+ * of an error rendered as a raw body (`/project/create` once answered with
+ * the bare text "AUTHENTICATION_ERROR").
+ */
+export const RAW_ERROR_CODES = ["AUTHENTICATION_ERROR", "VALIDATION_ERROR", "NOT_FOUND"] as const;
+
+/** The document's visible text: scripts, styles, comments and tags removed. */
+export const visible_text = (html: string): string =>
+	html
+		.replace(/<script\b[\s\S]*?<\/script>/gi, " ")
+		.replace(/<style\b[\s\S]*?<\/style>/gi, " ")
+		.replace(/<!--[\s\S]*?-->/g, " ")
+		.replace(/<[^>]*>/g, " ");
 
 // ─── fixture contexts: param values a template is filled from ───────
 
@@ -276,6 +292,14 @@ const CRAWL_SESSION_ID = "render-crawl-session";
 export const SESSION_COOKIE_NAME = "auth_session";
 export const SESSION_COOKIE_VALUE = CRAWL_SESSION_ID;
 const SESSION_COOKIE = `${SESSION_COOKIE_NAME}=${CRAWL_SESSION_ID}`;
+/**
+ * A second session for the same user WITHOUT a GitHub access token — the
+ * state `/project/create`'s "connect GitHub" path renders for (and the one
+ * the Playwright fixture session is in).
+ */
+const NO_GITHUB_SESSION_ID = "render-crawl-session-no-github";
+export const NO_GITHUB_SESSION_COOKIE_VALUE = NO_GITHUB_SESSION_ID;
+export const NO_GITHUB_SESSION_COOKIE = `${SESSION_COOKIE_NAME}=${NO_GITHUB_SESSION_ID}`;
 const SESSION_EXPIRES_AT = 4_070_908_800; // 2099-01-01T00:00:00Z
 const GITHUB_API = "https://api.github.com";
 
@@ -288,9 +312,13 @@ export const origin_for = (app: AppName, handle: WorkerdHandle): string => {
 
 export type Rendered = { url: string; status: number; location: string | null; body: string };
 
-export const render = async (url: string, timeout_ms: number): Promise<Result<Rendered, string>> => {
+export const render = async (
+	url: string,
+	timeout_ms: number,
+	cookie: string | null = SESSION_COOKIE,
+): Promise<Result<Rendered, string>> => {
 	const response = await fetch(url, {
-		headers: { cookie: SESSION_COOKIE },
+		headers: cookie === null ? {} : { cookie },
 		redirect: "manual",
 		signal: AbortSignal.timeout(timeout_ms),
 	}).then(
@@ -455,6 +483,7 @@ export const boot_render_env = async (on_boot: (handle: WorkerdHandle) => void):
 			expiresAt: SESSION_EXPIRES_AT,
 			access_token: "render-crawl-github-token",
 		});
+		await db.insert(session).values({ id: NO_GITHUB_SESSION_ID, userId: E2E_USER_ID, expiresAt: SESSION_EXPIRES_AT });
 	});
 
 	const via_api = await seed_through_api(main);

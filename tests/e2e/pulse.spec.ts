@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { E2E_SESSION_ID } from "./fixtures/outline-ids";
 
 /**
  * Phase 4B — pulse dashboard rendering smoke tests.
@@ -30,6 +31,8 @@ const inject_test_user = async (context: any) => {
 			});
 		},
 	);
+	// The worker validates the session cookie on browser API calls (project create).
+	await context.addCookies([{ name: "auth_session", value: E2E_SESSION_ID, domain: "localhost", path: "/" }]);
 };
 
 const create_project = async (page: any, projectId: string) => {

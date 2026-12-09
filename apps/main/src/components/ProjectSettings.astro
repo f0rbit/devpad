@@ -10,59 +10,85 @@ const { project } = Astro.props;
 const _mode = project ? "edit" : "create";
 ---
 
-<section id="project-settings" data-user={_user?.id ?? null} data-pid={project?.id ?? null}>
-	<div>
-		<label for="project_id">project id</label>
-		<input type="text" id="project_id" value={project?.project_id ?? ""} required />
-		<label for="status">status</label>
-		<select id="status" value={project?.status ?? "DEVELOPMENT"}>
-			<option selected={project?.status == "DEVELOPMENT"}>development</option>
-			<option selected={project?.status == "RELEASED"}>released</option>
-			<option selected={project?.status == "STOPPED"}>stopped</option>
-			<option selected={project?.status == "LIVE"}>live</option>
-			<option selected={project?.status == "FINISHED"}>finished</option>
-			<option selected={project?.status == "PAUSED"}>paused</option>
-			<option selected={project?.status == "ABANDONED"}>abandoned</option>
-		</select>
-	</div>
-	<div>
-		<label for="name">name</label>
-		<input type="text" id="name" value={project?.name ?? ""} />
-		<label for="icon_url">icon url</label>
-		<input type="text" id="icon-url" value={project?.icon_url ?? ""} />
-	</div>
-	<div>
-		<label for="description">description</label>
-		<input type="text" id="description" value={project?.description ?? ""} />
-	</div>
-	<div>
-		<label for="link_text">link text</label>
-		<input type="text" id="link_text" value={project?.link_text ?? ""} />
-		<label for="link_url">link url</label>
-		<input type="text" id="link_url" value={project?.link_url ?? ""} />
-	</div>
-	<div>
-		<label for="github_url">github url</label>
-		<input type="text" id="github_url" value={project?.repo_url ?? ""} />
-		<input type="number" id="github_repo_id" value={project?.repo_id ?? ""} style="display: none;" />
-		<label for="visibility">visibility</label>
-		<select id="visibility" value={project?.visibility ?? "PRIVATE"}>
-			<option selected={project?.visibility == "PUBLIC"}>public</option>
-			<option selected={project?.visibility == "PRIVATE"}>private</option>
-			<option selected={project?.visibility == "HIDDEN"}>hidden</option>
-			<option selected={project?.visibility == "ARCHIVED"}>archived</option>
-			<option selected={project?.visibility == "DRAFT"}>draft</option>
-			<option selected={project?.visibility == "DELETED"}>deleted</option>
-		</select>
-	</div>
-	<div>
-		<a role="button" id="submit">{_mode == "create" ? "create" : "save"}</a>
+<section id="project-settings" class="stack" data-user={_user?.id ?? null} data-pid={project?.id ?? null}>
+	<fieldset class="fieldset">
+		<legend class="fieldset-legend">project</legend>
+		<div class="fieldset-body">
+			<div class="project-settings-grid">
+				<div class="form-field">
+					<label class="form-field-label" for="project_id">project id<span class="form-field-required" aria-hidden="true">*</span></label>
+					<input class="input" type="text" id="project_id" value={project?.project_id ?? ""} required />
+				</div>
+				<div class="form-field">
+					<label class="form-field-label" for="name">name</label>
+					<input class="input" type="text" id="name" value={project?.name ?? ""} />
+				</div>
+			</div>
+			<div class="form-field">
+				<label class="form-field-label" for="description">description</label>
+				<input class="input" type="text" id="description" value={project?.description ?? ""} />
+			</div>
+			<div class="project-settings-grid">
+				<div class="form-field">
+					<label class="form-field-label" for="status">status</label>
+					<span class="select-wrap">
+						<select class="select" id="status">
+							<option selected={project?.status == "DEVELOPMENT"}>development</option>
+							<option selected={project?.status == "RELEASED"}>released</option>
+							<option selected={project?.status == "STOPPED"}>stopped</option>
+							<option selected={project?.status == "LIVE"}>live</option>
+							<option selected={project?.status == "FINISHED"}>finished</option>
+							<option selected={project?.status == "PAUSED"}>paused</option>
+							<option selected={project?.status == "ABANDONED"}>abandoned</option>
+						</select>
+					</span>
+				</div>
+				<div class="form-field">
+					<label class="form-field-label" for="visibility">visibility</label>
+					<span class="select-wrap">
+						<select class="select" id="visibility">
+							<option selected={project?.visibility == "PUBLIC"}>public</option>
+							<option selected={(project?.visibility ?? "PRIVATE") == "PRIVATE"}>private</option>
+							<option selected={project?.visibility == "HIDDEN"}>hidden</option>
+							<option selected={project?.visibility == "ARCHIVED"}>archived</option>
+							<option selected={project?.visibility == "DRAFT"}>draft</option>
+							<option selected={project?.visibility == "DELETED"}>deleted</option>
+						</select>
+					</span>
+				</div>
+			</div>
+		</div>
+	</fieldset>
+	<fieldset class="fieldset">
+		<legend class="fieldset-legend">links</legend>
+		<div class="fieldset-body">
+			<div class="project-settings-grid">
+				<div class="form-field">
+					<label class="form-field-label" for="github_url">github url</label>
+					<input class="input" type="text" id="github_url" value={project?.repo_url ?? ""} />
+					<input type="number" id="github_repo_id" value={project?.repo_id ?? ""} hidden />
+				</div>
+				<div class="form-field">
+					<label class="form-field-label" for="icon_url">icon url</label>
+					<input class="input" type="text" id="icon_url" value={project?.icon_url ?? ""} />
+				</div>
+				<div class="form-field">
+					<label class="form-field-label" for="link_text">link text</label>
+					<input class="input" type="text" id="link_text" value={project?.link_text ?? ""} />
+				</div>
+				<div class="form-field">
+					<label class="form-field-label" for="link_url">link url</label>
+					<input class="input" type="text" id="link_url" value={project?.link_url ?? ""} />
+				</div>
+			</div>
+		</div>
+	</fieldset>
+	<p id="error" class="form-error" role="alert"></p>
+	<div class="row row-sm">
+		<button type="button" class="btn btn-primary" id="submit">{_mode == "create" ? "create project" : "save"}</button>
 		{_mode == "edit" && project?.repo_url && (
-			<a role="button" id="scan-repo">scan repository</a>
+			<button type="button" class="btn btn-secondary" id="scan-repo">scan repository</button>
 		)}
-	</div>
-	<div>
-		<p id="error"></p>
 	</div>
 </section>
 
@@ -109,16 +135,12 @@ const _mode = project ? "edit" : "create";
 			current_version: null,
 		};
 
-		try {
-			const client = getBrowserClient();
-			await client.projects.upsert(body);
-			// go to project page
-			window.location.href = `/project/${project_id}`;
-		} catch (error) {
-			document.getElementById("error")!.innerText = "Error submitting request";
-			console.error(error);
+		const result = await getBrowserClient().projects.upsert(body);
+		if (!result.ok) {
+			document.getElementById("error")!.innerText = result.error.message;
 			return;
 		}
+		window.location.href = `/project/${project_id}`;
 	}
 
 	document.getElementById("submit")?.addEventListener("click", create_project);
@@ -168,32 +190,14 @@ const _mode = project ? "edit" : "create";
 	document.getElementById("scan-repo")?.addEventListener("click", scanRepository);
 </script>
 
-<style scoped>
-	label {
-		font-size: smaller;
-	}
-	section div {
-		display: flex;
-		width: 100%;
-		flex-direction: row;
-		gap: 5px;
-		align-items: center;
-	}
-	section {
-		display: flex;
-		flex-direction: column;
-		gap: 4px;
+<style>
+	.project-settings-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+		gap: var(--space-md);
 	}
 
-	section label {
-		width: max-content;
-		white-space: nowrap;
-	}
-
-	section > div > label:first-child {
-		min-width: 5rem;
-	}
-	section input[type="text"] {
-		width: 100%;
+	#error:empty {
+		display: none;
 	}
 </style>
