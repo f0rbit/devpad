@@ -111,6 +111,10 @@ export const RUN_STATUS = {
 	cancelled: { tone: "neutral", label: "cancelled", icon: "ban" },
 } as const satisfies Record<RunStatus, StatusSpec>;
 
+// Pure per-status facts live with the pipelines service (no UI dependency); re-exported here so the
+// UI keeps ONE import site for the status vocabulary.
+export { RUN_IN_FLIGHT, RUN_NEEDS_HUMAN, RUN_NEEDS_HUMAN_STATUSES } from "../services/pipelines/run-status";
+
 /** Pipeline stage events (run-detail timeline). Machine progress is info; a request for a human is warning. */
 export const STAGE_EVENT = {
 	deploy_started: { tone: "info", label: "deploy started", icon: "rocket" },
@@ -128,6 +132,26 @@ export const STAGE_EVENT = {
 	warning: { tone: "warning", label: "warning", icon: "triangle-alert" },
 	error: { tone: "error", label: "error", icon: "x" },
 } as const satisfies Record<StageEventKind, StatusSpec>;
+
+/**
+ * The spec for ONE stage event. Most kinds are fixed by `STAGE_EVENT`; a
+ * `gate_verdict` is read from its payload (`type`: manual | auto | analysis,
+ * `verdict`: Pass | Fail — older rows are lowercase) so the timeline says what
+ * happened: a human approving or denying, or an automatic gate passing or
+ * failing, in the matching tone. An unreadable payload keeps the generic spec.
+ */
+export const stage_event_spec = (kind: StageEventKind, payload: unknown): StatusSpec => {
+	const generic = STAGE_EVENT[kind];
+	if (kind !== "gate_verdict" || typeof payload !== "object" || payload === null) return generic;
+	const verdict = "verdict" in payload && typeof payload.verdict === "string" ? payload.verdict.toLowerCase() : null;
+	const gate_type = "type" in payload && typeof payload.type === "string" ? payload.type : null;
+	if (verdict !== "pass" && verdict !== "fail") return generic;
+	const manual = gate_type === "manual";
+	if (verdict === "pass") {
+		return { tone: "success", label: manual ? "approved" : `${gate_type ?? "auto"} gate passed`, icon: "check" };
+	}
+	return { tone: "error", label: manual ? "denied" : "gate failed", icon: "x" };
+};
 
 export const TASK_PROGRESS = {
 	UNSTARTED: { tone: "neutral", label: "unstarted", icon: "circle-dashed" },

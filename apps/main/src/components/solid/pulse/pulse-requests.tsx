@@ -8,6 +8,7 @@ import {
 	latency_series,
 	minute_label,
 	RANGE_LABEL,
+	RANGE_MS,
 	type PulseRange,
 	type PulseReadError as ReadError,
 } from "./pulse-model";
@@ -48,6 +49,7 @@ function PulseRequestsContent(props: PulseRequestsProps) {
 				fallback={
 					!props.error && (
 						<Empty
+							size="sm"
 							title="no request data"
 							description="latency stats appear once your project starts reporting request timings."
 						/>
@@ -67,13 +69,15 @@ function PulseRequestsContent(props: PulseRequestsProps) {
 						<span class="pulse-card-title">latency</span>
 						<span class="text-sm text-faint">{RANGE_LABEL[props.range]}</span>
 					</div>
-					<MiniChart
-						size="full"
-						series={latency_series(props.latency)}
-						formatY={axis_ms}
-						formatX={minute_label(span())}
-						ariaLabel={`request latency percentiles, ${RANGE_LABEL[props.range]}`}
-					/>
+					<div class="pulse-chart">
+						<MiniChart
+							size="full"
+							series={latency_series(props.latency)}
+							formatY={axis_ms}
+							formatX={minute_label(span(), RANGE_MS[props.range])}
+							ariaLabel={`request latency percentiles, ${RANGE_LABEL[props.range]}`}
+						/>
+					</div>
 				</Card>
 			</Show>
 		</div>

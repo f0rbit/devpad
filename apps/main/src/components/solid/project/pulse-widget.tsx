@@ -46,12 +46,14 @@ function PulseWidgetContent(props: PulseWidgetProps) {
 								{count(errors())} {errors() === 1 ? "error" : "errors"}
 							</a>
 						</div>
-						<MiniChart
-							size="compact"
-							series={widget_series(props.summary?.by_day ?? [])}
-							ariaLabel="pageviews, last 7 days"
-							empty={<b>no pageviews in this window</b>}
-						/>
+						<div class="pulse-chart">
+							<MiniChart
+								size="compact"
+								series={widget_series(props.summary?.by_day ?? [])}
+								ariaLabel="pageviews, last 7 days"
+								empty={<b>no pageviews in this window</b>}
+							/>
+						</div>
 					</>
 				}
 			>

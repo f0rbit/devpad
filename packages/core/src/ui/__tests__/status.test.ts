@@ -10,8 +10,11 @@ import {
 	due_state_of,
 	grant_state_of,
 	PR_STATE,
+	RUN_IN_FLIGHT,
+	RUN_NEEDS_HUMAN_STATUSES,
 	RUN_STATUS,
 	STAGE_EVENT,
+	stage_event_spec,
 	STATUS_MAPS,
 	status_spec,
 } from "../status";
@@ -138,5 +141,48 @@ describe("stage_statuses", () => {
 	});
 	test("an unknown current stage highlights nothing", () => {
 		expect(stage_statuses(stages, "nope")).toEqual(["upcoming", "upcoming", "upcoming"]);
+	});
+});
+
+describe("stage_event_spec", () => {
+	test("a manual verdict reads approved / denied", () => {
+		expect(stage_event_spec("gate_verdict", { type: "manual", verdict: "Pass" })).toEqual({
+			tone: "success",
+			label: "approved",
+			icon: "check",
+		});
+		expect(stage_event_spec("gate_verdict", { type: "manual", verdict: "Fail" })).toEqual({
+			tone: "error",
+			label: "denied",
+			icon: "x",
+		});
+	});
+
+	test("an automatic verdict names the gate; lowercase legacy verdicts still read", () => {
+		expect(stage_event_spec("gate_verdict", { type: "auto", verdict: "Pass" }).label).toBe("auto gate passed");
+		expect(stage_event_spec("gate_verdict", { type: "auto", verdict: "pass" }).tone).toBe("success");
+		expect(stage_event_spec("gate_verdict", { type: "analysis", verdict: "Fail" })).toEqual({
+			tone: "error",
+			label: "gate failed",
+			icon: "x",
+		});
+	});
+
+	test("an unreadable payload, a pending verdict or another kind keeps the generic spec", () => {
+		expect(stage_event_spec("gate_verdict", null)).toBe(STAGE_EVENT.gate_verdict);
+		expect(stage_event_spec("gate_verdict", { type: "manual" })).toBe(STAGE_EVENT.gate_verdict);
+		expect(stage_event_spec("gate_verdict", { type: "manual", verdict: "pending" })).toBe(STAGE_EVENT.gate_verdict);
+		expect(stage_event_spec("deploy_started", { verdict: "Pass" })).toBe(STAGE_EVENT.deploy_started);
+	});
+});
+
+describe("run status facts", () => {
+	test("needs-human is exactly the warning-toned statuses", () => {
+		const warning = RUN_STATUSES.filter((status) => RUN_STATUS[status].tone === "warning");
+		expect([...RUN_NEEDS_HUMAN_STATUSES].toSorted()).toEqual(warning.toSorted());
+	});
+
+	test("every needs-human run is still in flight", () => {
+		for (const status of RUN_NEEDS_HUMAN_STATUSES) expect(RUN_IN_FLIGHT[status]).toBe(true);
 	});
 });

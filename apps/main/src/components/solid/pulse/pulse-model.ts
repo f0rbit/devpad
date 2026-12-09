@@ -17,7 +17,7 @@ export type PulseRange = (typeof PULSE_RANGES)[number];
 
 export const DEFAULT_RANGE: PulseRange = "7d";
 
-const RANGE_MS: Record<PulseRange, number> = {
+export const RANGE_MS: Record<PulseRange, number> = {
 	"24h": 24 * 60 * 60 * 1000,
 	"7d": 7 * 24 * 60 * 60 * 1000,
 	"30d": 30 * 24 * 60 * 60 * 1000,
@@ -263,21 +263,53 @@ export const log_view = (log: PulseEventRow): EventView => ({
 export const event_meta = (view: Pick<EventView, "route" | "version">): string =>
 	[view.route, view.version].filter((part): part is string => Boolean(part)).join(" · ");
 
-/** x-axis/readout label for minute buckets: a time within a day, a day beyond. */
+const MULTI_DAY_MS = 36 * 60 * 60 * 1000;
+
+/**
+ * x-axis/readout label for minute buckets. Data spanning days → the day
+ * ("4 dec"); a multi-day window whose data sits within a day → day and time
+ * ("4 dec, 09:05") so the axis still says which day; otherwise the time.
+ */
 export const minute_label =
-	(span_ms: number) =>
+	(span_ms: number, window_ms = 0) =>
 	(ms_value: number): string => {
 		const date = new Date(ms_value);
-		if (span_ms > 36 * 60 * 60 * 1000) {
-			return `${String(date.getUTCDate())} ${date.toLocaleString("en-US", { month: "short", timeZone: "UTC" }).toLowerCase()}`;
-		}
-		return `${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")}`;
+		const day = `${String(date.getUTCDate())} ${date.toLocaleString("en-US", { month: "short", timeZone: "UTC" }).toLowerCase()}`;
+		const time = `${String(date.getUTCHours()).padStart(2, "0")}:${String(date.getUTCMinutes()).padStart(2, "0")}`;
+		if (span_ms > MULTI_DAY_MS) return day;
+		if (window_ms > MULTI_DAY_MS) return `${day}, ${time}`;
+		return time;
 	};
 
 /** A failed pulse read the UI shows: a short title, the HTTP status when there was one, and the raw detail (collapsed). */
 export type PulseReadError = { title: string; status?: number; detail: string };
 
-const zod_issues = z.array(z.object({ code: z.string(), path: z.array(z.unknown()), received: z.string().optional() }));
+type ZodIssueDump = {
+	code: string;
+	path: unknown[];
+	received?: string;
+	unionErrors?: { issues: ZodIssueDump[] }[];
+};
+
+const zod_issue: z.ZodType<ZodIssueDump> = z.lazy(() =>
+	z.object({
+		code: z.string(),
+		path: z.array(z.unknown()),
+		received: z.string().optional(),
+		unionErrors: z.array(z.object({ issues: z.array(zod_issue) })).optional(),
+	}),
+);
+const zod_issues = z.array(zod_issue);
+
+/** One root-level "received undefined" — or a union (`/errors`) whose every branch failed only that way. */
+const is_undefined_root = (issues: readonly ZodIssueDump[]): boolean => {
+	if (issues.length !== 1) return false;
+	const [issue] = issues;
+	if (issue.path.length > 0) return false;
+	if (issue.code === "invalid_type") return issue.received === "undefined";
+	if (issue.code !== "invalid_union" || !issue.unionErrors?.length) return false;
+	return issue.unionErrors.every((branch) => is_undefined_root(branch.issues));
+};
 
 /**
  * The client parses an empty body (204, blank, `null`) as `undefined`, so the schema fails with
@@ -295,11 +327,7 @@ const parse_json_or_undefined = (text: string): unknown => {
 const is_empty_body_failure = (message: string): boolean => {
 	const raw: unknown = parse_json_or_undefined(message);
 	const parsed = zod_issues.safeParse(raw);
-	if (!parsed.success) return false;
-	const [issue, ...rest] = parsed.data;
-	return (
-		rest.length === 0 && issue.code === "invalid_type" && issue.path.length === 0 && issue.received === "undefined"
-	);
+	return parsed.success && is_undefined_root(parsed.data);
 };
 
 export type PulseReadOutcome =

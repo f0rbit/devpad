@@ -1,5 +1,6 @@
 import type { PulseErrorIssue, PulseEventRow, PulseSummary } from "@devpad/api";
 import { describe, expect, test } from "bun:test";
+import { PulseErrorsResultSchema } from "@devpad/schema/pulse";
 import {
 	classify_read_error,
 	day_ms,
@@ -206,6 +207,9 @@ describe("event rows", () => {
 		const t = Date.UTC(2026, 11, 4, 9, 5);
 		expect(minute_label(60 * 60 * 1000)(t)).toBe("09:05");
 		expect(minute_label(7 * 24 * 60 * 60 * 1000)(t)).toBe("4 dec");
+		// A 7-day window whose data sits within hours still names the day.
+		expect(minute_label(60 * 60 * 1000, 7 * 24 * 60 * 60 * 1000)(t)).toBe("4 dec, 09:05");
+		expect(minute_label(60 * 60 * 1000, 24 * 60 * 60 * 1000)(t)).toBe("09:05");
 	});
 });
 
@@ -213,6 +217,16 @@ describe("read failures", () => {
 	test("503 / pulse_unreachable is the offline state", () => {
 		expect(classify_read_error({ message: "x", status_code: 503 }, "t")).toEqual({ kind: "unreachable" });
 		expect(classify_read_error({ message: "x", code: "pulse_unreachable" }, "t")).toEqual({ kind: "unreachable" });
+	});
+
+	test("an empty body against a union schema (/errors) is no data too", () => {
+		const parsed = PulseErrorsResultSchema.safeParse(undefined);
+		if (parsed.success) throw new Error("expected the empty body to fail");
+		expect(classify_read_error({ message: parsed.error.message }, "t")).toEqual({ kind: "empty" });
+		// A union whose branch failed on a real field is contract drift, not "no data".
+		const drift = PulseErrorsResultSchema.safeParse({ issues: [{ fingerprint: 1 }] });
+		if (drift.success) throw new Error("expected drift to fail");
+		expect(classify_read_error({ message: drift.error.message }, "t").kind).toBe("failed");
 	});
 
 	test("an empty body (no HTTP status, the root-level received-undefined issue) is no data, not an error", () => {

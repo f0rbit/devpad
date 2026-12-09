@@ -26,6 +26,20 @@ export function format_duration(ms: number | null | undefined): string {
 	return with_rest(`${String(Math.floor(hours / 24))} d`, hours % 24, "h");
 }
 
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"] as const;
+
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+/** The house date: "7 dec 2026". Local time, lowercase month. */
+export function format_date(date: Date): string {
+	return `${String(date.getDate())} ${MONTHS[date.getMonth()] ?? ""} ${String(date.getFullYear())}`;
+}
+
+/** The house date and time: "7 dec 2026, 20:43". Local time, 24-hour clock. */
+export function format_date_time(date: Date): string {
+	return `${format_date(date)}, ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
 /**
  * Format a date as relative time string (e.g. "2h ago")
  */

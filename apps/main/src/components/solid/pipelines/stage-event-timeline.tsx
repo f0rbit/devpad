@@ -3,24 +3,27 @@
  *
  * Stage-event timeline for the run-detail page, on the library Timeline.
  *
- * Fetches via `client.pipelines.events.list(run_id)` on mount. Each event is
+ * Seeded from the page's server-side events read (`initial`); it fetches
+ * `client.pipelines.events.list(run_id)` itself only when that read failed. Each event is
  * a timeline item: a ring in the kind's core tone (`STAGE_EVENT`, the one
  * status vocabulary), the kind label + stage as the
  * title, a relative time as `meta` (absolute ISO in the `title` attr) and
  * the payload as an expandable CodeBlock.
  */
 
-import { STAGE_EVENT, TIMELINE_TONE } from "@devpad/core/ui";
+import { stage_event_spec, TIMELINE_TONE } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineStageEvent } from "@devpad/schema";
 import { try_catch } from "@f0rbit/corpus";
 import { Banner, CodeBlock, Empty, Skeleton, Timeline, type TimelineItem } from "@f0rbit/ui";
-import { createSignal, onMount, Show } from "solid-js";
+import { createMemo, createSignal, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 
 type StageEventTimelineProps = {
 	run_id: string;
+	/** The page's server-side events read; `null` when that read failed. */
+	initial?: PipelineStageEvent[] | null;
 };
 
 /**
@@ -54,13 +57,16 @@ const stringify_payload = (payload: unknown): string => {
 	return serialized.ok ? serialized.value : "[unserializable payload]";
 };
 
-const to_item = (ev: PipelineStageEvent): TimelineItem => ({
-	id: ev.id,
-	tone: TIMELINE_TONE[STAGE_EVENT[ev.kind].tone],
-	title: `${STAGE_EVENT[ev.kind].label} · ${ev.stage_name}`,
-	meta: <time title={ev.ts}>{format_relative(ev.ts)}</time>,
-	children: <CodeBlock language="json" code={stringify_payload(ev.payload)} />,
-});
+const to_item = (ev: PipelineStageEvent): TimelineItem => {
+	const spec = stage_event_spec(ev.kind, ev.payload);
+	return {
+		id: ev.id,
+		tone: TIMELINE_TONE[spec.tone],
+		title: `${spec.label} · ${ev.stage_name}`,
+		meta: <time title={ev.ts}>{format_relative(ev.ts)}</time>,
+		children: <CodeBlock language="json" code={stringify_payload(ev.payload)} />,
+	};
+};
 
 export default function StageEventTimeline(props: StageEventTimelineProps) {
 	return (
@@ -71,9 +77,14 @@ export default function StageEventTimeline(props: StageEventTimelineProps) {
 }
 
 const StageEventTimelineContent = (props: StageEventTimelineProps) => {
-	const [events, setEvents] = createSignal<PipelineStageEvent[]>([]);
-	const [loading, setLoading] = createSignal<boolean>(true);
+	// Seeded from the page's server read, so the timeline renders populated with no skeleton.
+	// Only a failed server read (`initial` null) makes the island fetch for itself.
+	const seeded = props.initial ?? null;
+	const [events, setEvents] = createSignal<PipelineStageEvent[]>(seeded ?? []);
+	const [loading, setLoading] = createSignal<boolean>(seeded === null);
 	const [error, setError] = createSignal<string | null>(null);
+	// Timeline reads `items` more than once; a memo builds each item's JSX once per change.
+	const items = createMemo(() => events().map(to_item));
 
 	const load = async () => {
 		const client = getBrowserClient();
@@ -88,6 +99,7 @@ const StageEventTimelineContent = (props: StageEventTimelineProps) => {
 	};
 
 	onMount(() => {
+		if (seeded !== null) return;
 		run_task(load(), { component: "stage-event-timeline", action: "load" });
 	});
 
@@ -108,7 +120,7 @@ const StageEventTimelineContent = (props: StageEventTimelineProps) => {
 			</Show>
 
 			<Show when={events().length > 0}>
-				<Timeline items={events().map(to_item)} />
+				<Timeline items={items()} />
 			</Show>
 		</div>
 	);

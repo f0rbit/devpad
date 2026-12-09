@@ -175,12 +175,19 @@ export const CENSUS_STATES: readonly CensusState[] = [
 		{ app: "main", template: "/project/:project_id/pipeline", context: "pipeline · awaiting approval" },
 		["grants", "templates", "dashboard"],
 	),
+	// Pulse twice: the outline project is the populated pulse fixture (`tests/render/pulse-fixture.ts`),
+	// the pipeline project gets empty 204s — every tab is shot both ways.
 	...tab_states("pulse", { app: "main", template: "/project/:project_id/pulse", context: "outline" }, [
 		"errors",
 		"logs",
 		"requests",
 		"subscriptions",
 	]),
+	...tab_states(
+		"pulse",
+		{ app: "main", template: "/project/:project_id/pulse", context: "pipeline · awaiting approval" },
+		["errors", "logs", "requests", "subscriptions"],
+	),
 	{
 		name: "rollback-modal",
 		viewport: true,

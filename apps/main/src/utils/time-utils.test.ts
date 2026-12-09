@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { format_duration } from "./time-utils";
+import { format_date, format_date_time, format_duration } from "./time-utils";
 
 describe("format_duration", () => {
 	test.each([
@@ -19,5 +19,14 @@ describe("format_duration", () => {
 		[100_800_000, "1 d 4 h"],
 	])("%p → %p", (ms, expected) => {
 		expect(format_duration(ms)).toBe(expected);
+	});
+});
+
+describe("house date format", () => {
+	test("lowercase month, 24-hour time", () => {
+		const date = new Date(2026, 11, 7, 20, 43);
+		expect(format_date(date)).toBe("7 dec 2026");
+		expect(format_date_time(date)).toBe("7 dec 2026, 20:43");
+		expect(format_date_time(new Date(2026, 0, 3, 9, 5))).toBe("3 jan 2026, 09:05");
 	});
 });

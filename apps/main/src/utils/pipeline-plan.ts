@@ -134,6 +134,9 @@ export const decision_for_transition = (events: unknown, to_stage: string): Gate
 	return latest?.payload ?? null;
 };
 
+/** The one node a completed atomic run with no recorded stage renders. */
+export const ATOMIC_STAGE = "atomic";
+
 /** External deploy runs (#155): CI owns staging, so the rollout snapshot may lack it. */
 const external_stage_list = (rollout_stages: string[]): string[] => {
 	if (rollout_stages.length === 0) return ["staging", "production"];
@@ -172,8 +175,12 @@ export const stages_for_run = (
 		return { stages, current_index: idx };
 	}
 	// Orchestrated: an atomic rollout has no stage list, so the known current
-	// stage is the one stage to render.
+	// stage is the one stage to render. A completed atomic run that never
+	// recorded a stage renders one done "atomic" node rather than nothing.
 	const stages = rollout_stages.length === 0 && current !== null ? [current] : rollout_stages;
-	if (run.status === "completed") return { stages, current_index: -1, done_count: stages.length };
+	if (run.status === "completed") {
+		const done = stages.length > 0 ? stages : [ATOMIC_STAGE];
+		return { stages: done, current_index: -1, done_count: done.length };
+	}
 	return { stages, current_index: current === null ? -1 : stages.indexOf(current) };
 };

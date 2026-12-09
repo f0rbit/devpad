@@ -1,6 +1,6 @@
 import { StageTrack, type StageTrackStage } from "@devpad/core/ui";
 import type { PipelineRun, RunStatus } from "@devpad/schema";
-import { Banner, Empty } from "@f0rbit/ui";
+import { Banner } from "@f0rbit/ui";
 import { Show } from "solid-js";
 import IslandBoundary, { report_island_error } from "@/components/solid/pipelines/island-boundary";
 import { ROLLOUT_READ_ERROR, read_rollout, stages_for_run } from "@/utils/pipeline-plan";
@@ -47,26 +47,16 @@ const RunProgressContent = (props: RunProgressProps) => {
 					{ROLLOUT_READ_ERROR}
 				</Banner>
 			</Show>
-			<Show when={rollout_read.ok}>
-				<Show
-					when={stages().length > 0}
-					fallback={
-						<Empty
-							size="sm"
-							title="no stage list"
-							description="The rollout plan names no stages and the run doesn't record one."
-						/>
-					}
-				>
-					<StageTrack
-						stages={stages()}
-						current={current()}
-						done_count={progress()?.done_count}
-						attention={waiting() !== undefined}
-						class="run-stage-track"
-						data-testid="run-stage-track"
-					/>
-				</Show>
+			{/* An empty list renders nothing: the page omits the "stages" section for it. */}
+			<Show when={rollout_read.ok && stages().length > 0}>
+				<StageTrack
+					stages={stages()}
+					current={current()}
+					done_count={progress()?.done_count}
+					attention={waiting() !== undefined}
+					class={stages().length === 1 ? "run-stage-track run-stage-track-single" : "run-stage-track"}
+					data-testid="run-stage-track"
+				/>
 			</Show>
 		</div>
 	);

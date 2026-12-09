@@ -2,24 +2,18 @@ import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { grant_state_of, StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineGrant } from "@devpad/schema";
-import { Banner, Button, DataTable, type DataTableColumn, Empty } from "@f0rbit/ui";
+import { Banner, Button, DataTable, type DataTableColumn, Empty, Section } from "@f0rbit/ui";
 import Check from "lucide-solid/icons/check";
 import X from "lucide-solid/icons/x";
 import { createSignal, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
+import { format_date } from "@/utils/time-utils";
 
 type GrantsListProps = {
 	grants: PipelineGrant[];
 };
 
-const format_date = (dateString: string | null) => {
-	if (!dateString) return null;
-	return new Date(dateString).toLocaleDateString("en-US", {
-		month: "short",
-		day: "numeric",
-		year: "numeric",
-	});
-};
+const granted_on = (at: string | null): string | null => (at ? format_date(new Date(at)) : null);
 
 export default function GrantsList(props: GrantsListProps) {
 	return (
@@ -73,7 +67,7 @@ function GrantsListContent(props: GrantsListProps) {
 		{
 			key: "granted",
 			header: "granted",
-			render: (grant) => <span class="text-faint">{format_date(grant.granted_at) ?? "—"}</span>,
+			render: (grant) => <span class="text-faint">{granted_on(grant.granted_at) ?? "—"}</span>,
 		},
 		{
 			key: "actions",
@@ -113,16 +107,24 @@ function GrantsListContent(props: GrantsListProps) {
 	];
 
 	return (
-		<div class="stack stack-sm">
-			<Show when={error()}>{(message) => <Banner tone="error" title={message()} />}</Show>
-			<DataTable
-				label="grants"
-				data-testid="grants-table"
-				rows={grants()}
-				rowKey={(grant) => grant.id}
-				columns={columns}
-				empty={<Empty size="sm" title="no grants" description="No grants have been requested for this package yet." />}
-			/>
-		</div>
+		<Section title="grants" level={3}>
+			<div class="stack stack-sm">
+				<Show when={error()}>{(message) => <Banner tone="error" title={message()} />}</Show>
+				<Show
+					when={grants().length > 0}
+					fallback={
+						<Empty size="sm" title="no grants" description="No grants have been requested for this package yet." />
+					}
+				>
+					<DataTable
+						label="grants"
+						data-testid="grants-table"
+						rows={grants()}
+						rowKey={(grant) => grant.id}
+						columns={columns}
+					/>
+				</Show>
+			</div>
+		</Section>
 	);
 }

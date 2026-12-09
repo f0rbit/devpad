@@ -39,6 +39,7 @@ function PulseOverviewContent(props: PulseOverviewProps) {
 				fallback={
 					<Show when={!props.error}>
 						<Empty
+							size="sm"
 							title="no analytics data yet"
 							description="once your project starts emitting events, summary stats will appear here."
 						/>
@@ -53,17 +54,19 @@ function PulseOverviewContent(props: PulseOverviewProps) {
 								<span class="pulse-card-title">pageviews · errors</span>
 								<span class="text-sm text-faint">{RANGE_LABEL[props.range]}</span>
 							</div>
-							<MiniChart
-								size="full"
-								series={overview_series(summary().by_day)}
-								ariaLabel={`pageviews and errors, ${RANGE_LABEL[props.range]}`}
-								empty={
-									<>
-										<b>no pageviews in this window</b>
-										events arrive once the pulse SDK is installed
-									</>
-								}
-							/>
+							<div class="pulse-chart">
+								<MiniChart
+									size="full"
+									series={overview_series(summary().by_day)}
+									ariaLabel={`pageviews and errors, ${RANGE_LABEL[props.range]}`}
+									empty={
+										<>
+											<b>no pageviews in this window</b>
+											events arrive once the pulse SDK is installed
+										</>
+									}
+								/>
+							</div>
 						</Card>
 					</>
 				)}

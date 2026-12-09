@@ -2912,6 +2912,11 @@ button.outline-row {
 	margin: 0;
 }
 
+/* A one-stage track sits at the start of the row, not centred across the page. */
+.run-stage-track-single {
+	max-width: 10rem;
+}
+
 /* ==========================================================================
    PROJECT TABS + PIPELINE TAB (ui-system 3.1)
    ========================================================================== */
@@ -2928,12 +2933,18 @@ button.outline-row {
 	gap: var(--space-xs);
 }
 
+/* Tabs, then the package line right after them (not pushed to the far edge). */
 .pipeline-toolbar {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	justify-content: space-between;
 	gap: var(--space-sm) var(--space-md);
+}
+
+.pipeline-package,
+.pipeline-package > a {
+	min-width: 0;
+	max-width: 100%;
 }
 
 .pipeline-run-list {
@@ -2947,8 +2958,8 @@ button.outline-row {
    on a Stat via `class`, or on a wrapper holding a Stat + `.stat-strip-delta`);
    it re-points --border so a Stat inside draws no box of its own. */
 .stat-strip {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+	display: flex;
+	flex-wrap: wrap;
 	gap: 1px;
 	background: var(--border);
 	border: 1px solid var(--border);
@@ -2957,6 +2968,8 @@ button.outline-row {
 }
 
 .stat-strip-cell {
+	/* Wrapped rows stretch to the full width, so no row ends in an empty shaded cell. */
+	flex: 1 1 7.5rem;
 	--border: transparent;
 	display: flex;
 	flex-direction: column;
@@ -2966,6 +2979,12 @@ button.outline-row {
 	border-radius: 0;
 	background: var(--bg);
 	font-variant-numeric: tabular-nums;
+}
+
+/* A Stat nested inside a wrapper cell (pulse KPI + delta): left-aligned like a bare cell. */
+.stat-strip-stat {
+	align-items: flex-start;
+	text-align: left;
 }
 
 .stat-strip-delta {
@@ -3034,12 +3053,39 @@ button.outline-row {
 }
 
 /* pulse: tabs, KPI strip, event rows, widget */
+/* Clips MiniChart's visually-hidden data table: a <table> grows to fit every row (hundreds
+   for long ranges) and would stretch the page. Remove once @f0rbit/ui wraps it (0.2.2+). */
+.pulse-chart {
+	position: relative;
+	overflow: clip;
+}
+
 .pulse-toolbar {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-sm);
+}
+
+/* The tabs scroll sideways on narrow screens instead of wrapping onto a second row. */
+.pulse-tabs-scroll {
+	min-width: 0;
+	max-width: 100%;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+
+.pulse-tabs-scroll > * {
+	flex-wrap: nowrap;
+	max-width: none;
+}
+
+/* Tighter items on phones so all five tabs fit one row; the scroll is only a fallback. */
+@media (max-width: 480px) {
+	.pulse-tabs-scroll a {
+		padding-inline: var(--space-xs);
+	}
 }
 
 .pulse-card-title {
@@ -3083,6 +3129,12 @@ button.outline-row {
 
 .pulse-event + .pulse-event {
 	border-top: 1px solid var(--border);
+}
+
+/* A common minimum so log levels (info / warn / error / debug) line the messages up. */
+.pulse-event-chip {
+	min-width: 4.5rem;
+	justify-content: center;
 }
 
 .pulse-event-message {

@@ -9,7 +9,7 @@
  *
  * Layout (ui-system audit §04): one joined Stat strip (run counts next to the
  * duration numbers), then verdict bars per gate type in tone `-fg` with
- * numeric labels, then the pulse-not-connected notice.
+ * numeric labels, then a quiet pulse-not-connected line.
  *
  * Adversary checklist (per plan):
  *   - Null p50 / p95 render as "—" not "NaN" — see `format_duration`.
@@ -22,7 +22,8 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { GATE_VERDICT } from "@devpad/core/ui";
 import type { DashboardResponse } from "@devpad/schema/validation";
-import { Banner, Empty, Section, SegmentedControl, Stat } from "@f0rbit/ui";
+import { Empty, Section, SegmentedControl, Stat } from "@f0rbit/ui";
+import Info from "lucide-solid/icons/info";
 import { For, Show } from "solid-js";
 import { format_duration } from "@/utils/time-utils";
 
@@ -139,52 +140,54 @@ function PipelineDashboardContent(props: PipelineDashboardProps) {
 	}));
 	const legend = <VerdictLegend />;
 	const window_value = () => WINDOW_OPTIONS.find((opt) => opt.ms === props.window_ms)?.label ?? String(props.window_ms);
+	const window_picker = (
+		<SegmentedControl label="dashboard window" size="sm" value={window_value()} items={window_items} />
+	);
 
 	return (
 		<div class="stack stack-lg" data-testid="pipeline-dashboard">
-			<div class="row row-between">
-				<span class="text-sm text-faint">run activity</span>
-				<SegmentedControl label="dashboard window" size="sm" value={window_value()} items={window_items} />
-			</div>
+			<Section title="run activity" level={3} actions={window_picker}>
+				<Show
+					when={!is_empty(data())}
+					fallback={
+						<Empty
+							size="sm"
+							title="no runs in this window"
+							description="No pipeline activity was recorded over this window. Start a run or widen the window."
+						/>
+					}
+				>
+					<div class="stat-strip">
+						<Stat
+							class="stat-strip-cell"
+							data-testid="dashboard-run-total"
+							data-run-total={counts().total}
+							value={format_int(counts().total)}
+							label="runs"
+						/>
+						<Stat
+							class="stat-strip-cell"
+							data-testid="dashboard-run-completed"
+							data-run-completed={counts().completed}
+							value={format_int(counts().completed)}
+							label="completed"
+						/>
+						<Stat class="stat-strip-cell" value={format_int(counts().in_flight)} label="in flight" />
+						<Stat class="stat-strip-cell" value={format_int(counts().failed)} label="failed" />
+						<Stat class="stat-strip-cell" value={format_duration(data().latency_p50_ms)} label="p50 duration" />
+						<Stat class="stat-strip-cell" value={format_duration(data().latency_p95_ms)} label="p95 duration" />
+						<Stat class="stat-strip-cell" value={format_pct(data().rollback_rate)} label="rollback rate" />
+						<Stat
+							class="stat-strip-cell"
+							value={format_duration(data().approval_turnaround_p50_ms)}
+							label="approval p50"
+						/>
+					</div>
+				</Show>
+			</Section>
 
-			<Show
-				when={!is_empty(data())}
-				fallback={
-					<Empty
-						size="sm"
-						title="no runs in this window"
-						description="No pipeline activity was recorded over this window. Start a run or widen the window."
-					/>
-				}
-			>
-				<div class="stat-strip">
-					<Stat
-						class="stat-strip-cell"
-						data-testid="dashboard-run-total"
-						data-run-total={counts().total}
-						value={format_int(counts().total)}
-						label="runs"
-					/>
-					<Stat
-						class="stat-strip-cell"
-						data-testid="dashboard-run-completed"
-						data-run-completed={counts().completed}
-						value={format_int(counts().completed)}
-						label="completed"
-					/>
-					<Stat class="stat-strip-cell" value={format_int(counts().in_flight)} label="in flight" />
-					<Stat class="stat-strip-cell" value={format_int(counts().failed)} label="failed" />
-					<Stat class="stat-strip-cell" value={format_duration(data().latency_p50_ms)} label="p50 duration" />
-					<Stat class="stat-strip-cell" value={format_duration(data().latency_p95_ms)} label="p95 duration" />
-					<Stat class="stat-strip-cell" value={format_pct(data().rollback_rate)} label="rollback rate" />
-					<Stat
-						class="stat-strip-cell"
-						value={format_duration(data().approval_turnaround_p50_ms)}
-						label="approval p50"
-					/>
-				</div>
-
-				<Section title="gate verdicts" level={4} actions={legend}>
+			<Show when={!is_empty(data())}>
+				<Section title="gate verdicts" level={3} actions={legend}>
 					<div class="stack stack-sm">
 						<VerdictRow label="manual" verdicts={verdicts().manual} />
 						<VerdictRow label="auto" verdicts={verdicts().auto} />
@@ -193,9 +196,13 @@ function PipelineDashboardContent(props: PipelineDashboardProps) {
 				</Section>
 
 				<Show when={data().pulse === null}>
-					<Banner tone="info" size="compact" data-testid="dashboard-pulse-offline">
-						pulse not connected: latency is run duration only
-					</Banner>
+					<p class="row row-sm text-xs text-subtle" data-testid="dashboard-pulse-offline">
+						<Info size={14} aria-hidden="true" />
+						<span>
+							pulse not connected, so durations come from run timestamps only.{" "}
+							<a href={`/project/${props.project_id}/pulse`}>set up pulse</a>
+						</span>
+					</p>
 				</Show>
 			</Show>
 		</div>

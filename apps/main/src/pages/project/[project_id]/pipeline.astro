@@ -1,6 +1,8 @@
 ---
-import type { PipelineAnalysisTemplate, PipelineGrant, PipelinePackage, PipelineRun, RunStatus } from "@devpad/schema";
+import { RUN_IN_FLIGHT } from "@devpad/core/ui";
+import type { PipelineAnalysisTemplate, PipelineGrant, PipelinePackage, PipelineRun } from "@devpad/schema";
 import { Badge, Banner, CodeBlock, Empty } from "@f0rbit/ui";
+import ExternalLink from "lucide-solid/icons/external-link";
 import AnalysisTemplateList from "@/components/solid/pipelines/analysis-template-list";
 import GrantsList from "@/components/solid/pipelines/grants-list";
 import PipelineDashboard, { type PipelineDashboardData } from "@/components/solid/pipelines/pipeline-dashboard";
@@ -84,23 +86,9 @@ const EXT_PKG = pkg && pkg.deploy_mode === "external" ? pkg : null;
 // `external_target` is a typed json column validated at the core read boundary — consume it directly.
 const external_target = EXT_PKG?.external_target ?? null;
 
-// Status vocab is a closed enum derived from the schema — a new RunStatus
-// added to RUN_STATUSES makes this Record non-exhaustive and fails the
-// typecheck, which is the point.
-const IN_FLIGHT: Record<RunStatus, boolean> = {
-	queued: true,
-	deploying: true,
-	unconfirmed: true,
-	baking: true,
-	awaiting_approval: true,
-	rolling_back: true,
-	completed: false,
-	rolled_back: false,
-	failed: false,
-	cancelled: false,
-};
-const in_flight_runs = runs.filter(r => IN_FLIGHT[r.status]);
-const recent_runs = runs.filter(r => !IN_FLIGHT[r.status]);
+// One exhaustive in-flight map in core, shared with the dashboard aggregator.
+const in_flight_runs = runs.filter(r => RUN_IN_FLIGHT[r.status]);
+const recent_runs = runs.filter(r => !RUN_IN_FLIGHT[r.status]);
 
 const tab_href = (name: TabName): string => `/project/${project_id}/pipeline${name === "runs" ? "" : `?tab=${name}`}`;
 const tab_error = { runs: runs_error, grants: grants_error, templates: templates_error, dashboard: dashboard_error }[active_tab];
@@ -139,23 +127,29 @@ const tab_error = { runs: runs_error, grants: grants_error, templates: templates
 							))}
 						</nav>
 
+						{/* One wrapping cluster beside the tabs. External packages link the workflow (which names the repo), so the bare repo link is for orchestrated ones only. */}
 						{pkg && (
-							<div class="cluster text-xs text-faint" data-testid="pipeline-package">
+							<div class="cluster pipeline-package text-xs text-faint" data-testid="pipeline-package">
 								<span class="font-mono">{pkg.name}</span>
 								{EXT_PKG ? (
-									<span class="cluster" data-testid="package-external">
-										<Badge shape="square" size="sm" variant="info">external · deployed by CI</Badge>
-										{external_target && (
-											<a href={github_workflow_url(external_target)} class="font-mono" data-testid="package-external-target">
-												{external_target.repo} / {external_target.workflow}
-											</a>
-										)}
-									</span>
+									<Badge shape="square" size="sm" variant="info" data-testid="package-external">external · deployed by CI</Badge>
 								) : (
 									<Badge shape="square" size="sm">orchestrated</Badge>
 								)}
 								{pkg.default_template_ref && <Badge shape="square" size="sm">{pkg.default_template_ref}</Badge>}
-								{pkg.repo_url && <a href={pkg.repo_url}>repo</a>}
+								{external_target ? (
+									<a href={github_workflow_url(external_target)} class="row row-sm font-mono" data-testid="package-external-target">
+										<span class="truncate">{external_target.repo} / {external_target.workflow}</span>
+										<ExternalLink size={12} aria-hidden="true" />
+									</a>
+								) : (
+									pkg.repo_url && (
+										<a href={pkg.repo_url} class="row row-sm">
+											repository
+											<ExternalLink size={12} aria-hidden="true" />
+										</a>
+									)
+								)}
 							</div>
 						)}
 					</div>

@@ -1,7 +1,7 @@
 import { type GateVerdict, StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineRun, PipelineStageEvent } from "@devpad/schema";
-import { Badge, Banner, Button, Card, FormField, Textarea } from "@f0rbit/ui";
+import { Badge, Banner, Button, Card, FormField, Input } from "@f0rbit/ui";
 import { createSignal, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import IslandBoundary, { report_island_error } from "@/components/solid/pipelines/island-boundary";
@@ -207,12 +207,12 @@ const StageGateContent = (props: StageGateProps) => {
 						<Show when={show_actions()}>
 							<div class="stack stack-sm" data-testid="stage-gate-actions">
 								<FormField label="reason" description="optional, recorded with your decision" id="stage-gate-reason">
-									<Textarea
+									<Input
 										id="stage-gate-reason"
+										type="text"
 										value={reason()}
 										onInput={(e) => setReason(e.currentTarget.value)}
 										placeholder="why are you approving or denying this stage?"
-										rows={2}
 										disabled={loading() !== null}
 										data-testid="stage-gate-reason"
 									/>

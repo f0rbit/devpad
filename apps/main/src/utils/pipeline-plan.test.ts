@@ -214,6 +214,16 @@ describe("stages_for_run · orchestrated atomic + completed", () => {
 		expect(progress.current_index).toBe(-1);
 	});
 
+	test("completed atomic run with no recorded stage renders one done atomic node", () => {
+		if (!atomic.ok) throw new Error(atomic.reason);
+		const progress = stages_for_run(
+			{ current_stage: null, commit_sha: null, kind: "deploy", status: "completed" },
+			atomic.value,
+		);
+		expect(progress.stages).toEqual(["atomic"]);
+		expect(progress.done_count).toBe(1);
+	});
+
 	test("completed atomic run marks its one stage done", () => {
 		if (!atomic.ok) throw new Error(atomic.reason);
 		const progress = stages_for_run(

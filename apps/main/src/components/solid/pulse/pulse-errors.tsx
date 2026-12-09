@@ -38,6 +38,7 @@ function PulseErrorsContent(props: PulseErrorsProps) {
 				fallback={
 					!props.error && (
 						<Empty
+							size="sm"
 							title="no errors recorded"
 							description="when the pulse SDK reports errors, grouped issues will appear here."
 						/>

@@ -38,7 +38,7 @@ export default function PulseEventList(props: { items: PulseEventItem[]; "data-t
 					// twice (its `<Show when>` and the body), and a JSX getter would create the
 					// element twice, desynchronising SSR hydration keys.
 					const leading = (
-						<Badge shape="square" size="sm" variant={item.view.variant}>
+						<Badge class="pulse-event-chip" shape="square" size="sm" variant={item.view.variant}>
 							{item.view.chip}
 						</Badge>
 					);

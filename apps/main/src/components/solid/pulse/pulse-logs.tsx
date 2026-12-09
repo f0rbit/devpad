@@ -71,6 +71,7 @@ function PulseLogsContent(props: PulseLogsProps) {
 				fallback={
 					!props.error && (
 						<Empty
+							size="sm"
 							title="no logs"
 							description={
 								(props.logs ?? []).length === 0

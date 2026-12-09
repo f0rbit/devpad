@@ -9,7 +9,7 @@ export default function PulseKpis(props: { kpis: Kpi[]; label: string }) {
 			<For each={props.kpis}>
 				{(kpi) => (
 					<div class="stat-strip-cell" data-kpi={kpi.id}>
-						<Stat value={kpi.value} label={kpi.label} />
+						<Stat class="stat-strip-stat" value={kpi.value} label={kpi.label} />
 						<Show when={kpi.delta}>
 							{(delta) => (
 								<span class="stat-strip-delta" data-tone={delta().tone}>

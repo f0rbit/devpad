@@ -2,7 +2,7 @@ import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineAnalysisTemplate } from "@devpad/schema";
 import { try_catch } from "@f0rbit/corpus";
-import { Banner, Button, DataTable, type DataTableColumn, Empty } from "@f0rbit/ui";
+import { Banner, Button, DataTable, type DataTableColumn, Empty, Section } from "@f0rbit/ui";
 import Pencil from "lucide-solid/icons/pencil";
 import Plus from "lucide-solid/icons/plus";
 import Trash2 from "lucide-solid/icons/trash-2";
@@ -139,29 +139,38 @@ function AnalysisTemplateListContent(props: AnalysisTemplateListProps) {
 		},
 	];
 
+	// Section reads `actions` more than once; build the slot once (AGENTS.md, "Slot props read twice").
+	const create_button = (
+		<Button variant="primary" size="sm" onClick={openCreate} data-testid="analysis-template-create">
+			<Plus size={16} /> new template
+		</Button>
+	);
+
 	return (
 		<div class="stack stack-sm">
-			<div class="row row-between">
-				<h3>analysis templates</h3>
-				<Button variant="primary" size="sm" onClick={openCreate} data-testid="analysis-template-create">
-					<Plus size={16} /> new template
-				</Button>
-			</div>
-			<Show when={error()}>{(message) => <Banner tone="error" title={message()} />}</Show>
-			<DataTable
-				label="analysis templates"
-				data-testid="analysis-template-table"
-				rows={templates()}
-				rowKey={(t) => t.id}
-				columns={columns}
-				empty={
-					<Empty
-						size="sm"
-						title="no analysis templates"
-						description="Analysis gates need a template to evaluate metrics. Create one to gate stage transitions on pulse verdicts."
-					/>
-				}
-			/>
+			<Section title="analysis templates" level={3} actions={create_button}>
+				<div class="stack stack-sm">
+					<Show when={error()}>{(message) => <Banner tone="error" title={message()} />}</Show>
+					<Show
+						when={templates().length > 0}
+						fallback={
+							<Empty
+								size="sm"
+								title="no analysis templates"
+								description="Analysis gates need a template to evaluate metrics. Create one to gate stage transitions on pulse verdicts."
+							/>
+						}
+					>
+						<DataTable
+							label="analysis templates"
+							data-testid="analysis-template-table"
+							rows={templates()}
+							rowKey={(t) => t.id}
+							columns={columns}
+						/>
+					</Show>
+				</div>
+			</Section>
 
 			<AnalysisTemplateEditor
 				open={editorOpen()}

@@ -20,6 +20,8 @@ type RollbackButtonProps = {
 	run_id: string;
 	/** Set on external (#155) packages: rollback re-dispatches the previous successful commit's production deploy via CI. */
 	external?: { repo: string; workflow: string } | null;
+	/** The stage being rolled back (external: production; orchestrated: the current stage). Unknown → a generic title. */
+	stage?: string | null;
 };
 
 /**
@@ -81,7 +83,7 @@ const RollbackButtonContent = (props: RollbackButtonProps) => {
 			</Dropdown>
 			<Modal open={show_confirmation()} onClose={close_confirmation}>
 				<ModalHeader>
-					<ModalTitle>roll back this run?</ModalTitle>
+					<ModalTitle>{props.stage ? `roll back ${props.stage}?` : "roll back this run?"}</ModalTitle>
 				</ModalHeader>
 				<ModalBody>
 					<Show

@@ -41,6 +41,7 @@ import {
 } from "../e2e/fixtures/pipeline-ids";
 import { seed_pipeline_fixtures } from "../e2e/fixtures/pipelines";
 import { HARNESS_API_URL, HARNESS_ORIGINS, ROOT, start_workerd, type WorkerdHandle } from "../runtime/workerd";
+import { pulse_upstream } from "./pulse-fixture";
 import { d1_test_db, set_test_db, with_test_db } from "../shared/test-db";
 
 export type { AppName, RenderTemplate } from "../../scripts/page-routes";
@@ -102,6 +103,7 @@ export type Context = {
 
 export const RUN_ROUTE = "/project/:project_id/pipeline/runs/:run_id";
 export const PROJECT_HOME = "/project/:project_id";
+const PULSE_ROUTE = "/project/:project_id/pulse";
 const PIPELINE_TEMPLATES = ["/project/:project_id/pipeline", RUN_ROUTE];
 
 /** Variants rendered for a template on top of the bare path (query-selected surfaces). */
@@ -158,13 +160,16 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 				milestone_id: E2E_TASK_MILESTONE,
 				goal_id: seeded.goal_id,
 			},
+			// The populated pulse fixture project: the overview renders its KPI strip, not the SDK empty state.
+			require: { [PULSE_ROUTE]: ["pulse-kpis"] },
 		},
 		{
 			name: "pipeline · awaiting approval",
 			app: "main",
 			tag: "awaiting",
 			params: { project_id: slug_of(E2E_PROJECT_ID), run_id: E2E_RUN_AWAITING },
-			require: { [RUN_ROUTE]: ["stage-gate-approve", "stage-gate-deny"] },
+			// Pulse answers this project with empty 204s: the overview shows the SDK empty state.
+			require: { [RUN_ROUTE]: ["stage-gate-approve", "stage-gate-deny"], [PULSE_ROUTE]: ["pulse-empty"] },
 			...live_pipeline,
 		},
 		{
@@ -300,15 +305,23 @@ export const render = async (url: string, timeout_ms: number): Promise<Result<Re
 // ─── setup: two Workers, fixtures, API-created params ────────────────
 
 /**
+ * The pulse project with populated read bodies (`pulse-fixture.ts`): the
+ * outline project, whose context the census pulse tab states run on. Every
+ * other project gets the harness default empty 204 — the pipeline project's
+ * pulse page covers the empty states.
+ */
+export const PULSE_POPULATED_PROJECT_ID = E2E_OUTLINE_PROJECT_ID;
+
+/**
  * The main Worker's upstream calls: orchestrator calls are forwarded to the
- * booted orchestrator, pulse answers like the harness default, GitHub's repo
- * list is empty; anything else is refused.
+ * booted orchestrator, pulse answers from the pulse fixture (populated for one
+ * project, empty 204 otherwise), GitHub's repo list is empty; anything else is refused.
  */
 const outbound_for =
 	(orchestrator_url: string) =>
 	async (request: Request): Promise<Response> => {
 		const url = new URL(request.url);
-		if (url.origin === HARNESS_ORIGINS.pulse) return new Response(null, { status: 204 });
+		if (url.origin === HARNESS_ORIGINS.pulse) return pulse_upstream(request, PULSE_POPULATED_PROJECT_ID);
 		const media_sync = media_github.handle(request);
 		if (media_sync !== null) return media_sync;
 		if (url.origin === GITHUB_API && url.pathname === "/user/repos") return Response.json([]);

@@ -36,6 +36,8 @@ export const E2E_PROJECT_NO_PKG = "e2e-pipe-no-pkg" as const;
 export const E2E_PKG_ID = "pipeline-package_e2e" as const;
 export const E2E_RUN_COMPLETED = "pipeline-run_e2e-completed" as const;
 export const E2E_RUN_AWAITING = "pipeline-run_e2e-awaiting" as const;
+/** The unconfirmed external run's ledger row: its production dispatch went out and CI never reported back. */
+export const E2E_DISPATCH_ID = "pipeline-dispatch_e2e-ext-unconfirmed" as const;
 export const E2E_TEMPLATE_ID = "pipeline-analysis-template_e2e" as const;
 
 /**

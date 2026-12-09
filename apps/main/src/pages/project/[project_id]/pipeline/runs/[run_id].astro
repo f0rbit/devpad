@@ -16,8 +16,9 @@ import {
 	github_workflow_url,
 	short_sha,
 } from "@/utils/pipeline-external";
-import { gate_for_stage, read_gates } from "@/utils/pipeline-plan";
-import { formatRelativeTime } from "@/utils/time-utils";
+import { gate_for_stage, read_gates, read_rollout, stages_for_run } from "@/utils/pipeline-plan";
+import { format_date_time, formatRelativeTime } from "@/utils/time-utils";
+import ExternalLink from "lucide-solid/icons/external-link";
 
 const project_id = Astro.params.project_id!;
 const run_id = Astro.params.run_id!;
@@ -55,8 +56,9 @@ if (run) {
 }
 
 // The run's stage events feed both the StageGate decision line and the
-// timeline island (the latter fetches its own copy client-side). Failure
-// degrades to no decision shown — the gate prompt still renders.
+// timeline island (seeded with them, so it renders populated server-side;
+// it only fetches itself when this read failed). Failure degrades to no
+// decision shown — the gate prompt still renders.
 const events_result = run ? await client.pipelines.events.list(run.id) : null;
 const run_events = events_result && events_result.ok ? events_result.value : [];
 
@@ -94,6 +96,10 @@ const show_gate =
 	gates_read !== null &&
 	(!gates_read.ok || gate_for_stage(gates_read.value, run.current_stage) !== null);
 
+// The stage a rollback acts on, for the confirm title: an external rollback re-dispatches
+// production; an orchestrated one rolls back the stage the run is on.
+const rollback_stage = run ? (external_target ? "production" : run.current_stage) : null;
+
 const pipeline_href = `/project/${project_id}/pipeline`;
 const breadcrumb = [
 	{ label: project.name, href: `/project/${project_id}` },
@@ -122,7 +128,13 @@ const meta_parts = run
 			started && finished ? `took ${format_span(finished.getTime() - started.getTime())}` : null,
 		].filter((part): part is string => part !== null)
 	: [];
-const format_when = (date: Date) => date.toLocaleString();
+const format_when = (date: Date) => format_date_time(date);
+
+// The "stages" section renders only when there is a track to show, or an
+// unreadable rollout for RunProgress to report — never a heading over nothing.
+const rollout_read = run ? read_rollout(run.resolved_rollout) : null;
+const show_stages =
+	rollout_read !== null && (!rollout_read.ok || (run !== null && stages_for_run(run, rollout_read.value).stages.length > 0));
 ---
 
 <PageLayout title={`Run ${run_id} - ${project_id}`}>
@@ -146,31 +158,34 @@ const format_when = (date: Date) => date.toLocaleString();
 						<StatusBadge kind="run" value={run.status} data-testid="run-status" />
 					</span>
 					{ROLLBACK_ELIGIBLE[run.status] && (
-						<RollbackButton slot="actions" client:load run_id={run.id} external={external} />
+						<RollbackButton slot="actions" client:load run_id={run.id} external={external} stage={rollback_stage} />
 					)}
 				</PageHeader>
 				<p class="text-sm text-subtle run-header-meta">{meta_parts.join(" · ")}</p>
 				</div>
 
+				{/* The page has no cancel control; the one way out it offers is "roll back" in the "more" menu. */}
 				{run.status === "unconfirmed" && (
-					<Banner tone="warning" data-testid="run-unconfirmed">
-						CI never reported back — outcome unknown. Check the workflow run, then wait for CI or cancel.
+					<Banner tone="warning" title="CI never reported back" data-testid="run-unconfirmed">
+						Outcome unknown. Check {external_target ? <code class="font-mono">{external_target.repo} · {external_target.workflow}</code> : "the workflow run"}, then wait for CI or roll back from "more".
 						{external_target && (
 							<a slot="actions" class="btn btn-primary btn-sm" href={github_workflow_url(external_target)}>
-								<span class="btn-label">open workflow ↗</span>
+								<span class="btn-label">open workflow</span>
+								<ExternalLink size={14} aria-hidden="true" />
 							</a>
 						)}
 					</Banner>
 				)}
 
-				<Section title="stages" level={2}>
-					<RunProgress client:load run={run} />
-				</Section>
-
-				{show_gate && (
-					<Section title="gate" level={2}>
-						<StageGate client:load run={run} events={run_events} viewer_id={user.id} external={external} />
+				{show_stages && (
+					<Section title="stages" level={2}>
+						<RunProgress client:load run={run} />
 					</Section>
+				)}
+
+				{/* No "gate" heading: the card's own title already reads "manual gate · …". */}
+				{show_gate && (
+					<StageGate client:load run={run} events={run_events} viewer_id={user.id} external={external} />
 				)}
 
 				{external_target && (
@@ -180,7 +195,7 @@ const format_when = (date: Date) => date.toLocaleString();
 				)}
 
 				<Section title="events" level={2}>
-					<StageEventTimeline client:visible run_id={run.id} />
+					<StageEventTimeline client:visible run_id={run.id} initial={events_result?.ok ? run_events : null} />
 				</Section>
 
 				{/* The library KeyValue's markup: a Solid component's static slot would wrap the dt/dd pairs and break its grid. */}

@@ -10,6 +10,15 @@ type PulseNavProps = {
 	errorCount?: number;
 };
 
+/** The visible tab label. `subscriptions` keeps its URL value and testid but reads "alerts", like its heading. */
+const TAB_LABEL: Record<PulseTab, string> = {
+	overview: "overview",
+	errors: "errors",
+	logs: "logs",
+	requests: "requests",
+	subscriptions: "alerts",
+};
+
 /** Tabs + time window as link SegmentedControls. Server-rendered only: every item is a plain link. */
 export default function PulseNav(props: PulseNavProps) {
 	const tabs = () =>
@@ -17,7 +26,7 @@ export default function PulseNav(props: PulseNavProps) {
 			value: name,
 			label: (
 				<span data-tab={name} data-testid={`pulse-tab-${name}`}>
-					{name}
+					{TAB_LABEL[name]}
 				</span>
 			),
 			count: name === "errors" && props.errorCount ? props.errorCount : undefined,
@@ -27,7 +36,9 @@ export default function PulseNav(props: PulseNavProps) {
 
 	return (
 		<div class="pulse-toolbar">
-			<SegmentedControl label="pulse tabs" data-testid="pulse-tabs" items={tabs()} value={props.tab} />
+			<div class="pulse-tabs-scroll">
+				<SegmentedControl label="pulse tabs" data-testid="pulse-tabs" items={tabs()} value={props.tab} />
+			</div>
 			<Show when={props.tab !== "subscriptions"}>
 				<SegmentedControl label="time window" size="sm" items={ranges()} value={props.range} />
 			</Show>
