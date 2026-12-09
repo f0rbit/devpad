@@ -2902,16 +2902,6 @@ button.outline-row {
 	gap: var(--space-sm);
 }
 
-.run-header {
-	display: flex;
-	flex-direction: column;
-	gap: var(--space-2xs);
-}
-
-.run-header-meta {
-	margin: 0;
-}
-
 /* A one-stage track sits at the start of the row, not centred across the page. */
 .run-stage-track-single {
 	max-width: 10rem;
@@ -2951,56 +2941,6 @@ button.outline-row {
 	border: 1px solid var(--border);
 	border-radius: var(--radius-lg);
 	overflow: hidden;
-}
-
-/* The ONE joined Stat strip (pipeline dashboard, pulse KPIs): the 1px gaps over
-   a border-coloured fill are the dividers. `.stat-strip-cell` is the cell (set
-   on a Stat via `class`, or on a wrapper holding a Stat + `.stat-strip-delta`);
-   it re-points --border so a Stat inside draws no box of its own. */
-.stat-strip {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 1px;
-	background: var(--border);
-	border: 1px solid var(--border);
-	border-radius: var(--radius-lg);
-	overflow: hidden;
-}
-
-.stat-strip-cell {
-	/* Wrapped rows stretch to the full width, so no row ends in an empty shaded cell. */
-	flex: 1 1 7.5rem;
-	--border: transparent;
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	text-align: left;
-	border: 0;
-	border-radius: 0;
-	background: var(--bg);
-	font-variant-numeric: tabular-nums;
-}
-
-/* A Stat nested inside a wrapper cell (pulse KPI + delta): left-aligned like a bare cell. */
-.stat-strip-stat {
-	align-items: flex-start;
-	text-align: left;
-}
-
-.stat-strip-delta {
-	padding: 0 var(--space-md) var(--space-sm);
-	margin-top: calc(-1 * var(--space-sm));
-	color: var(--fg-faint);
-	font-size: var(--text-xs);
-	line-height: var(--text-xs-lh);
-}
-
-.stat-strip-delta[data-tone="success"] {
-	color: var(--success-fg);
-}
-
-.stat-strip-delta[data-tone="error"] {
-	color: var(--error-fg);
 }
 
 .pipeline-verdict-row {
@@ -3053,13 +2993,6 @@ button.outline-row {
 }
 
 /* pulse: tabs, KPI strip, event rows, widget */
-/* Clips MiniChart's visually-hidden data table: a <table> grows to fit every row (hundreds
-   for long ranges) and would stretch the page. Remove once @f0rbit/ui wraps it (0.2.2+). */
-.pulse-chart {
-	position: relative;
-	overflow: clip;
-}
-
 .pulse-toolbar {
 	display: flex;
 	flex-wrap: wrap;

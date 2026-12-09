@@ -52,6 +52,7 @@
 		"census:check": "bun run build:worker && bun run build:orchestrator && bun run census:check:run",
 		"census:check:run": "bun tests/census/census.ts --check",
 		"census:pair": "bun tests/census/pair.ts",
+		"test:census": "cd tests/census && bun test .",
 		"lint:sh": "shellcheck $(git ls-files \"*.sh\")",
 		"lint:actions": "bash scripts/actionlint.sh",
 		"db:migration-check": "bun scripts/d1-migration-check.ts",

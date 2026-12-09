@@ -22,7 +22,7 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { GATE_VERDICT } from "@devpad/core/ui";
 import type { DashboardResponse } from "@devpad/schema/validation";
-import { Empty, Section, SegmentedControl, Stat } from "@f0rbit/ui";
+import { Empty, Section, SegmentedControl, Stat, StatStrip } from "@f0rbit/ui";
 import Info from "lucide-solid/icons/info";
 import { For, Show } from "solid-js";
 import { format_duration } from "@/utils/time-utils";
@@ -131,22 +131,20 @@ function PipelineDashboardContent(props: PipelineDashboardProps) {
 	const verdicts = () => data().verdict_counts;
 	const window_href = (ms: number): string =>
 		`/project/${props.project_id}/pipeline?tab=dashboard&window_ms=${String(ms)}`;
-	// Slot JSX is built once and passed by reference (AGENTS.md, "Slot props read twice"): the
-	// library reads `items` / `actions` more than once, and a getter would create the elements twice.
 	const window_items = WINDOW_OPTIONS.map((opt) => ({
 		value: opt.label,
 		href: window_href(opt.ms),
-		label: <span data-testid={`window-${opt.label}`}>{opt.label}</span>,
+		attrs: { "data-testid": `window-${opt.label}` },
 	}));
-	const legend = <VerdictLegend />;
 	const window_value = () => WINDOW_OPTIONS.find((opt) => opt.ms === props.window_ms)?.label ?? String(props.window_ms);
-	const window_picker = (
-		<SegmentedControl label="dashboard window" size="sm" value={window_value()} items={window_items} />
-	);
 
 	return (
 		<div class="stack stack-lg" data-testid="pipeline-dashboard">
-			<Section title="run activity" level={3} actions={window_picker}>
+			<Section
+				title="run activity"
+				level={3}
+				actions={<SegmentedControl label="dashboard window" size="sm" value={window_value()} items={window_items} />}
+			>
 				<Show
 					when={!is_empty(data())}
 					fallback={
@@ -157,37 +155,31 @@ function PipelineDashboardContent(props: PipelineDashboardProps) {
 						/>
 					}
 				>
-					<div class="stat-strip">
+					<StatStrip label="pipeline totals">
 						<Stat
-							class="stat-strip-cell"
 							data-testid="dashboard-run-total"
 							data-run-total={counts().total}
 							value={format_int(counts().total)}
 							label="runs"
 						/>
 						<Stat
-							class="stat-strip-cell"
 							data-testid="dashboard-run-completed"
 							data-run-completed={counts().completed}
 							value={format_int(counts().completed)}
 							label="completed"
 						/>
-						<Stat class="stat-strip-cell" value={format_int(counts().in_flight)} label="in flight" />
-						<Stat class="stat-strip-cell" value={format_int(counts().failed)} label="failed" />
-						<Stat class="stat-strip-cell" value={format_duration(data().latency_p50_ms)} label="p50 duration" />
-						<Stat class="stat-strip-cell" value={format_duration(data().latency_p95_ms)} label="p95 duration" />
-						<Stat class="stat-strip-cell" value={format_pct(data().rollback_rate)} label="rollback rate" />
-						<Stat
-							class="stat-strip-cell"
-							value={format_duration(data().approval_turnaround_p50_ms)}
-							label="approval p50"
-						/>
-					</div>
+						<Stat value={format_int(counts().in_flight)} label="in flight" />
+						<Stat value={format_int(counts().failed)} label="failed" />
+						<Stat value={format_duration(data().latency_p50_ms)} label="p50 duration" />
+						<Stat value={format_duration(data().latency_p95_ms)} label="p95 duration" />
+						<Stat value={format_pct(data().rollback_rate)} label="rollback rate" />
+						<Stat value={format_duration(data().approval_turnaround_p50_ms)} label="approval p50" />
+					</StatStrip>
 				</Show>
 			</Section>
 
 			<Show when={!is_empty(data())}>
-				<Section title="gate verdicts" level={3} actions={legend}>
+				<Section title="gate verdicts" level={3} actions={<VerdictLegend />}>
 					<div class="stack stack-sm">
 						<VerdictRow label="manual" verdicts={verdicts().manual} />
 						<VerdictRow label="auto" verdicts={verdicts().auto} />

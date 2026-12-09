@@ -69,15 +69,13 @@ function PulseRequestsContent(props: PulseRequestsProps) {
 						<span class="pulse-card-title">latency</span>
 						<span class="text-sm text-faint">{RANGE_LABEL[props.range]}</span>
 					</div>
-					<div class="pulse-chart">
-						<MiniChart
-							size="full"
-							series={latency_series(props.latency)}
-							formatY={axis_ms}
-							formatX={minute_label(span(), RANGE_MS[props.range])}
-							ariaLabel={`request latency percentiles, ${RANGE_LABEL[props.range]}`}
-						/>
-					</div>
+					<MiniChart
+						size="full"
+						series={latency_series(props.latency)}
+						formatY={axis_ms}
+						formatX={minute_label(span(), RANGE_MS[props.range])}
+						ariaLabel={`request latency percentiles, ${RANGE_LABEL[props.range]}`}
+					/>
 				</Card>
 			</Show>
 		</div>

@@ -1,7 +1,7 @@
 ---
 import { StatusBadge } from "@devpad/core/ui";
 import type { PipelinePackage, RunStatus } from "@devpad/schema";
-import { Banner, Breadcrumb, PageHeader, Section } from "@f0rbit/ui";
+import { Banner, Breadcrumb, KeyValue, PageHeader, Section } from "@f0rbit/ui";
 import DispatchStatusPanel from "@/components/solid/pipelines/dispatch-status";
 import RollbackButton from "@/components/solid/pipelines/rollback-button";
 import RunProgress from "@/components/solid/pipelines/run-progress";
@@ -149,9 +149,7 @@ const show_stages =
 				</>
 			) : (
 				<>
-				{/* The meta line sits outside PageHeader: with a description the library bottom-aligns the actions under the title row. */}
-				<div class="run-header">
-				<PageHeader title={run.kind}>
+				<PageHeader title={run.kind} actionsAlign="center">
 					<Breadcrumb slot="breadcrumb" items={breadcrumb} />
 					<span slot="meta" class="row row-sm">
 						{target_label && <code class="font-mono text-sm text-muted">{target_label}</code>}
@@ -160,9 +158,8 @@ const show_stages =
 					{ROLLBACK_ELIGIBLE[run.status] && (
 						<RollbackButton slot="actions" client:load run_id={run.id} external={external} stage={rollback_stage} />
 					)}
+					<span slot="description">{meta_parts.join(" · ")}</span>
 				</PageHeader>
-				<p class="text-sm text-subtle run-header-meta">{meta_parts.join(" · ")}</p>
-				</div>
 
 				{/* The page has no cancel control; the one way out it offers is "roll back" in the "more" menu. */}
 				{run.status === "unconfirmed" && (
@@ -198,9 +195,8 @@ const show_stages =
 					<StageEventTimeline client:visible run_id={run.id} initial={events_result?.ok ? run_events : null} />
 				</Section>
 
-				{/* The library KeyValue's markup: a Solid component's static slot would wrap the dt/dd pairs and break its grid. */}
 				<Section title="details" level={2}>
-					<dl class="kv" data-testid="run-details">
+					<KeyValue data-testid="run-details">
 						<dt class="kv-label">run</dt>
 						<dd class="kv-value kv-mono">{run.id}</dd>
 						{run.version_set_id && (
@@ -237,7 +233,7 @@ const show_stages =
 								<dd class="kv-value">{format_when(finished)}</dd>
 							</>
 						)}
-					</dl>
+					</KeyValue>
 				</Section>
 				</>
 			)}

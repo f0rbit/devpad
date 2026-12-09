@@ -9,7 +9,11 @@
  *
  *   .census/<stamp>/<app>__<route-slug>[__state-<name>]__<theme>[__mobile].png
  *   .census/<stamp>/census.json
- *   .census/latest → <stamp>
+ *   .census/latest → <stamp>        (newest full run; `--only` runs → latest-partial,
+ *                                    `--check` runs → latest-check)
+ *
+ * Only the newest `--keep` run dirs (default 4) survive a run, plus whatever a
+ * `latest*` link points at.
  *
  * The shot key `<app>__<route-slug>` names the page by its static path
  * segments plus its fixture context's tag (`main__run-awaiting`,
@@ -19,8 +23,10 @@
  * wider than the viewport (`scrollWidth > 391`) unless it is listed in
  * `overflow-allowlist.json`; no allowlist entry is stale; no
  * `island-error` / `render-error` testid; no console error; the crawl's
- * expected status; every state reached. `--check` always shoots mobile in both
- * themes. State shots get every check except the overflow allowlist.
+ * expected status; every state reached; no document more than 400px taller
+ * than its last visible element (`height_excess`). `--check` always shoots
+ * mobile in both themes. State shots get every check except the overflow
+ * allowlist.
  *
  * Hermetic: bun's fetch is wrapped by the network guard, and the browser's
  * requests to anything but loopback / `*.localhost` / `*.invalid` are
@@ -28,10 +34,20 @@
  * cookie a page sets (the project home's `canvas_view`) leaks into another.
  *
  * Usage: `bun run census -- [--theme light|dark|both] [--mobile] [--check]
- *   [--only <glob,glob…>] [--crop]` (builds both bundles first; `census:run` /
+ *   [--only <glob,glob…>] [--crop] [--keep <n>]` (builds both bundles first; `census:run` /
  * `census:check:run` skip the build).
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { join, normalize, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { err, ok, type Result } from "@f0rbit/corpus";
@@ -55,6 +71,7 @@ import {
 import { dispose_runtime_cache, ROOT, type WorkerdHandle } from "../runtime/workerd";
 import { blocked_host, install_network_guard } from "../shared/network-guard";
 import { set_test_db } from "../shared/test-db";
+import { height_excess, HEIGHT_EXCESS_LIMIT_PX, LATEST_LINKS, latest_link_for, runs_to_prune, too_tall } from "./runs";
 import { CENSUS_STATES, type CensusState, state_matches } from "./states";
 
 const RENDER_TIMEOUT_MS = 20_000;
@@ -69,7 +86,7 @@ const ERROR_TESTIDS = ["island-error", "render-error"] as const;
 const ALLOWLIST_PATH = join(import.meta.dir, "overflow-allowlist.json");
 const ASSETS_DIR = join(ROOT, "dist");
 const CENSUS_DIR = join(ROOT, ".census");
-const LATEST_LINK = join(CENSUS_DIR, "latest");
+const DEFAULT_KEEP = 4;
 /** A path prefix renamed in shot keys: the run detail page reads `run-<tag>`, not `project-pipeline-runs-<tag>`. */
 const SLUG_RENAMES: readonly (readonly [string, string])[] = [["project-pipeline-runs", "run"]];
 
@@ -83,9 +100,17 @@ const args_schema = z.object({
 	check: z.boolean().default(false),
 	crop: z.boolean().default(false),
 	only: z.string().min(1).optional(),
+	keep: z.coerce.number().int().min(1).default(DEFAULT_KEEP),
 });
 
-type CensusArgs = { themes: Theme[]; mobile: boolean; check: boolean; crop: boolean; only: string[] | null };
+type CensusArgs = {
+	themes: Theme[];
+	mobile: boolean;
+	check: boolean;
+	crop: boolean;
+	only: string[] | null;
+	keep: number;
+};
 
 const parse_args = (argv: string[]): Result<CensusArgs, string> => {
 	const raw = parseArgs({
@@ -96,13 +121,14 @@ const parse_args = (argv: string[]): Result<CensusArgs, string> => {
 			check: { type: "boolean" },
 			crop: { type: "boolean" },
 			only: { type: "string" },
+			keep: { type: "string" },
 		},
 		allowPositionals: false,
 		strict: false,
 	});
 	const parsed = args_schema.safeParse(raw.values);
 	if (!parsed.success) return err(`census: bad arguments — ${parsed.error.message}`);
-	const { theme, mobile, check, crop } = parsed.data;
+	const { theme, mobile, check, crop, keep } = parsed.data;
 	const only =
 		parsed.data.only === undefined
 			? null
@@ -111,8 +137,8 @@ const parse_args = (argv: string[]): Result<CensusArgs, string> => {
 					.map((glob) => glob.trim())
 					.filter((glob) => glob !== "");
 	if (only?.length === 0) return err("census: --only needs at least one glob");
-	if (check) return ok({ themes: ["light", "dark"], mobile: true, check, crop, only });
-	return ok({ themes: theme === "both" ? ["light", "dark"] : [theme], mobile, check, crop, only });
+	if (check) return ok({ themes: ["light", "dark"], mobile: true, check, crop, only, keep });
+	return ok({ themes: theme === "both" ? ["light", "dark"] : [theme], mobile, check, crop, only, keep });
 };
 
 // ─── targets: the crawl's URLs, redirects resolved ───────────────────
@@ -346,6 +372,8 @@ type Shot = {
 	scroll_width: number;
 	viewport_width: number;
 	overflow_culprit: OverflowCulprit | null;
+	/** px the document runs below its last visible element (or the viewport, when shorter). */
+	height_excess: number;
 	console_errors: string[];
 	error_testids: string[];
 	blocked_requests: string[];
@@ -428,6 +456,54 @@ const find_overflow_culprit = (limit: number): OverflowCulprit | null => {
 	return pick === null ? null : { selector: path_of(pick.element), right: Math.round(pick.right) };
 };
 
+/**
+ * Runs in the page: the bottom of the lowest element that actually paints —
+ * non-empty, not hidden, not `position: fixed`, and clipped by every ancestor
+ * that clips (overflow ≠ visible, `clip`, `clip-path`), so a visually-hidden
+ * element overflowing its 1px box doesn't count.
+ */
+const visible_content_bottom = (): number => {
+	const styles = new Map<Element, CSSStyleDeclaration>();
+	// oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate serialises visible_content_bottom alone, so its helpers must live inside it
+	const style_of = (element: Element): CSSStyleDeclaration => {
+		const cached = styles.get(element);
+		if (cached !== undefined) return cached;
+		const computed = getComputedStyle(element);
+		styles.set(element, computed);
+		return computed;
+	};
+	let bottom = 0;
+	for (const element of Array.from(document.body.querySelectorAll("*"))) {
+		const rect = element.getBoundingClientRect();
+		if (rect.width < 2 || rect.height < 2) continue;
+		const style = style_of(element);
+		if (style.visibility === "hidden" || style.position === "fixed" || style.opacity === "0") continue;
+		if (style.getPropertyValue("clip") !== "auto" || style.clipPath !== "none") continue;
+		let visible_bottom = rect.bottom;
+		let hidden = false;
+		for (
+			let parent = element.parentElement;
+			parent !== null && parent !== document.body;
+			parent = parent.parentElement
+		) {
+			const parent_style = style_of(parent);
+			if (parent_style.getPropertyValue("clip") !== "auto" || parent_style.clipPath !== "none") {
+				hidden = true;
+				break;
+			}
+			if (parent_style.overflowY === "visible") continue;
+			const parent_rect = parent.getBoundingClientRect();
+			visible_bottom = Math.min(visible_bottom, parent_rect.bottom);
+			if (visible_bottom - Math.max(rect.top, parent_rect.top) < 2) {
+				hidden = true;
+				break;
+			}
+		}
+		if (!hidden) bottom = Math.max(bottom, visible_bottom + window.scrollY);
+	}
+	return bottom;
+};
+
 type ShootOptions = { theme: Theme; mobile: boolean; crop: boolean; out_dir: string };
 
 const shoot = async (context: BrowserContext, entry: Planned, options: ShootOptions): Promise<Shot> => {
@@ -461,7 +537,7 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 
 	const base: Omit<
 		Shot,
-		"status" | "scroll_width" | "viewport_width" | "overflow_culprit" | "network_idle" | "failure"
+		"status" | "scroll_width" | "viewport_width" | "overflow_culprit" | "height_excess" | "network_idle" | "failure"
 	> = {
 		app: target.app,
 		template: target.template,
@@ -487,6 +563,7 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 			scroll_width: 0,
 			viewport_width: 0,
 			overflow_culprit: null,
+			height_excess: 0,
 			network_idle: false,
 			failure: response.error,
 		};
@@ -499,7 +576,9 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 	const measured = await page.evaluate(
 		(testids) => ({
 			scroll_width: document.documentElement.scrollWidth,
+			scroll_height: (document.scrollingElement ?? document.documentElement).scrollHeight,
 			viewport_width: window.innerWidth,
+			viewport_height: window.innerHeight,
 			error_testids: testids.filter((testid) => document.querySelector(`[data-testid="${testid}"]`) !== null),
 		}),
 		[...ERROR_TESTIDS],
@@ -509,6 +588,7 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 		mobile && measured.scroll_width > MOBILE_MAX_SCROLL_WIDTH
 			? await page.evaluate(find_overflow_culprit, MOBILE_MAX_SCROLL_WIDTH)
 			: null;
+	const content_bottom = await page.evaluate(visible_content_bottom);
 	const shot = await settle(
 		page.screenshot({ path: join(options.out_dir, file), fullPage: !(options.crop || state?.viewport === true) }),
 	);
@@ -533,6 +613,11 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 		network_idle: idle.ok,
 		viewport_width: measured.viewport_width,
 		overflow_culprit,
+		height_excess: height_excess({
+			scroll_height: measured.scroll_height,
+			content_bottom,
+			viewport_height: measured.viewport_height,
+		}),
 		error_testids: measured.error_testids,
 		failure,
 	};
@@ -579,6 +664,10 @@ const check_problems = (
 			problems.push(`${label}: status ${String(shot.status)}, expected ${String(shot.expected_status)}`);
 		for (const testid of shot.error_testids) problems.push(`${label}: renders data-testid="${testid}"`);
 		for (const message of shot.console_errors) problems.push(`${label}: console error — ${message}`);
+		if (too_tall(shot.height_excess))
+			problems.push(
+				`${label}: document is ${String(shot.height_excess)}px taller than its last visible element (limit ${String(HEIGHT_EXCESS_LIMIT_PX)}px) — something invisible is stretching the page`,
+			);
 		if (overflows(shot) && !Object.hasOwn(allowlist, shot.key))
 			problems.push(
 				`${label}: mobile scrollWidth ${String(shot.scroll_width)} > ${String(MOBILE_MAX_SCROLL_WIDTH)} (not in overflow-allowlist.json as "${shot.key}")${shot.overflow_culprit === null ? "" : ` — widest: ${shot.overflow_culprit.selector} (right ${String(shot.overflow_culprit.right)})`}`,
@@ -597,10 +686,24 @@ const check_problems = (
 
 const stamp = (): string => new Date().toISOString().replace(/[:.]/g, "-");
 
-/** `.census/latest` → the newest run dir (relative, so the tree stays movable). */
-const point_latest = (run_name: string): void => {
-	rmSync(LATEST_LINK, { force: true });
-	symlinkSync(run_name, LATEST_LINK);
+/** `.census/<link>` → the run dir (relative, so the tree stays movable). */
+const point_link = (link: string, run_name: string): void => {
+	const path = join(CENSUS_DIR, link);
+	rmSync(path, { force: true });
+	symlinkSync(run_name, path);
+};
+
+const link_target = (link: string): string | null => {
+	const path = join(CENSUS_DIR, link);
+	return existsSync(path) ? readlinkSync(path) : null;
+};
+
+/** Drops all but the newest `keep` run dirs, never one a `latest*` link points at. */
+const prune_runs = (keep: number): string[] => {
+	const protect = new Set(LATEST_LINKS.map(link_target).filter((target) => target !== null));
+	const pruned = runs_to_prune(readdirSync(CENSUS_DIR), keep, protect);
+	for (const name of pruned) rmSync(join(CENSUS_DIR, name), { recursive: true, force: true });
+	return pruned;
 };
 
 const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> => {
@@ -638,7 +741,13 @@ const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> =
 	const run_name = stamp();
 	const out_dir = join(CENSUS_DIR, run_name);
 	mkdirSync(out_dir, { recursive: true });
-	point_latest(run_name);
+	const link = latest_link_for(args);
+	point_link(link, run_name);
+	const pruned = prune_runs(args.keep);
+	if (pruned.length > 0)
+		process.stderr.write(
+			`census: pruned ${String(pruned.length)} old run(s), keeping the newest ${String(args.keep)}\n`,
+		);
 	const variants = args.themes.flatMap((theme) =>
 		(args.mobile ? [false, true] : [false]).map((mobile) => ({ theme, mobile })),
 	);
@@ -664,10 +773,11 @@ const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> =
 
 	const problems = args.check ? check_problems(shots, allowlist.value, args.only === null) : [];
 	const overflowing = [...new Set(shots.filter(overflows).map((shot) => shot.key))];
+	const too_tall_shots = shots.filter((shot) => too_tall(shot.height_excess)).map((shot) => shot.file);
 	const failed = shots.filter((shot) => shot.failure !== null);
 	writeFileSync(
 		join(out_dir, "census.json"),
-		`${JSON.stringify({ args, out_dir, targets: targets.length, skipped, overflowing, problems, shots }, null, "\t")}\n`,
+		`${JSON.stringify({ args, out_dir, targets: targets.length, skipped, overflowing, too_tall: too_tall_shots, problems, shots }, null, "\t")}\n`,
 	);
 
 	for (const app of APPS) {
@@ -682,9 +792,12 @@ const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> =
 	process.stderr.write(
 		`census: mobile overflow on ${String(overflowing.length)} URL(s)${overflowing.map((key) => `\n  ${key}`).join("")}\n`,
 	);
+	process.stderr.write(
+		`census: ${String(too_tall_shots.length)} shot(s) taller than their content by > ${String(HEIGHT_EXCESS_LIMIT_PX)}px${too_tall_shots.map((file) => `\n  ${file}`).join("")}\n`,
+	);
 	for (const shot of failed) process.stderr.write(`census: FAILED ${shot.file} — ${shot.failure ?? ""}\n`);
 	const code = summarise(args, problems);
-	process.stderr.write(`census: output → ${out_dir} (also .census/latest)\n`);
+	process.stderr.write(`census: output → ${out_dir} (also .census/${link})\n`);
 	return code;
 };
 

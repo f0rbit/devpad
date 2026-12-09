@@ -90,10 +90,9 @@ test.describe("Pulse dashboard", () => {
 		for (const tab of ["errors", "logs", "requests", "subscriptions"] as const) {
 			const response = await page.goto(`/project/${projectId}/pulse?tab=${tab}`);
 			expect(response?.status()).toBeLessThan(500);
-			// The testid sits on the tab label; the active state is on its SegmentedControl link.
-			const label = page.getByTestId(`pulse-tab-${tab}`);
-			await expect(label).toBeVisible();
-			await expect(page.locator("a", { has: label })).toHaveClass(/active/);
+			const link = page.getByTestId(`pulse-tab-${tab}`);
+			await expect(link).toBeVisible();
+			await expect(link).toHaveClass(/active/);
 		}
 	});
 
@@ -104,6 +103,6 @@ test.describe("Pulse dashboard", () => {
 
 		const response = await page.goto(`/project/${projectId}/pulse?tab=garbage`);
 		expect(response?.status()).toBeLessThan(500);
-		await expect(page.locator("a", { has: page.getByTestId("pulse-tab-overview") })).toHaveClass(/active/);
+		await expect(page.getByTestId("pulse-tab-overview")).toHaveClass(/active/);
 	});
 });

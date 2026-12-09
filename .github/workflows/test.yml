@@ -94,6 +94,9 @@ jobs:
       - name: Script tests
         run: bun run test:scripts
 
+      - name: Census bookkeeping tests
+        run: bun run test:census
+
       - name: Run integration tests
         run: bun run test:integration
         env:

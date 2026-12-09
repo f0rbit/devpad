@@ -44,6 +44,9 @@ bun scripts/check-inarray-batched.ts
 echo "Running script tests..."
 bun run test:scripts
 
+echo "Running census bookkeeping tests..."
+bun run test:census
+
 echo "Running integration tests..."
 DATABASE_FILE=./test.db NODE_ENV=test bun run test:integration
 

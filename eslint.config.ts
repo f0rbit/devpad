@@ -641,6 +641,29 @@ export default define_lint_config({
 			},
 		},
 		{
+			// --- ui-system 4.0: layering — core services never import core's UI layer ---
+			// `packages/core/src/ui/**` (Solid components, Astro middleware, styles) sits ON
+			// TOP of the services; a service importing it drags browser/JSX code into the
+			// worker and the orchestrator bundles. Relative `../ui` hops and the
+			// `@devpad/core/ui*` self-reference are both banned. Only override that sets
+			// `no-restricted-imports`, so its options can't be replaced by a later object.
+			files: ["packages/core/src/services/**"],
+			rules: {
+				"no-restricted-imports": [
+					"error",
+					{
+						patterns: [
+							{
+								regex: "^(\\.\\./)+ui(/|$)|^@devpad/core/ui(/|$)",
+								message:
+									"packages/core/src/services must not import packages/core/src/ui — move the shared code into services (or schema) and import it from the UI instead.",
+							},
+						],
+					},
+				],
+			},
+		},
+		{
 			// --- verification-hardening 2.3c (3/3): repo-wide `as never` / `as any` ban ---
 			// All non-test source (tests keep their pre-existing fixtures casts; they are
 			// tracked by task_ed8646a5). The ONE `no-restricted-syntax` array for these

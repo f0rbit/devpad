@@ -1,7 +1,7 @@
 ---
 import { RUN_IN_FLIGHT } from "@devpad/core/ui";
 import type { PipelineAnalysisTemplate, PipelineGrant, PipelinePackage, PipelineRun } from "@devpad/schema";
-import { Badge, Banner, CodeBlock, Empty } from "@f0rbit/ui";
+import { Badge, Banner, CodeBlock, Empty, SegmentedControl } from "@f0rbit/ui";
 import ExternalLink from "lucide-solid/icons/external-link";
 import AnalysisTemplateList from "@/components/solid/pipelines/analysis-template-list";
 import GrantsList from "@/components/solid/pipelines/grants-list";
@@ -91,6 +91,12 @@ const in_flight_runs = runs.filter(r => RUN_IN_FLIGHT[r.status]);
 const recent_runs = runs.filter(r => !RUN_IN_FLIGHT[r.status]);
 
 const tab_href = (name: TabName): string => `/project/${project_id}/pipeline${name === "runs" ? "" : `?tab=${name}`}`;
+const tab_items = tabs.map(t => ({
+	value: t.name,
+	label: t.label,
+	href: tab_href(t.name),
+	attrs: { "data-tab": t.name, "data-testid": `pipeline-tab-${t.name}` },
+}));
 const tab_error = { runs: runs_error, grants: grants_error, templates: templates_error, dashboard: dashboard_error }[active_tab];
 ---
 
@@ -113,19 +119,7 @@ const tab_error = { runs: runs_error, grants: grants_error, templates: templates
 					)}
 
 					<div class="pipeline-toolbar">
-						<nav aria-label="pipeline tabs" class="segmented" data-testid="pipeline-tabs">
-							{tabs.map(t => (
-								<a
-									href={tab_href(t.name)}
-									class={active_tab === t.name ? "segmented-item segmented-active" : "segmented-item"}
-									aria-current={active_tab === t.name ? "page" : undefined}
-									data-tab={t.name}
-									data-testid={`pipeline-tab-${t.name}`}
-								>
-									<span class="segmented-label">{t.label}</span>
-								</a>
-							))}
-						</nav>
+						<SegmentedControl label="pipeline tabs" data-testid="pipeline-tabs" value={active_tab} items={tab_items} />
 
 						{/* One wrapping cluster beside the tabs. External packages link the workflow (which names the repo), so the bare repo link is for orchestrated ones only. */}
 						{pkg && (
