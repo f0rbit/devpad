@@ -107,6 +107,7 @@ const PIPELINE_TEMPLATES = ["/project/:project_id/pipeline", RUN_ROUTE];
 /** Variants rendered for a template on top of the bare path (query-selected surfaces). */
 export const VARIANTS: Readonly<Partial<Record<string, readonly string[]>>> = {
 	[PROJECT_HOME]: ["", "?view=list"],
+	"/project/:project_id/pipeline": ["", "?tab=dashboard", "?tab=grants", "?tab=templates"],
 };
 
 /**

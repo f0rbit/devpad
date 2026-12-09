@@ -2911,3 +2911,107 @@ button.outline-row {
 .run-header-meta {
 	margin: 0;
 }
+
+/* ==========================================================================
+   PROJECT TABS + PIPELINE TAB (ui-system 3.1)
+   ========================================================================== */
+
+.project-tabs {
+	overflow-x: auto;
+	white-space: nowrap;
+	scrollbar-width: none;
+}
+
+.project-tabs .nav-link {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-xs);
+}
+
+.pipeline-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-sm) var(--space-md);
+}
+
+.pipeline-run-list {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+}
+
+/* A joined Stat strip: equal cells sharing 1px borders. `.stat-strip-cell` is
+   set on each Stat via its `class` prop. */
+.stat-strip {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 1px;
+	background: var(--border);
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+}
+
+.stat-strip-cell {
+	align-items: flex-start;
+	text-align: left;
+	border: 0;
+	border-radius: 0;
+	background: var(--bg);
+	font-variant-numeric: tabular-nums;
+}
+
+.pipeline-verdict-row {
+	display: grid;
+	grid-template-columns: 5rem minmax(0, 1fr) 6rem;
+	align-items: center;
+	gap: var(--space-sm);
+}
+
+.pipeline-verdict-track {
+	display: flex;
+	gap: 2px;
+	height: 8px;
+	border-radius: 999px;
+	overflow: hidden;
+	background: var(--bg-alt);
+}
+
+.pipeline-verdict-seg {
+	flex-basis: 0;
+}
+
+.pipeline-verdict-count {
+	text-align: right;
+}
+
+.pipeline-verdict-swatch {
+	display: inline-block;
+	width: 8px;
+	height: 8px;
+	border-radius: 2px;
+}
+
+.pipeline-verdict-success {
+	background: var(--success-fg);
+}
+
+.pipeline-verdict-error {
+	background: var(--error-fg);
+}
+
+.pipeline-verdict-warning {
+	background: var(--warning-fg);
+}
+
+@media (max-width: 720px) {
+	.stat-strip {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.pipeline-verdict-row {
+		grid-template-columns: 4rem minmax(0, 1fr) auto;
+	}
+}

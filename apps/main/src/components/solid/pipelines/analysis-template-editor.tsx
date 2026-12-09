@@ -1,9 +1,21 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineAnalysisTemplate } from "@devpad/schema";
 import { try_catch } from "@f0rbit/corpus";
-import { Button, FormField, Input, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle } from "@f0rbit/ui";
+import {
+	Banner,
+	Button,
+	FormField,
+	Input,
+	Modal,
+	ModalBody,
+	ModalFooter,
+	ModalHeader,
+	ModalTitle,
+	Textarea,
+} from "@f0rbit/ui";
 import { createEffect, createSignal, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
+import { format_duration } from "@/utils/time-utils";
 
 type AnalysisTemplateEditorProps = {
 	open: boolean;
@@ -102,17 +114,13 @@ export default function AnalysisTemplateEditor(props: AnalysisTemplateEditorProp
 	return (
 		<Modal open={props.open} onClose={props.onClose}>
 			<ModalHeader>
-				<ModalTitle>{props.mode === "create" ? "Create analysis template" : "Edit analysis template"}</ModalTitle>
+				<ModalTitle>{props.mode === "create" ? "new analysis template" : "edit analysis template"}</ModalTitle>
 			</ModalHeader>
 			<ModalBody>
 				<div class="stack stack-sm">
-					<Show when={generalError()}>
-						<p class="text-sm" style={{ color: "var(--error-fg)", margin: "0" }}>
-							{generalError()}
-						</p>
-					</Show>
+					<Show when={generalError()}>{(message) => <Banner tone="error" title={message()} />}</Show>
 
-					<FormField label="Name">
+					<FormField label="name">
 						<Input
 							placeholder="e.g. default-analysis"
 							value={name()}
@@ -121,39 +129,22 @@ export default function AnalysisTemplateEditor(props: AnalysisTemplateEditorProp
 					</FormField>
 
 					<FormField
-						label="Threshold DSL"
-						description="One rule per line. Format: metric OP value [: pending]. OPs: > < >= <= =."
+						label="threshold rules"
+						description="One rule per line: metric OP value [: pending]. OPs: > < >= <= =."
+						error={thresholdError() ?? undefined}
 					>
-						<textarea
+						<Textarea
+							class="font-mono"
 							value={thresholdDsl()}
+							error={thresholdError() !== null}
 							onInput={(e: InputEvent & { currentTarget: HTMLTextAreaElement }) =>
 								setThresholdDsl(e.currentTarget.value)
 							}
 							rows={12}
-							style={{
-								width: "100%",
-								padding: "0.5rem 0.625rem",
-								"font-family": "var(--font-mono, monospace)",
-								"font-size": "var(--text-sm)",
-								background: "var(--bg-alt)",
-								color: "var(--fg)",
-								border: thresholdError() ? "1px solid var(--error-fg)" : "1px solid var(--border)",
-								"border-radius": "var(--radius, 4px)",
-								resize: "vertical",
-							}}
 						/>
-						<Show when={thresholdError()}>
-							<p
-								class="text-sm"
-								style={{ color: "var(--error-fg)", margin: "0.25rem 0 0 0" }}
-								data-testid="threshold-error"
-							>
-								{thresholdError()}
-							</p>
-						</Show>
 					</FormField>
 
-					<FormField label="Window (ms)" description="Analysis window size. Default: 600000 (10 min).">
+					<FormField label="window (ms)" description={`Analysis window: ${format_duration(windowMs())}.`}>
 						<Input
 							type="number"
 							value={String(windowMs())}

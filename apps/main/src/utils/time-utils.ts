@@ -1,3 +1,31 @@
+const SECOND_MS = 1000;
+const MINUTE_MS = 60 * SECOND_MS;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+const with_rest = (head: string, rest: number, unit: string): string =>
+	rest > 0 ? `${head} ${String(rest)} ${unit}` : head;
+
+/**
+ * Format a millisecond duration for reading at a glance: `600000` → "10 min",
+ * `5400000` → "1 h 30 min". Null or non-finite → "—" (never "NaN").
+ */
+export function format_duration(ms: number | null | undefined): string {
+	if (ms === null || ms === undefined || !Number.isFinite(ms) || ms < 0) return "—";
+	if (ms < SECOND_MS) return `${String(Math.round(ms))} ms`;
+	if (ms < MINUTE_MS) {
+		const seconds = ms / SECOND_MS;
+		return `${seconds < 10 ? seconds.toFixed(1).replace(/\.0$/, "") : String(Math.round(seconds))} s`;
+	}
+	if (ms < HOUR_MS) return `${String(Math.round(ms / MINUTE_MS))} min`;
+	if (ms < DAY_MS) {
+		const minutes = Math.round(ms / MINUTE_MS);
+		return with_rest(`${String(Math.floor(minutes / 60))} h`, minutes % 60, "min");
+	}
+	const hours = Math.round(ms / HOUR_MS);
+	return with_rest(`${String(Math.floor(hours / 24))} d`, hours % 24, "h");
+}
+
 /**
  * Format a date as relative time string (e.g. "2h ago")
  */
