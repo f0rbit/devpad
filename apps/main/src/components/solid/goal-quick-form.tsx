@@ -1,3 +1,4 @@
+import { bind_value } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Goal, Milestone } from "@devpad/schema";
 import { Banner, Button, Card, FormField, Input, Select, Textarea } from "@f0rbit/ui";
@@ -138,7 +139,7 @@ export function GoalQuickForm({ mode, goal, milestones, onSuccess, onCancel }: P
 				<FormField label="description" id="goal-description">
 					<Textarea
 						id="goal-description"
-						value={state.description}
+						ref={bind_value(() => state.description)}
 						onInput={(e) => {
 							setState({ description: e.currentTarget.value });
 						}}

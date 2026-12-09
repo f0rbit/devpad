@@ -99,7 +99,13 @@ function HookDeliveriesContent(props: HookDeliveriesProps) {
 							});
 						}}
 					>
-						<For each={STATUS_OPTIONS}>{(status) => <option value={status}>{STATUS_LABEL[status]}</option>}</For>
+						<For each={STATUS_OPTIONS}>
+							{(status) => (
+								<option value={status} selected={status === statusFilter()}>
+									{STATUS_LABEL[status]}
+								</option>
+							)}
+						</For>
 					</Select>
 				</FormField>
 

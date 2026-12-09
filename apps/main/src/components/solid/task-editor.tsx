@@ -1,5 +1,5 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
-import { EditorShell, type EditorField } from "@devpad/core/ui";
+import { bind_value, EditorShell, type EditorField } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { HistoryAction, Project, TagWithTypedColor, TaskWithDetails, UpsertTag } from "@devpad/schema";
 import { Banner, Button, CodeBlock, Collapsible, Input, Section, Select, Textarea } from "@f0rbit/ui";
@@ -257,7 +257,7 @@ const TaskEditorContent = ({
 				<Textarea
 					id="description"
 					rows={4}
-					value={state.description ?? ""}
+					ref={bind_value(() => state.description ?? "")}
 					onInput={(e) => {
 						setState({ description: e.currentTarget.value });
 					}}

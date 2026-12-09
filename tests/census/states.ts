@@ -15,7 +15,7 @@
  */
 import type { Locator, Page } from "playwright";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "../e2e/fixtures/canvas-staging";
-import { E2E_TASK_CHILD_2 } from "../e2e/fixtures/outline-ids";
+import { E2E_OUTLINE_PROJECT_ID, E2E_TASK_CHILD_1_DESCRIPTION, E2E_TASK_CHILD_2 } from "../e2e/fixtures/outline-ids";
 import {
 	type AppName,
 	canvas_context_name,
@@ -258,6 +258,34 @@ export const CENSUS_STATES: readonly CensusState[] = [
 				() => trigger.first().click(),
 				(timeout) => visible(page.locator(".dropdown-menu"), timeout),
 			);
+		},
+	},
+	{
+		// A hydrated island's <textarea>/<select> ignore an SSR `value` attribute: the editor
+		// must still show child-1's stored description and selects after hydration.
+		name: "editor-fields",
+		on: { app: "main", template: "/todo/:todo_id" },
+		act: async (page) => {
+			await visible(page.getByTestId("task-editor"));
+			const fields: readonly (readonly [string, string])[] = [
+				["textarea#description", E2E_TASK_CHILD_1_DESCRIPTION],
+				["select#progress", "IN_PROGRESS"],
+				["select#priority", "HIGH"],
+				["select#visibility", "PRIVATE"],
+				["select#project-selector", E2E_OUTLINE_PROJECT_ID],
+			];
+			const wrong: string[] = [];
+			for (const [selector, value] of fields) {
+				const held = await expect_value(page, selector, value, RETRY_CHECK_MS).then(
+					() => true,
+					() => false,
+				);
+				if (!held)
+					wrong.push(
+						`${selector} holds ${JSON.stringify(await page.locator(selector).inputValue())}, expected ${JSON.stringify(value)}`,
+					);
+			}
+			if (wrong.length > 0) throw new Error(wrong.join("; "));
 		},
 	},
 	{

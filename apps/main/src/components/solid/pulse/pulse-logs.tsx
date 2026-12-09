@@ -62,7 +62,13 @@ function PulseLogsContent(props: PulseLogsProps) {
 					onInput={(e: Event) => setSearch(field_value(e))}
 				/>
 				<Select aria-label="level" value={level()} onChange={(e: Event) => setLevel(field_value(e))}>
-					<For each={LEVELS}>{(lv) => <option value={lv}>{lv}</option>}</For>
+					<For each={LEVELS}>
+						{(lv) => (
+							<option value={lv} selected={lv === level()}>
+								{lv}
+							</option>
+						)}
+					</For>
 				</Select>
 			</div>
 
