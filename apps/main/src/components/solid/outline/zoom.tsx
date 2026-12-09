@@ -1,5 +1,5 @@
-import type { Task } from "@devpad/schema";
-import { For, Show } from "solid-js";
+import { Badge, Breadcrumb, type BreadcrumbItem, Button, Kbd } from "@f0rbit/ui";
+import { createMemo, Show } from "solid-js";
 import Checkpoints from "../review/checkpoints";
 import SdlcStepper from "../review/sdlc-stepper";
 import { Ring } from "./ring";
@@ -22,80 +22,93 @@ type ZoomHeaderProps = {
  * a one-crumb bar that duplicates it.
  */
 export function ZoomHeader(props: ZoomHeaderProps) {
-	const chain = () => props.store.ancestors().toReversed();
 	const zoomTask = () => props.store.zoomTask();
+	const rollup = () => {
+		const task = zoomTask();
+		return task ? props.store.rollups[task.id] : undefined;
+	};
+
+	// Crumbs travel in place, so each is a button (no href) inside the library Breadcrumb.
+	const crumbs = createMemo((): BreadcrumbItem[] => {
+		const task = zoomTask();
+		if (!task) return [];
+		return [
+			{
+				label: (
+					<button
+						type="button"
+						class="outline-crumb"
+						onClick={() => {
+							props.onZoomTo(null);
+						}}
+					>
+						{props.projectName}
+					</button>
+				),
+			},
+			...props.store
+				.ancestors()
+				.toReversed()
+				.map((ancestor) => ({
+					label: (
+						<button
+							type="button"
+							class="outline-crumb"
+							onClick={() => {
+								props.onZoomTo(ancestor.id);
+							}}
+						>
+							{ancestor.title}
+						</button>
+					),
+				})),
+			{ label: task.title },
+		];
+	});
 
 	return (
 		<Show when={zoomTask()}>
 			{(task) => (
 				<div class="outline-zoomhead">
 					<div class="outline-zoomhead-toprow">
-						<nav class="outline-crumbs" data-testid="outline-crumbs" aria-label="Breadcrumb">
-							<button
-								type="button"
-								class="outline-crumb"
-								onClick={() => {
-									props.onZoomTo(null);
-								}}
-							>
-								{props.projectName}
-							</button>
-							<For each={chain()}>
-								{(ancestor: Task) => (
-									<>
-										<span class="outline-crumb-sep">›</span>
-										<button
-											type="button"
-											class="outline-crumb"
-											onClick={() => {
-												props.onZoomTo(ancestor.id);
-											}}
-										>
-											{ancestor.title}
-										</button>
-									</>
-								)}
-							</For>
-							<span class="outline-crumb-sep">›</span>
-							<span class="outline-crumb-here">{task().title}</span>
-						</nav>
+						<Breadcrumb class="outline-crumbs" items={crumbs()} data-testid="outline-crumbs" />
 
 						<div class="outline-lensbtns" data-testid="outline-lensbtns">
-							<button type="button" class="outline-lensbtn" onClick={props.onOpenGraphLens}>
-								graph <kbd class="outline-kbd">g</kbd>
-							</button>
-							<button type="button" class="outline-lensbtn" onClick={props.onOpenMilestoneLens}>
-								milestones <kbd class="outline-kbd">m</kbd>
-							</button>
+							<Button variant="secondary" size="sm" onClick={props.onOpenGraphLens}>
+								graph <Kbd>g</Kbd>
+							</Button>
+							<Button variant="secondary" size="sm" onClick={props.onOpenMilestoneLens}>
+								milestones <Kbd>m</Kbd>
+							</Button>
 						</div>
 					</div>
 
 					<div class="outline-zoom-title-row">
 						<Ring
-							rollup={props.store.rollups[task().id]}
-							size={30}
+							rollup={rollup()}
+							size={28}
 							auto={task().completion_policy === "auto_children"}
 							rippling={props.store.rippling().has(task().id)}
 						/>
 						<h1 class="outline-zoom-h1" data-testid="outline-zoom-title">
 							{task().title}
 						</h1>
-						<span class="outline-chip">#{task().id}</span>
-						<span class="outline-chip">{task().kind}</span>
+						<Badge shape="square" size="sm">
+							{task().kind}
+						</Badge>
 						<Show when={task().priority === "HIGH"}>
-							<span class="outline-chip outline-chip-hi">HIGH</span>
+							<Badge variant="warning" shape="square" size="sm">
+								high
+							</Badge>
 						</Show>
 						<Show when={task().completion_policy === "auto_children"}>
-							<span
-								class="outline-chip outline-chip-auto"
-								title="completion_policy: auto_children — completes when all children are done"
-							>
-								auto ⚙
-							</span>
+							<Badge shape="square" size="sm" title="completes when all its children are done">
+								auto
+							</Badge>
 						</Show>
-						<Show when={(props.store.rollups[task().id]?.subtree_total ?? 0) > 0}>
-							<span class="outline-chip">
-								{props.store.rollups[task().id]?.subtree_done}/{props.store.rollups[task().id]?.subtree_total} done
+						<Show when={(rollup()?.subtree_total ?? 0) > 0}>
+							<span class="outline-zoom-count">
+								{rollup()?.subtree_done}/{rollup()?.subtree_total} done
 							</span>
 						</Show>
 					</div>

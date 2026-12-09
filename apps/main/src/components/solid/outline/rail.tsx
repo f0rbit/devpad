@@ -1,5 +1,7 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ExternalRef, Task, TaskLink } from "@devpad/schema";
+import { Badge } from "@f0rbit/ui";
+import ArrowUpRight from "lucide-solid/icons/arrow-up-right";
 import { createEffect, createSignal, For, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { Ring } from "./ring";
@@ -37,7 +39,9 @@ const refLabel = (ref: ExternalRef | null): string | null => {
  * Connections rail (task B1.3): blocked-by / blocks / discovered-from /
  * references for the currently selected node, sourced entirely from
  * `tasks.near()` — no client-side edge-walking or business logic, just
- * grouping the wire response by kind + direction.
+ * grouping the wire response by kind + direction. It renders only while a
+ * row is selected, as a floating panel (the popover surface); with nothing
+ * selected the list takes the full width.
  */
 export function Rail(props: RailProps) {
 	const [near, setNear] = createSignal<NearState | null>(null);
@@ -91,7 +95,7 @@ export function Rail(props: RailProps) {
 
 	return (
 		<aside class="outline-rail">
-			<Show when={props.selectedTask} fallback={<p class="outline-rail-empty">Select a row to see its connections.</p>}>
+			<Show when={props.selectedTask}>
 				{(task) => (
 					<div class="outline-railcard" data-testid="outline-rail">
 						<h2 class="outline-railcard-heading">connections</h2>
@@ -102,7 +106,7 @@ export function Rail(props: RailProps) {
 						</div>
 
 						<Show when={loading()}>
-							<p class="outline-rail-empty">Loading…</p>
+							<p class="outline-rail-empty">loading…</p>
 						</Show>
 
 						<RailSection
@@ -130,7 +134,9 @@ export function Rail(props: RailProps) {
 								<For each={references()}>
 									{(link) => (
 										<div class="outline-railitem">
-											<span class="outline-chip outline-chip-ref">{refLabel(link.ref) ?? "ref"}</span>
+											<Badge variant="info" shape="square" size="sm" class="outline-chip-ref">
+												{refLabel(link.ref) ?? "ref"}
+											</Badge>
 										</div>
 									)}
 								</For>
@@ -138,7 +144,8 @@ export function Rail(props: RailProps) {
 						</Show>
 
 						<a class="outline-rail-open" href={`/todo/${task().id}`}>
-							Open full editor →
+							open full editor
+							<ArrowUpRight size={12} aria-hidden="true" />
 						</a>
 					</div>
 				)}

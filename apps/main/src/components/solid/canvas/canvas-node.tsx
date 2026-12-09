@@ -1,9 +1,9 @@
+import { DUE_STATE, due_state_of, StatusBadge, TASK_PROGRESS } from "@devpad/core/ui";
 import type { SdlcStage, Task } from "@devpad/schema";
+import { Badge, MiniChart, ProgressRing } from "@f0rbit/ui";
 import Bot from "lucide-solid/icons/bot";
-import Check from "lucide-solid/icons/check";
-import CircleDashed from "lucide-solid/icons/circle-dashed";
-import CircleDot from "lucide-solid/icons/circle-dot";
 import FileText from "lucide-solid/icons/file-text";
+import Link2 from "lucide-solid/icons/link-2";
 import Lock from "lucide-solid/icons/lock";
 import Milestone from "lucide-solid/icons/milestone";
 import Pin from "lucide-solid/icons/pin";
@@ -12,7 +12,7 @@ import Watch from "lucide-solid/icons/watch";
 import Zap from "lucide-solid/icons/zap";
 import { Show } from "solid-js";
 import type { CameraLevel } from "./camera";
-import { FOLD_KINDS, node_size_for } from "./layout";
+import { type ClipShape, FOLD_KINDS, node_size_for } from "./layout";
 import type { NodeProjection } from "./projections";
 
 export type CanvasNodeProps = {
@@ -30,6 +30,10 @@ export type CanvasNodeProps = {
 	/** Derived client-side from the already-loaded graph `links` (no fetch) — see `canvas-surface.tsx`'s `edge_chips_for`. */
 	readonly blocked: boolean;
 	readonly ready: boolean;
+	/** Map tier only: whether the pill carries its title (see `map_pills_labelled`). */
+	readonly labelled: boolean;
+	/** Edges touching this node in the loaded graph (hierarchy excluded) — shown in the detail panel. */
+	readonly connections: number;
 	/** True for one render pass right after an agent-created node first enters view — drives the `.canvas-node-cue` flash. */
 	readonly showPlacementCue: boolean;
 	/** Lazily fetched only for visible node/detail-LOD nodes (see `projections.ts`) — null until loaded, undefined if never requested. */
@@ -53,43 +57,69 @@ const STAGE_LABEL: Record<SdlcStage, string> = {
 	live: "live",
 };
 
-const RING_CIRCUMFERENCE = 81.7;
-
-const STATUS_CHIP: Record<Task["progress"], { icon: typeof Check; label: string }> = {
-	COMPLETED: { icon: Check, label: "done" },
-	IN_PROGRESS: { icon: CircleDot, label: "in progress" },
-	UNSTARTED: { icon: CircleDashed, label: "unstarted" },
-};
+const PROGRESS_FRACTION: Record<Task["progress"], number> = { UNSTARTED: 0, IN_PROGRESS: 0.5, COMPLETED: 1 };
 
 /**
- * Node card — LOD tiers per the UX contract: `map` collapses to a dot/pill
- * (title shown only for fold kinds), `neighborhood` is icon-only,
- * `node`/`detail` show the full card. `detail` additionally shows a detail
- * panel when selected (P3.2). Projection chips (pin/agent/waiting/docs) are
- * fed from already-loaded graph data (pin/agent) or the lazily-batched
- * `projection` prop (waiting/docs/pulse) — never fetched per-node.
+ * Map-tier pill geometry, in SCREEN px: the pill is counter-scaled by
+ * `1 / --canvas-scale` (`.canvas-node-pill` in main.css), so these are the
+ * sizes it really has on screen. Its max width follows the space dagre leaves
+ * between neighbours (`nodesep`/`ranksep` + the 240px box ≥ 400 world px on
+ * either axis), so pills never run into each other. Keep in sync with
+ * `.canvas-node-pill`'s `height`/`padding`/`font-size`/`max-width`.
+ */
+const PILL_HEIGHT_PX = 24;
+const PILL_CHROME_PX = 34;
+const PILL_CHAR_PX = 6.4;
+const PILL_MIN_PX = 56;
+const PILL_MAX_PX = 200;
+const PILL_ROOM_WORLD = 400;
+/** A dot-only pill is at most the node's own box width on screen, and never under this. */
+const PILL_BOX_WORLD = 240;
+const PILL_DOT_MIN_PX = 8;
+/** Below this much room a label shows a couple of characters at best: the pill drops to its status dot. */
+const PILL_LABEL_MIN_PX = 64;
+
+/** Whether map pills have room for their titles at this camera scale (the selected pill always does). */
+export const map_pills_labelled = (canvas_scale: number): boolean =>
+	PILL_ROOM_WORLD * canvas_scale >= PILL_LABEL_MIN_PX;
+
+/** The map pill's on-screen box as a WORLD-space clip shape, so edges end on the pill's border. */
+export function map_pill_shape(task: Task, canvas_scale: number, labelled: boolean): ClipShape {
+	const scale = Math.max(canvas_scale, 1e-6);
+	const max_px = Math.min(PILL_MAX_PX, Math.max(PILL_MIN_PX, PILL_ROOM_WORLD * scale));
+	if (!labelled) {
+		const dot_px = Math.min(PILL_HEIGHT_PX, Math.max(PILL_DOT_MIN_PX, PILL_BOX_WORLD * scale));
+		return { kind: "box", width: dot_px / scale, height: dot_px / scale };
+	}
+	const width_px = Math.min(max_px, PILL_CHROME_PX + task.title.length * PILL_CHAR_PX);
+	return { kind: "box", width: width_px / scale, height: PILL_HEIGHT_PX / scale };
+}
+
+/**
+ * Node card. LOD tiers: `map` is a labelled pill with a status dot,
+ * `neighborhood` (shown as "area") is the title and ring, `node`/`detail` add
+ * a chip row (status plus at most one edge chip, and quiet icons). `detail`
+ * shows a detail panel for the selected node. Projection data (waiting/docs/
+ * pulse) comes from the lazily batched `projection` prop, never per node.
  */
 export default function CanvasNode(props: CanvasNodeProps) {
-	const dash = () => (RING_CIRCUMFERENCE * progress_percent(props.task)) / 100;
 	const is_map = () => props.level === "map";
-	const is_neighborhood = () => props.level === "neighborhood";
 	const show_detail_panel = () => props.level === "detail" && props.selected;
 	const is_fold = () => FOLD_KINDS.has(props.task.kind);
-	// The status chip always renders at node/detail LOD, so the chip row is
-	// never actually empty — the old ".canvas-node-body always renders" bug
-	// (~60% empty chrome per critic finding #3) predates that chip existing.
 	const show_body = () => props.level === "node" || props.level === "detail";
-	// Single source of truth (`layout.ts`'s `node_size_for`) for this node's
-	// box — ONE fixed size regardless of LOD, also what dagre spacing/edge-
-	// clipping read off, so the rendered card and the layout math can never
-	// disagree. LOD only swaps inner content below; the `map`-tier dot/pill
-	// look is a pure CSS `transform: scale` DOWN into this same box.
+	// One fixed box regardless of LOD (`layout.ts`'s `node_size_for`), the same
+	// size dagre spacing reads, so the card and the layout never disagree.
 	const size = () => node_size_for(props.task.kind);
+	const progress = () => props.task.progress;
+	const kind_line = () => {
+		const stage = props.task.stage;
+		return stage ? `${props.task.kind} · ${STAGE_LABEL[stage]}` : props.task.kind;
+	};
 
 	return (
 		<>
 			<article
-				class={`canvas-node ${STATUS_CLASS[props.task.progress]}${props.selected ? " canvas-node-selected" : ""}${is_fold() ? " canvas-node-fold" : ""}`}
+				class={`canvas-node ${STATUS_CLASS[progress()]}${props.selected ? " canvas-node-selected" : ""}${is_fold() ? " canvas-node-fold" : ""}`}
 				classList={{
 					"canvas-node-detail": show_detail_panel(),
 					"canvas-node-pinned": props.pinned,
@@ -110,7 +140,7 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					display: props.visible ? undefined : "none",
 				}}
 				tabIndex={0}
-				aria-label={`${props.task.title}, ${String(progress_percent(props.task))}% complete`}
+				aria-label={`${props.task.title}, ${TASK_PROGRESS[progress()].label}`}
 				onClick={(e) => {
 					e.stopPropagation();
 					props.onSelect(props.task.id);
@@ -122,84 +152,56 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					props.onPointerDownNode(props.task.id, e);
 				}}
 			>
-				<div class="canvas-node-head">
-					<div class="canvas-node-text">
-						<Show when={!is_map() || is_fold()}>
+				<Show
+					when={!is_map()}
+					fallback={
+						<span class="canvas-node-pill" title={props.task.title} data-labelled={String(props.labelled)}>
+							<span class={`canvas-pill-dot canvas-pill-dot-${TASK_PROGRESS[progress()].tone}`} aria-hidden="true" />
+							<span class="canvas-pill-label">{props.task.title}</span>
+						</span>
+					}
+				>
+					<div class="canvas-node-head">
+						<div class="canvas-node-text">
 							<h3 class="canvas-node-title">{props.task.title}</h3>
-						</Show>
-						<Show when={!is_map()}>
 							<div class="canvas-node-kind">
 								<KindGlyph kind={props.task.kind} />
-								<Show when={!is_neighborhood()}>
-									{props.task.kind} · {props.task.progress}
-								</Show>
+								{kind_line()}
 							</div>
-						</Show>
-					</div>
-					<svg class="canvas-ring" viewBox="0 0 32 32" aria-hidden="true">
-						<circle class="canvas-ring-track" cx="16" cy="16" r="13" />
-						<circle
-							class="canvas-ring-value"
-							classList={{ "canvas-ring-complete": props.task.progress === "COMPLETED" }}
-							cx="16"
-							cy="16"
-							r="13"
-							style={{ "stroke-dashoffset": String(RING_CIRCUMFERENCE - dash()) }}
+						</div>
+						<ProgressRing
+							class="canvas-ring"
+							value={PROGRESS_FRACTION[progress()]}
+							size={props.level === "neighborhood" ? 26 : 30}
+							tone={progress() === "COMPLETED" ? "success" : "accent"}
+							label={TASK_PROGRESS[progress()].label}
 						/>
-					</svg>
-				</div>
+					</div>
+				</Show>
 				<Show when={show_body()}>
 					<div class="canvas-node-body">
 						<div class="canvas-node-chips" data-testid="canvas-node-chips">
-							{(() => {
-								const status = STATUS_CHIP[props.task.progress];
-								const StatusIcon = status.icon;
-								return (
-									<span class="canvas-chip" data-testid="canvas-chip-status">
-										<StatusIcon size={10} aria-hidden="true" />
-										{status.label}
+							<StatusBadge kind="task" value={progress()} size="sm" data-testid="canvas-chip-status" />
+							<EdgeChip blocked={props.blocked} ready={props.ready} waiting={props.projection?.waiting ?? false} />
+							<span class="canvas-node-icons">
+								<Show when={props.projection?.docsStatus}>
+									{(status) => (
+										<span class="canvas-node-icon" title={`doc ${status()}`} data-testid="canvas-chip-docs">
+											<FileText size={13} aria-label={`doc ${status()}`} />
+										</span>
+									)}
+								</Show>
+								<Show when={props.pinned}>
+									<span class="canvas-node-icon" title="pinned" data-testid="canvas-chip-pin">
+										<Pin size={13} aria-label="pinned" />
 									</span>
-								);
-							})()}
-							<Show when={props.blocked}>
-								<span class="canvas-chip canvas-chip-blocked" data-testid="canvas-chip-blocked">
-									<Lock size={10} aria-hidden="true" />
-									blocked
-								</span>
-							</Show>
-							<Show when={props.ready}>
-								<span class="canvas-chip canvas-chip-ready" data-testid="canvas-chip-ready">
-									<Zap size={10} aria-hidden="true" />
-									ready
-								</span>
-							</Show>
-							<Show when={props.task.stage}>{(stage) => <span class="canvas-chip">{STAGE_LABEL[stage()]}</span>}</Show>
-							<Show when={props.projection?.waiting}>
-								<span class="canvas-chip canvas-chip-waiting" data-testid="canvas-chip-waiting">
-									<Watch size={10} aria-hidden="true" />
-									waiting on you
-								</span>
-							</Show>
-							<Show when={props.projection?.docsStatus}>
-								{(status) => (
-									<span class="canvas-chip canvas-chip-docs" data-testid="canvas-chip-docs">
-										<FileText size={10} aria-hidden="true" />
-										{status()}
+								</Show>
+								<Show when={props.programmatic}>
+									<span class="canvas-node-icon" title="placed by an agent" data-testid="canvas-chip-agent">
+										<Bot size={13} aria-label="agent-created" />
 									</span>
-								)}
-							</Show>
-							<Show when={props.pinned}>
-								<span class="canvas-chip canvas-chip-pin" data-testid="canvas-chip-pin">
-									<Pin size={10} aria-hidden="true" />
-									pinned
-								</span>
-							</Show>
-							<Show when={props.programmatic}>
-								<span class="canvas-chip canvas-chip-agent" data-testid="canvas-chip-agent">
-									<Bot size={10} aria-hidden="true" />
-									agent-created
-								</span>
-							</Show>
+								</Show>
+							</span>
 						</div>
 					</div>
 				</Show>
@@ -215,44 +217,94 @@ export default function CanvasNode(props: CanvasNodeProps) {
 						display: props.visible ? undefined : "none",
 					}}
 				>
-					<Show when={props.projection?.pulseSpark && props.projection.pulseSpark.length > 0}>
-						<Sparkline values={props.projection?.pulseSpark ?? []} />
-					</Show>
-					<Show when={props.task.description}>
-						<p class="canvas-node-detail-desc">{props.task.description}</p>
-					</Show>
+					<DetailPanel {...props} />
 				</div>
 			</Show>
 		</>
 	);
 }
 
-function Sparkline(props: { values: number[] }) {
-	const max = () => Math.max(1, ...props.values);
-	const points = () =>
-		props.values
-			.map((v, i) => {
-				const x = (i / Math.max(1, props.values.length - 1)) * 100;
-				const y = 100 - (v / max()) * 100;
-				return `${String(x)},${String(y)}`;
-			})
-			.join(" ");
-
+/** One edge-derived chip, by priority: blocked, then waiting on you, then ready. */
+function EdgeChip(props: { blocked: boolean; ready: boolean; waiting: boolean }) {
 	return (
-		<svg
-			class="canvas-node-sparkline"
-			data-testid="canvas-node-sparkline"
-			viewBox="0 0 100 100"
-			preserveAspectRatio="none"
-			aria-hidden="true"
+		<Show
+			when={props.blocked}
+			fallback={
+				<Show
+					when={props.waiting}
+					fallback={
+						<Show when={props.ready}>
+							<Badge variant="success" shape="square" size="sm" data-testid="canvas-chip-ready">
+								<Zap size={11} aria-hidden="true" />
+								ready
+							</Badge>
+						</Show>
+					}
+				>
+					<Badge variant="warning" shape="square" size="sm" data-testid="canvas-chip-waiting">
+						<Watch size={11} aria-hidden="true" />
+						waiting on you
+					</Badge>
+				</Show>
+			}
 		>
-			<polyline points={points()} fill="none" stroke="currentColor" stroke-width="4" />
-		</svg>
+			<Badge variant="error" shape="square" size="sm" data-testid="canvas-chip-blocked">
+				<Lock size={11} aria-hidden="true" />
+				blocked
+			</Badge>
+		</Show>
 	);
 }
 
-const progress_percent = (task: Task): number =>
-	task.progress === "COMPLETED" ? 100 : task.progress === "IN_PROGRESS" ? 50 : 0;
+/** The selected node's facts at `detail`: status, due date, priority, connections, and projections. */
+function DetailPanel(props: CanvasNodeProps) {
+	const due = () => {
+		const end = props.task.end_time;
+		if (!end) return null;
+		const state = due_state_of(end, new Date());
+		const date = new Date(end).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+		return { state, label: `${DUE_STATE[state].label} ${date}` };
+	};
+	const spark = () => props.projection?.pulseSpark ?? [];
+
+	return (
+		<div class="stack stack-sm">
+			<div class="canvas-detail-facts">
+				<Show when={due()}>{(d) => <StatusBadge kind="due" value={d().state} label={d().label} size="sm" />}</Show>
+				<Show when={props.task.priority === "HIGH"}>
+					<Badge variant="warning" shape="square" size="sm">
+						high
+					</Badge>
+				</Show>
+				<Show when={props.projection?.docsStatus}>
+					{(status) => (
+						<Badge variant="info" shape="square" size="sm">
+							<FileText size={11} aria-hidden="true" />
+							{status()}
+						</Badge>
+					)}
+				</Show>
+			</div>
+			<p class="canvas-detail-meta">
+				<Link2 size={12} aria-hidden="true" />
+				{props.connections === 1 ? "1 connection" : `${String(props.connections)} connections`}
+				<Show when={props.pinned}> · pinned</Show>
+				<Show when={props.programmatic}> · placed by an agent</Show>
+			</p>
+			<Show when={spark().length > 1}>
+				<div data-testid="canvas-node-sparkline">
+					<MiniChart
+						size="inline"
+						ariaLabel="pageviews, 7 days"
+						formatX={(index) => `day ${String(index + 1)}`}
+						series={[{ id: "pageviews", label: "pageviews", points: spark().map((y, x) => ({ x, y })) }]}
+					/>
+				</div>
+			</Show>
+			<Show when={props.task.description}>{(text) => <p class="canvas-node-detail-desc">{text()}</p>}</Show>
+		</div>
+	);
+}
 
 function KindGlyph(props: { kind: Task["kind"] }) {
 	return (

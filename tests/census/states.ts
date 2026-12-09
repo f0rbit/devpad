@@ -90,7 +90,8 @@ const tab_states = (prefix: "pipeline" | "pulse", on: StateTarget, tabs: readonl
 
 // ─── canvas ──────────────────────────────────────────────────────────
 
-const CANVAS_LEVEL_LABEL = { neighborhood: "Neighborhood", node: "Node", detail: "Detail" } as const;
+/** The HUD zoom control is a radiogroup; "neighborhood" is labelled "area". */
+const CANVAS_LEVEL_LABEL = { neighborhood: "area", node: "node", detail: "detail" } as const;
 
 const canvas_ready = (page: Page): Promise<void> =>
 	visible(page.locator('[data-testid="canvas-viewport"][data-canvas-ready="true"]'), 15_000);
@@ -101,7 +102,7 @@ const camera_settled = (page: Page, timeout: number): Promise<void> =>
 /** Same as canvas-core.spec's `clickLevel`: the HUD button, then `data-lod` on a rendered node, then a settled camera. */
 const canvas_level = async (page: Page, level: keyof typeof CANVAS_LEVEL_LABEL): Promise<void> => {
 	await canvas_ready(page);
-	const button = page.getByRole("button", { name: CANVAS_LEVEL_LABEL[level], exact: true });
+	const button = page.getByRole("radio", { name: CANVAS_LEVEL_LABEL[level], exact: true });
 	await with_retry(
 		() => button.click(),
 		(timeout) => visible(page.locator(`[data-canvas-node][data-lod="${level}"]:visible`), timeout),
@@ -159,8 +160,7 @@ const open_lens = async (page: Page, key: "g" | "m", testid: string): Promise<vo
 		(timeout) => visible(page.getByTestId("lens-overlay"), timeout),
 	);
 	await visible(page.getByTestId(testid));
-	// The row click can scroll the page; frame the lens from the origin. (On mobile the lens still
-	// sits offset: it is `inset: 0` in the outline's allowlisted 438px-wide layout viewport.)
+	// The row click can scroll the page; frame the lens from the origin.
 	await page.evaluate(() => {
 		window.scrollTo(0, 0);
 	});

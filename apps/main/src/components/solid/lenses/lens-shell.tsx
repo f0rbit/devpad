@@ -1,3 +1,4 @@
+import { Button } from "@f0rbit/ui";
 import X from "lucide-solid/icons/x";
 import { onMount, type JSX } from "solid-js";
 
@@ -75,9 +76,9 @@ export function LensShell(props: LensShellProps) {
 				<div class="lens-header">
 					<h2 class="lens-title">{props.title}</h2>
 					<div class="lens-header-extra">{props.headerExtra}</div>
-					<button type="button" class="lens-close" onClick={props.onClose} aria-label="Close lens (Esc)">
+					<Button variant="ghost" size="sm" icon label="close (esc)" class="lens-close" onClick={props.onClose}>
 						<X size={16} />
-					</button>
+					</Button>
 				</div>
 				<div class="lens-body">{props.children}</div>
 			</div>

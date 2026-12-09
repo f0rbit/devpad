@@ -1,6 +1,8 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { MilestoneLensRow } from "@devpad/api";
 import type { Task } from "@devpad/schema";
+import { Badge } from "@f0rbit/ui";
+import ArrowRight from "lucide-solid/icons/arrow-right";
 import Link2 from "lucide-solid/icons/link-2";
 import { createSignal, For, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
@@ -75,17 +77,17 @@ export default function MilestoneLens(props: MilestoneLensProps) {
 		blocks().some((e) => e.src_id === from_id && e.dst_id === to_id);
 
 	return (
-		<LensShell title="Milestone lens" onClose={props.onClose}>
+		<LensShell title="milestones" onClose={props.onClose}>
 			<div class="lens-milestones">
-				<Show when={!loading()} fallback={<p class="lens-graph-status">Loading milestones…</p>}>
-					<Show when={rows().length > 0} fallback={<p class="lens-graph-status">No milestones yet.</p>}>
+				<Show when={!loading()} fallback={<p class="lens-graph-status">loading milestones…</p>}>
+					<Show when={rows().length > 0} fallback={<p class="lens-graph-status">no milestones yet</p>}>
 						<div class="lens-milestone-track">
 							<For each={rows()}>
 								{(row, i) => (
 									<>
 										<Show when={i() > 0 && blocksNext(rows()[i() - 1]?.milestone.id ?? "", row.milestone.id)}>
-											<span class="lens-milestone-arrow" aria-hidden="true" title="blocks">
-												→
+											<span class="lens-milestone-arrow" title="blocks">
+												<ArrowRight size={18} aria-label="blocks" />
 											</span>
 										</Show>
 										<div class="lens-milestone-card" data-testid="lens-milestone-card" data-task-id={row.milestone.id}>
@@ -106,28 +108,31 @@ export default function MilestoneLens(props: MilestoneLensProps) {
 											</button>
 											<div class="lens-milestone-meta">
 												<Show when={row.milestone.target_time}>
-													{(target) => <span class="outline-chip">due {new Date(target()).toLocaleDateString()}</span>}
+													{(target) => (
+														<Badge shape="square" size="sm">
+															due {new Date(target()).toLocaleDateString()}
+														</Badge>
+													)}
 												</Show>
 												<Show when={row.completion_policy === "auto_children"}>
-													<span
-														class="outline-chip outline-chip-auto"
-														title="completion_policy: auto_children — completes when all children are done"
-													>
-														auto ⚙
-													</span>
+													<Badge shape="square" size="sm" title="completes when all its children are done">
+														auto
+													</Badge>
 												</Show>
 												<Show when={row.edge?.stale}>
-													<span class="outline-chip outline-chip-stale">stale</span>
+													<Badge variant="warning" shape="square" size="sm">
+														stale
+													</Badge>
 												</Show>
 												<Show when={(row.edge?.blocked_count ?? 0) > 0}>
-													<span class="outline-chip outline-chip-blocked">
-														<Link2 size={10} /> {row.edge?.blocked_count}
-													</span>
+													<Badge variant="error" shape="square" size="sm">
+														<Link2 size={11} aria-hidden="true" /> {row.edge?.blocked_count}
+													</Badge>
 												</Show>
 												<Show when={(row.rollup?.subtree_total ?? 0) > 0}>
-													<span class="outline-chip">
+													<Badge shape="square" size="sm">
 														{row.rollup?.subtree_done}/{row.rollup?.subtree_total} done
-													</span>
+													</Badge>
 												</Show>
 											</div>
 											<Show when={row.descendants.length > 0}>

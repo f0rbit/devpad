@@ -68,16 +68,25 @@ const clickNode = async (page: Page, task_id: string): Promise<void> => {
  * interaction on a freshly-navigated page can land before Solid's
  * delegated click listener has attached.
  */
-const clickLevel = async (page: Page, label: "Map" | "Neighborhood" | "Node" | "Detail"): Promise<void> => {
-	const button = page.getByRole("button", { name: label, exact: true });
+/** The HUD zoom control is a radiogroup: its label, and the `data-lod` that level renders ("neighborhood" reads "area"). */
+const LEVEL: Record<"Map" | "Neighborhood" | "Node" | "Detail", { label: string; lod: string }> = {
+	Map: { label: "map", lod: "map" },
+	Neighborhood: { label: "area", lod: "neighborhood" },
+	Node: { label: "node", lod: "node" },
+	Detail: { label: "detail", lod: "detail" },
+};
+
+const clickLevel = async (page: Page, level: keyof typeof LEVEL): Promise<void> => {
+	const { label, lod } = LEVEL[level];
+	const button = page.getByRole("radio", { name: label, exact: true });
 	await button.click();
 	try {
-		await expect(page.locator(`[data-canvas-node][data-lod="${label.toLowerCase()}"]:visible`).first()).toBeVisible({
+		await expect(page.locator(`[data-canvas-node][data-lod="${lod}"]:visible`).first()).toBeVisible({
 			timeout: 2000,
 		});
 	} catch {
 		await button.click();
-		await expect(page.locator(`[data-canvas-node][data-lod="${label.toLowerCase()}"]:visible`).first()).toBeVisible({
+		await expect(page.locator(`[data-canvas-node][data-lod="${lod}"]:visible`).first()).toBeVisible({
 			timeout: 5000,
 		});
 	}

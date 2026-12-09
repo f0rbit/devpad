@@ -2,6 +2,7 @@ import dagre, { type GraphLabel, type NodeLabel } from "@dagrejs/dagre";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { RollupCounts } from "@devpad/api";
 import { TASK_LINK_KINDS, type Task, type TaskLink } from "@devpad/schema";
+import { Button, Kbd, SegmentedControl } from "@f0rbit/ui";
 import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { LensShell } from "./lens-shell";
@@ -19,6 +20,18 @@ const MIN_SCALE = 0.3;
 const MAX_SCALE = 2.5;
 const DEPTHS = [1, 2, 3] as const;
 type LensDepth = (typeof DEPTHS)[number];
+
+const depth_of = (value: string): LensDepth | undefined => DEPTHS.find((d) => String(d) === value);
+
+/** The lens's footer hint bar. */
+const HINTS: readonly { readonly key: string; readonly action: string }[] = [
+	{ key: "1/2/3", action: "depth" },
+	{ key: "click", action: "refocus" },
+	{ key: "dblclick", action: "zoom outline" },
+	{ key: "drag", action: "pan" },
+	{ key: "wheel", action: "zoom" },
+	{ key: "esc", action: "close" },
+];
 
 type GraphData = { tasks: Task[]; links: TaskLink[]; rollups: Partial<Record<string, RollupCounts>> };
 
@@ -223,25 +236,27 @@ export default function GraphLens(props: GraphLensProps) {
 
 	return (
 		<LensShell
-			title="Graph lens"
+			title="graph lens"
 			onClose={props.onClose}
 			onKey={onKey}
 			headerExtra={
-				<div class="lens-depth-toggle" role="group" aria-label="Neighborhood depth">
-					<For each={DEPTHS}>
-						{(d) => (
-							<button
-								type="button"
-								class={`lens-depth-btn${depth() === d ? " lens-depth-btn-active" : ""}`}
-								onClick={() => setDepth(d)}
-							>
-								{d}
-							</button>
-						)}
-					</For>
-					<button type="button" class="lens-fit-btn" onClick={fit}>
+				<div class="lens-depth-toggle">
+					<SegmentedControl
+						size="sm"
+						label="neighborhood depth"
+						value={String(depth())}
+						items={DEPTHS.map((d) => ({
+							value: String(d),
+							attrs: { class: depth() === d ? "lens-depth-btn lens-depth-btn-active" : "lens-depth-btn" },
+						}))}
+						onChange={(value) => {
+							const next = depth_of(value);
+							if (next !== undefined) setDepth(next);
+						}}
+					/>
+					<Button variant="ghost" size="sm" class="lens-fit-btn" onClick={fit}>
 						fit
-					</button>
+					</Button>
 				</div>
 			}
 		>
@@ -257,8 +272,8 @@ export default function GraphLens(props: GraphLensProps) {
 				{/* A depth toggle or refocus re-fetches — keep the STALE graph on
 				screen while it revalidates instead of blanking to a loading
 				state; only the very first load (no data yet) shows the fallback. */}
-				<Show when={data() !== null} fallback={<p class="lens-graph-status">Loading neighborhood…</p>}>
-					<Show when={layout().nodes.length > 0} fallback={<p class="lens-graph-status">No connections yet.</p>}>
+				<Show when={data() !== null} fallback={<p class="lens-graph-status">loading the neighborhood…</p>}>
+					<Show when={layout().nodes.length > 0} fallback={<p class="lens-graph-status">no connections yet</p>}>
 						<svg class="lens-graph-svg" width="100%" height="100%">
 							<defs>
 								<For each={TASK_LINK_KINDS}>
@@ -333,21 +348,13 @@ export default function GraphLens(props: GraphLensProps) {
 				</Show>
 			</div>
 			<div class="lens-hintbar">
-				<span>
-					<b>1/2/3</b> depth
-				</span>
-				<span>
-					<b>click</b> refocus
-				</span>
-				<span>
-					<b>dblclick</b> zoom outline
-				</span>
-				<span>
-					<b>drag</b> pan · <b>wheel</b> zoom
-				</span>
-				<span>
-					<b>esc</b> close
-				</span>
+				<For each={HINTS}>
+					{(hint) => (
+						<span>
+							<Kbd>{hint.key}</Kbd> {hint.action}
+						</span>
+					)}
+				</For>
 			</div>
 		</LensShell>
 	);

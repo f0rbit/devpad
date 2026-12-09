@@ -41,7 +41,8 @@ test.describe("work page — server plumbing", () => {
 		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list`);
 
 		const child = page.locator(`[data-task-id="${E2E_TASK_CHILD_1}"]`);
-		await expect(child).toContainText("HIGH");
+		// Chrome is lowercase; the claim is an avatar whose tooltip names the agent.
+		await expect(child).toContainText("high");
 		await expect(child).toContainText("claimed");
 		await expect(child).toContainText("agent-1");
 	});

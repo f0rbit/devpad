@@ -7,13 +7,14 @@ import {
 	type Task,
 	type TaskLink,
 } from "@devpad/schema";
+import { Breadcrumb, type BreadcrumbItem, Kbd, Popover, SegmentedControl } from "@f0rbit/ui";
 import { curveBumpX, curveBumpY, line } from "d3-shape";
-import ChevronRight from "lucide-solid/icons/chevron-right";
+import ChevronUp from "lucide-solid/icons/chevron-up";
 import RotateCcw from "lucide-solid/icons/rotate-ccw";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { CAMERA_LEVELS, create_camera, type CameraLevel, type ViewportSize } from "./camera";
-import CanvasNode from "./canvas-node";
+import CanvasNode, { map_pill_shape, map_pills_labelled } from "./canvas-node";
 import {
 	CANVAS_NODE_H,
 	CANVAS_NODE_W,
@@ -34,12 +35,33 @@ export type CanvasSurfaceProps = {
 	readonly initial: ProjectGraphResponse;
 };
 
+/** "neighborhood" stays the internal level name; the HUD calls it "area". */
 const LEVEL_LABEL: Record<CameraLevel, string> = {
-	map: "Map",
-	neighborhood: "Neighborhood",
-	node: "Node",
-	detail: "Detail",
+	map: "map",
+	neighborhood: "area",
+	node: "node",
+	detail: "detail",
 };
+
+const ZOOM_ITEMS = CAMERA_LEVELS.map((level) => ({ value: level, label: LEVEL_LABEL[level] }));
+
+const level_of = (value: string): CameraLevel | undefined => CAMERA_LEVELS.find((level) => level === value);
+
+/** Keyboard shortcuts, shown in the `?` popover. */
+const SHORTCUTS: readonly { readonly keys: readonly string[]; readonly action: string }[] = [
+	{ keys: ["+", "-"], action: "zoom level" },
+	{ keys: ["0"], action: "fit" },
+	{ keys: ["↑", "↓", "←", "→"], action: "pan" },
+	{ keys: ["click"], action: "select" },
+	{ keys: ["enter"], action: "travel into" },
+	{ keys: ["esc"], action: "travel up" },
+	{ keys: ["?"], action: "these shortcuts" },
+];
+
+/** Every overlay control sits inside a `[data-canvas-hud]` container: the viewport's pan
+ * pointer-capture and keyboard shortcuts skip anything inside one (see `on_pointer_down`). */
+const in_hud = (target: EventTarget | null): boolean =>
+	target instanceof Element && target.closest("[data-canvas-hud]") !== null;
 
 /** Same edge-kind grammar as the graph lens (`lenses/graph-lens.tsx`) — shape
  * carries the meaning (dasharray), not just color, so it survives
@@ -145,8 +167,8 @@ const PLACEMENT_CUE_MS = 3600;
 const CULL_CELL_SIZE = Math.max(CANVAS_NODE_W, CANVAS_NODE_H) * 2;
 const CULL_MARGIN = Math.max(CANVAS_NODE_W, CANVAS_NODE_H);
 
-/** `.canvas-toolbar`'s `top: 16px` + `.canvas-breadcrumb`'s `min-height: 35px` + a little breathing room — kept a constant rather than measured, since the toolbar's own height doesn't respond to viewport resize. */
-const CANVAS_TOOLBAR_INSET_PX = 64;
+/** The top HUD row (`top: 12px` + a ~32px control) plus breathing room — a constant, since the HUD's height doesn't follow viewport resizes. */
+const CANVAS_TOOLBAR_INSET_PX = 60;
 
 /** How long a viewport must sit still before `layoutViewport` (and therefore `layout_graph`'s orientation pick) updates — avoids re-running dagre twice on every resize-drag pixel. */
 const LAYOUT_VIEWPORT_DEBOUNCE_MS = 300;
@@ -233,6 +255,16 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 
 	const layout = createMemo(() => layout_graph(data().tasks, data().links, undefined, layoutViewport()));
 	const edgeChips = createMemo(() => edge_chips_for(data().tasks, data().links));
+	const connectionCounts = createMemo(() => {
+		const counts = new Map<string, number>();
+		for (const link of data().links) {
+			counts.set(link.src_id, (counts.get(link.src_id) ?? 0) + 1);
+			if (link.dst_id) counts.set(link.dst_id, (counts.get(link.dst_id) ?? 0) + 1);
+		}
+		return counts;
+	});
+	const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
+	const pillsLabelled = createMemo(() => map_pills_labelled(transform().scale));
 	const placedLayout = createMemo(() => apply_view_overrides(layout(), undefined, pins()));
 	const nodeById = createMemo(() => new Map(placedLayout().nodes.map((node) => [node.task.id, node])));
 
@@ -423,21 +455,15 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 
 	let dragging = false;
 	const on_pointer_down = (e: PointerEvent) => {
-		// A pointerdown that landed on a node card is a click/dblclick/drag
-		// candidate, not a pan gesture — same rule as the graph lens. The HUD
-		// toolbar needs the same bail: `setPointerCapture` below re-targets the
-		// FOLLOWING pointerup at the viewport, and Chromium suppresses the
-		// synthesized `click` when its up-target differs from its down-target
-		// — so capturing on a toolbar-button pointerdown silently eats every
-		// HUD click.
-		// P3.3's reset button lives in `.canvas-layout-status` — a separate
-		// overlay from `.canvas-toolbar` (see camera.ts's documented pointer-
-		// capture gotcha: ANY toolbar/HUD control needs this same exclusion, or
-		// `setPointerCapture` below re-targets its pointerup and Chromium
-		// silently swallows the synthesized click).
+		// A pointerdown on a node card is a click/dblclick/drag candidate, not a
+		// pan. Every HUD control needs the same bail: `setPointerCapture` below
+		// re-targets the FOLLOWING pointerup at the viewport, and Chromium drops
+		// the synthesized `click` when its up-target differs from its
+		// down-target, so capturing on a HUD pointerdown silently eats the click.
+		// Every overlay container carries `data-canvas-hud`, so one selector
+		// covers them all.
 		const target = e.target;
-		if (target instanceof Element && target.closest("[data-canvas-node], .canvas-toolbar, .canvas-layout-status"))
-			return;
+		if (target instanceof Element && target.closest("[data-canvas-node], [data-canvas-hud]")) return;
 		dragging = true;
 		camera.on_pointer_down(e);
 		const current_target = e.currentTarget;
@@ -588,6 +614,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 		const dragging_id = dragPreview()?.id ?? null;
 		const level = stableLevel();
 		const canvas_scale = transform().scale;
+		const labelled = map_pills_labelled(canvas_scale);
 		return placedLayout()
 			.edges.filter((edge) => is_visible(edge.src_id) || is_visible(edge.dst_id))
 			.flatMap((edge) => {
@@ -598,22 +625,54 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 				const dst_pos = node_position(dst);
 				const is_dragging_edge = dragging_id !== null && (edge.src_id === dragging_id || edge.dst_id === dragging_id);
 				const raw_points = is_dragging_edge ? direct_route(src_pos, dst_pos) : edge.points;
+				const shape = (task: Task) =>
+					level === "map"
+						? map_pill_shape(task, canvas_scale, labelled || task.id === selectedId())
+						: shape_for(task, level, canvas_scale);
 				const points = clip_edge_endpoints(
 					raw_points,
-					{ x: src_pos.x, y: src_pos.y, shape: shape_for(src.task, level, canvas_scale) },
-					{ x: dst_pos.x, y: dst_pos.y, shape: shape_for(dst.task, level, canvas_scale) },
+					{ x: src_pos.x, y: src_pos.y, shape: shape(src.task) },
+					{ x: dst_pos.x, y: dst_pos.y, shape: shape(dst.task) },
 				);
 				return [{ ...edge, points }];
 			});
 	});
 
 	const pinnedCount = () => Object.keys(pins()).length;
-	const breadcrumb = () => [...ancestors()].toReversed();
 	const currentTitle = () => {
 		const id = selectedId();
 		if (id === null) return null;
 		return data().tasks.find((t) => t.id === id)?.title ?? null;
 	};
+	const crumbs = createMemo((): BreadcrumbItem[] => [
+		{
+			label: (
+				<button
+					type="button"
+					class="canvas-crumb-btn"
+					onClick={() => {
+						travel_up();
+					}}
+				>
+					{props.projectName}
+				</button>
+			),
+		},
+		...[...ancestors()].toReversed().map((ancestor) => ({
+			label: (
+				<button
+					type="button"
+					class="canvas-crumb-btn"
+					onClick={() => {
+						run_task(travel_to(ancestor.id), { component: "canvas-surface", action: "travel" });
+					}}
+				>
+					{ancestor.title}
+				</button>
+			),
+		})),
+		{ label: <span data-testid="canvas-crumb-current">{currentTitle() ?? "home"}</span> },
+	]);
 
 	return (
 		<div
@@ -624,13 +683,20 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 			data-canvas-ready={ready() ? "true" : "false"}
 			data-camera-settled={String(!camera.is_moving())}
 			data-layout-rankdir={placedLayout().rankdir}
-			aria-label="Interactive project canvas"
+			aria-label="project canvas"
 			tabIndex={0}
 			onPointerDown={on_pointer_down}
 			onPointerMove={on_pointer_move}
 			onPointerUp={on_pointer_up}
 			onPointerLeave={on_pointer_up}
 			onKeyDown={(e) => {
+				// HUD controls own their keys (the zoom control's arrows, Escape in a popover).
+				if (in_hud(e.target)) return;
+				if (e.key === "?") {
+					e.preventDefault();
+					setShortcutsOpen((open) => !open);
+					return;
+				}
 				if ((e.key === "Escape" || e.key === "Backspace") && (selectedId() !== null || ancestors().length > 0)) {
 					e.preventDefault();
 					travel_up();
@@ -644,54 +710,19 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 				camera.handle_key(e);
 			}}
 		>
-			<div class="canvas-toolbar">
-				<div class="canvas-breadcrumb" data-testid="canvas-breadcrumb">
-					<button
-						type="button"
-						class="canvas-crumb-btn"
-						onClick={() => {
-							travel_up();
-						}}
-					>
-						{props.projectName}
-					</button>
-					<For each={breadcrumb()}>
-						{(ancestor) => (
-							<>
-								<ChevronRight size={12} aria-hidden="true" />
-								<button
-									type="button"
-									class="canvas-crumb-btn"
-									onClick={() => {
-										run_task(travel_to(ancestor.id), { component: "canvas-surface", action: "travel" });
-									}}
-								>
-									{ancestor.title}
-								</button>
-							</>
-						)}
-					</For>
-					<ChevronRight size={12} aria-hidden="true" />
-					<span class="canvas-crumb-current" data-testid="canvas-crumb-current">
-						{currentTitle() ?? "canvas home"}
-					</span>
-				</div>
-				<div class="canvas-zoom-hud" role="group" aria-label="Semantic zoom level">
-					<For each={CAMERA_LEVELS}>
-						{(level) => (
-							<button
-								type="button"
-								class="canvas-level-btn"
-								classList={{ "canvas-level-btn-active": stableLevel() === level }}
-								onClick={() => {
-									camera.zoom_to(level);
-								}}
-							>
-								{LEVEL_LABEL[level]}
-							</button>
-						)}
-					</For>
-				</div>
+			<div class="canvas-hud canvas-hud-top" data-canvas-hud>
+				<Breadcrumb class="canvas-hud-glass" label="canvas location" items={crumbs()} data-testid="canvas-breadcrumb" />
+				<SegmentedControl
+					class="canvas-zoom"
+					size="sm"
+					label="zoom level"
+					items={ZOOM_ITEMS}
+					value={stableLevel()}
+					onChange={(value) => {
+						const level = level_of(value);
+						if (level) camera.zoom_to(level);
+					}}
+				/>
 			</div>
 
 			<div
@@ -752,6 +783,8 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 							programmatic={placedLayout().programmaticIds.has(node.task.id)}
 							blocked={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).blocked}
 							ready={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).ready}
+							connections={connectionCounts().get(node.task.id) ?? 0}
+							labelled={pillsLabelled() || selectedId() === node.task.id}
 							showPlacementCue={placementCueIds().has(node.task.id)}
 							projection={
 								stableLevel() === "node" || stableLevel() === "detail"
@@ -765,59 +798,81 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 				</For>
 			</div>
 
-			<p class="canvas-layout-status" data-testid="canvas-layout-status">
-				layout <strong>{pinnedCount() > 0 ? `${String(pinnedCount())} pinned` : "auto"}</strong> · dagre{" "}
-				<strong data-testid="canvas-layout-rankdir">{placedLayout().rankdir}</strong>
-				<Show when={saveFailed()}>
-					<span class="canvas-layout-unsaved" data-testid="canvas-layout-unsaved">
-						unsaved
-					</span>
-				</Show>
-				<Show when={pinnedCount() > 0}>
-					<button type="button" class="canvas-reset-btn" data-testid="canvas-reset-layout" onClick={reset_layout}>
-						<RotateCcw size={12} aria-hidden="true" />
-						reset
-					</button>
-				</Show>
-			</p>
-
-			<div class="canvas-legend" data-testid="canvas-legend">
-				<For each={EDGE_LEGEND_KINDS}>
-					{(kind) => (
-						<span class="canvas-legend-item">
-							<svg class="canvas-legend-swatch" viewBox="0 0 10 10" aria-hidden="true">
-								<Show
-									when={kind !== "hierarchy"}
-									fallback={<line x1="0" y1="5" x2="10" y2="5" class="canvas-edge-hierarchy" stroke-width="1.5" />}
-								>
-									<path d="M0,0 L10,5 L0,10 z" class={`canvas-arrowhead ${EDGE_CLASS[kind]}-arrowhead`} />
-								</Show>
-							</svg>
-							{EDGE_LABEL[kind]}
-						</span>
+			<div class="canvas-hud canvas-hud-bottom" data-canvas-hud>
+				<div class="canvas-hud-group">
+					<Popover
+						label="edge legend"
+						placement="top-start"
+						trigger={(trigger) => (
+							<button {...trigger} type="button" class="canvas-hud-glass canvas-hud-btn">
+								legend
+								<ChevronUp size={12} aria-hidden="true" />
+							</button>
+						)}
+					>
+						<ul class="canvas-legend" data-testid="canvas-legend">
+							<For each={EDGE_LEGEND_KINDS}>
+								{(kind) => (
+									<li class="canvas-legend-item">
+										<svg class="canvas-legend-swatch" viewBox="0 0 24 10" aria-hidden="true">
+											<line
+												x1="0"
+												y1="5"
+												x2={kind === "hierarchy" ? 24 : 16}
+												y2="5"
+												class={`canvas-edge ${EDGE_CLASS[kind]}`}
+											/>
+											<Show when={kind !== "hierarchy"}>
+												<path d="M15,1 L23,5 L15,9 z" class={`canvas-arrowhead ${EDGE_CLASS[kind]}-arrowhead`} />
+											</Show>
+										</svg>
+										{EDGE_LABEL[kind]}
+									</li>
+								)}
+							</For>
+						</ul>
+					</Popover>
+					<p class="canvas-hud-glass canvas-layout-status" data-testid="canvas-layout-status">
+						layout <strong>{pinnedCount() > 0 ? `${String(pinnedCount())} pinned` : "auto"}</strong> · dagre{" "}
+						<strong data-testid="canvas-layout-rankdir">{placedLayout().rankdir}</strong>
+						<Show when={saveFailed()}>
+							<span class="canvas-layout-unsaved" data-testid="canvas-layout-unsaved">
+								unsaved
+							</span>
+						</Show>
+						<Show when={pinnedCount() > 0}>
+							<button type="button" class="canvas-reset-btn" data-testid="canvas-reset-layout" onClick={reset_layout}>
+								<RotateCcw size={12} aria-hidden="true" />
+								reset
+							</button>
+						</Show>
+					</p>
+				</div>
+				<Popover
+					label="keyboard shortcuts"
+					placement="top-end"
+					open={shortcutsOpen()}
+					onOpenChange={setShortcutsOpen}
+					trigger={(trigger) => (
+						<button {...trigger} type="button" class="canvas-hud-glass canvas-hud-btn">
+							<Kbd>?</Kbd>
+							shortcuts
+						</button>
 					)}
-				</For>
-			</div>
-
-			<div class="canvas-hintbar" aria-label="Keyboard shortcuts">
-				<span>
-					<kbd>+</kbd>/<kbd>-</kbd> zoom level
-				</span>
-				<span>
-					<kbd>0</kbd> fit
-				</span>
-				<span>
-					<kbd>↑↓←→</kbd> pan
-				</span>
-				<span>
-					<kbd>click</kbd> select
-				</span>
-				<span>
-					<kbd>Enter</kbd> travel
-				</span>
-				<span>
-					<kbd>Esc</kbd> travel up
-				</span>
+				>
+					<dl class="canvas-shortcuts">
+						<For each={SHORTCUTS}>
+							{(shortcut) => (
+								<>
+									<dt>
+										<For each={shortcut.keys}>{(key) => <Kbd>{key}</Kbd>}</For>
+									</dt>
+									<dd>{shortcut.action}</dd>
+								</>
+							)}
+						</For>
+					</dl>
+				</Popover>
 			</div>
 		</div>
 	);
