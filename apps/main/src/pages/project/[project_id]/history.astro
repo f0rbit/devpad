@@ -15,10 +15,8 @@ if (!history_result.ok) return rethrow(history_result.error);
 const history = history_result.value;
 ---
 
-<PageLayout title={`History - ${project_id}`}>
+<PageLayout title={`history - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<h5>timeline</h5>
-		<br />
 		<HistoryTimeline actions={history} view="project" client:load />
 	</ProjectLayout>
 </PageLayout>

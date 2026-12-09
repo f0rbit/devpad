@@ -1,10 +1,9 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
-import { Badge, Button } from "@f0rbit/ui";
+import { Banner } from "@f0rbit/ui";
 import ChevronRight from "lucide-solid/icons/chevron-right";
 import FolderPlus from "lucide-solid/icons/folder-plus";
 import ListChecks from "lucide-solid/icons/list-checks";
 import ScanText from "lucide-solid/icons/scan-text";
-import X from "lucide-solid/icons/x";
 import { createSignal, For, onMount, Show } from "solid-js";
 import GithubIcon from "@/components/solid/github-icon";
 
@@ -25,25 +24,25 @@ const STEPS: Step[] = [
 	{
 		icon: FolderPlus,
 		title: "create a project",
-		description: "give it a name, description, and status",
+		description: "Give it a name, a description and a status.",
 		href: "/project/create",
 	},
 	{
 		icon: GithubIcon,
-		title: "link a github repo",
-		description: "connect a repository to enable code scanning",
+		title: "link a GitHub repo",
+		description: "Connect a repository to enable code scanning.",
 		href: "/project/create",
 	},
 	{
 		icon: ScanText,
 		title: "run your first scan",
-		description: "scan your codebase for TODO and FIXME comments",
+		description: "Scan your codebase for TODO and FIXME comments.",
 		href: null,
 	},
 	{
 		icon: ListChecks,
 		title: "manage your tasks",
-		description: "review scanned tasks, set priorities, track progress",
+		description: "Review scanned tasks, set priorities and track progress.",
 		href: "/todo",
 	},
 ];
@@ -73,56 +72,28 @@ function WelcomeBannerContent(props: Props) {
 
 	return (
 		<Show when={visible()}>
-			<div
-				class="stack stack-sm"
-				style={{
-					border: "1px solid var(--border)",
-					"border-radius": "6px",
-					padding: "16px 20px",
-					"margin-bottom": "16px",
-					background: "var(--bg-alt)",
-				}}
-			>
-				<div class="row row-between">
-					<div class="row row-sm">
-						<h4 style={{ margin: 0 }}>welcome to devpad</h4>
-						<Badge variant="accent">getting started</Badge>
-					</div>
-					<Button variant="ghost" size="sm" onClick={dismiss} aria-label="dismiss welcome banner">
-						<X size={16} />
-					</Button>
-				</div>
-				<p style={{ color: "var(--fg-subtle)", margin: 0 }}>here's how to get started:</p>
-				<ol class="stack stack-sm" style={{ "list-style": "none", padding: 0, margin: 0 }}>
+			<Banner tone="info" title="welcome to devpad" onDismiss={dismiss} dismissLabel="dismiss welcome banner">
+				<ol class="stack stack-sm welcome-steps">
 					<For each={STEPS}>
 						{(step, i) => (
-							<li class="row row-start" style={{ gap: "10px" }}>
-								<span style={{ color: "var(--accent)", "flex-shrink": 0, "margin-top": "2px", "min-width": "20px" }}>
-									<step.icon size={18} />
-								</span>
-								<div class="stack" style={{ gap: "2px", flex: 1 }}>
-									<div class="row row-sm">
-										<strong style={{ color: "var(--fg)" }}>
-											{i() + 1}. {step.title}
-										</strong>
-										<Show when={step.href}>
-											<a
-												href={step.href ?? undefined}
-												class="row row-sm"
-												style={{ "font-size": "smaller", color: "var(--accent)", "text-decoration": "none" }}
-												aria-label={`go to ${step.title}`}
-											>
-												<ChevronRight size={14} />
+							<li class="row row-sm row-start">
+								<step.icon size={16} />
+								<span class="stack welcome-step">
+									<Show when={step.href} fallback={<strong>{`${String(i() + 1)}. ${step.title}`}</strong>}>
+										{(href) => (
+											<a href={href()} class="row row-sm">
+												<strong>{`${String(i() + 1)}. ${step.title}`}</strong>
+												<ChevronRight size={14} aria-hidden />
 											</a>
-										</Show>
-									</div>
-									<span style={{ "font-size": "smaller", color: "var(--fg-subtle)" }}>{step.description}</span>
-								</div>
+										)}
+									</Show>
+									<span class="text-sm">{step.description}</span>
+								</span>
 							</li>
 						)}
 					</For>
 				</ol>
-			</div>
+			</Banner>
 		</Show>
 	);
 }

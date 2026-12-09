@@ -1,7 +1,9 @@
 ---
+import { Empty } from "@f0rbit/ui";
 import PageLayout from "@/layouts/PageLayout.astro";
 import ProjectLayout from "@/layouts/ProjectLayout.astro";
 import { getProject } from "@/utils/api-client";
+import { format_date } from "@/utils/time-utils";
 
 const project_id = Astro.params.project_id!;
 
@@ -13,32 +15,35 @@ const posts_result = await client.blog.posts.list({ project: project.id, limit: 
 const posts = posts_result.ok ? posts_result.value.posts : [];
 ---
 
-<PageLayout title={`Blog - ${project_id}`}>
+<PageLayout title={`blog - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<div>
-			<div class="project-blog__header">
-				<h4>Blog Posts</h4>
-				<a href={`https://blog.devpad.tools/posts/new?project=${project.id}`}>
-					+ write a post
-				</a>
+		<section class="stack">
+			<div class="row row-between">
+				<h2 class="project-blog__title">blog posts</h2>
+				<a href={`https://blog.devpad.tools/posts/new?project=${project.id}`} class="btn btn-primary btn-sm">write a post</a>
 			</div>
 
 			{posts.length === 0 ? (
-				<p class="description">No blog posts linked to this project yet.</p>
+				<Empty size="sm" description="No blog posts are linked to this project yet." data-testid="project-blog-empty" />
 			) : (
-				<div class="project-blog__list">
+				<ul class="project-blog__list">
 					{posts.map(post => (
-						<a href={`https://blog.devpad.tools/posts/${post.slug}`} class="project-blog__card">
-							<div class="project-blog__card-title">{post.title}</div>
-							{post.description && <div class="project-blog__card-desc">{post.description}</div>}
-							<div class="project-blog__card-meta">
-								{post.category && <span>{post.category}</span>}
-								<span>{new Date(post.created_at).toLocaleDateString()}</span>
-							</div>
-						</a>
+						<li>
+							<a href={`https://blog.devpad.tools/posts/${post.slug}`} class="card card-outline card-interactive project-blog__card">
+								<span class="card-title">{post.title}</span>
+								{post.description && <p class="card-description project-card-desc">{post.description}</p>}
+								<div class="card-footer">
+									<span class="row row-sm">
+										{post.category && <span>{post.category}</span>}
+										{post.category && <span aria-hidden="true">·</span>}
+										<span>{format_date(new Date(post.created_at))}</span>
+									</span>
+								</div>
+							</a>
+						</li>
 					))}
-				</div>
+				</ul>
 			)}
-		</div>
+		</section>
 	</ProjectLayout>
 </PageLayout>

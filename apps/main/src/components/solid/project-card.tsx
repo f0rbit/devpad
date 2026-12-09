@@ -1,9 +1,10 @@
-import { AiProvenance } from "@devpad/core/ui";
-import type { PipelineRun, Project, RunStatus } from "@devpad/schema";
-import GithubIcon from "@/components/solid/github-icon";
-import { formatDueDate } from "@/utils/task-status";
-import { formatRelativeTime } from "@/utils/time-utils";
+import { AiProvenance, StatusBadge } from "@devpad/core/ui";
+import type { PipelineRun, Project } from "@devpad/schema";
+import { ProgressRing } from "@f0rbit/ui";
+import Lock from "lucide-solid/icons/lock";
 import { Show } from "solid-js";
+import GithubIcon from "@/components/solid/github-icon";
+import { formatRelativeTime } from "@/utils/time-utils";
 
 export type PipelineStatus = {
 	package_id: string;
@@ -12,141 +13,117 @@ export type PipelineStatus = {
 	pending_approval_count: number;
 };
 
+export type TaskCounts = {
+	done: number;
+	total: number;
+};
+
 type Props = {
 	project: Project;
 	pipeline_status?: PipelineStatus;
+	task_counts?: TaskCounts;
 };
 
-const STATUS_LABELS: Record<Project["status"], string> = {
-	DEVELOPMENT: "Development",
-	PAUSED: "Paused",
-	RELEASED: "Released",
-	LIVE: "Live",
-	FINISHED: "Finished",
-	ABANDONED: "Abandoned",
-	STOPPED: "Stopped",
+const GITHUB_REPO = /github\.com[/:]([^/]+\/[^/.]+)/;
+
+/** `https://github.com/f0rbit/devpad(.git)` → `f0rbit/devpad`; anything else is shown as-is. */
+export const repo_slug = (url: string): string => GITHUB_REPO.exec(url)?.[1] ?? url;
+
+const updated_label = (updated_at: string): string => {
+	const at = new Date(updated_at);
+	return Number.isNaN(at.getTime()) ? "" : `updated ${formatRelativeTime(at)}`;
 };
 
-const STATUS_COLORS: Record<Project["status"], string> = {
-	DEVELOPMENT: "var(--accent)",
-	PAUSED: "var(--fg-faint)",
-	RELEASED: "color-mix(in srgb, var(--fg-muted) 70%, green)",
-	LIVE: "color-mix(in srgb, var(--fg-muted) 70%, green)",
-	FINISHED: "color-mix(in srgb, var(--fg-muted) 70%, green)",
-	ABANDONED: "color-mix(in srgb, var(--fg-muted) 70%, red)",
-	STOPPED: "color-mix(in srgb, var(--fg-muted) 70%, orange)",
-};
+const tasks_label = (counts: TaskCounts): string =>
+	counts.total === 0 ? "no tasks" : `${String(counts.done)} / ${String(counts.total)} tasks`;
 
 /**
- * Run-status vocab is a closed enum derived from the schema — a new RunStatus
- * added to RUN_STATUSES makes these Records non-exhaustive and fails the
- * typecheck, which is the point. `unconfirmed` (#155) is a warning tone: CI
- * never reported back, outcome unknown — not an error.
+ * The house card (border-first, hairline footer): title + project status, a
+ * two-line description, then a sub line with task progress and the pipeline's
+ * latest run (`RUN_STATUS`), and a footer with visibility, age and repo.
+ * The sub line always renders so footers line up across a grid row.
  */
-const PIPELINE_STATUS_ICONS: Record<RunStatus, string> = {
-	queued: "⏳",
-	deploying: "▶",
-	unconfirmed: "?",
-	baking: "⏳",
-	awaiting_approval: "⏸",
-	rolling_back: "↩",
-	completed: "✓",
-	rolled_back: "↩",
-	failed: "✗",
-	cancelled: "◯",
-};
-
-const PIPELINE_STATUS_COLORS: Record<RunStatus, string> = {
-	queued: "var(--fg-muted)",
-	deploying: "var(--accent)",
-	unconfirmed: "color-mix(in srgb, var(--fg-muted) 70%, orange)",
-	baking: "var(--accent)",
-	awaiting_approval: "color-mix(in srgb, var(--fg-muted) 70%, orange)",
-	rolling_back: "color-mix(in srgb, var(--fg-muted) 70%, orange)",
-	completed: "color-mix(in srgb, var(--fg-muted) 70%, green)",
-	rolled_back: "color-mix(in srgb, var(--fg-muted) 70%, orange)",
-	failed: "color-mix(in srgb, var(--fg-muted) 70%, red)",
-	cancelled: "var(--fg-muted)",
-};
-
-type PipelineState = RunStatus | "idle";
-
-const get_pipeline_status_label = (run: PipelineRun | null): PipelineState => {
-	if (!run) return "idle";
-	return run.status;
-};
-
-const pipeline_status_icon = (state: PipelineState): string => (state === "idle" ? "○" : PIPELINE_STATUS_ICONS[state]);
-
-const pipeline_status_color = (state: PipelineState): string =>
-	state === "idle" ? "var(--fg-faint)" : PIPELINE_STATUS_COLORS[state];
-
 export const ProjectCard = (props: Props) => {
-	const { project, pipeline_status } = props;
+	const project = () => props.project;
+	const counts = () => props.task_counts ?? { done: 0, total: 0 };
 
 	return (
 		<a
-			href={`/project/${project.project_id}`}
-			class="card stack stack-sm"
-			style={{ gap: "3px", width: "100%", height: "100%", "text-decoration": "none" }}
+			href={`/project/${project().project_id}`}
+			class="card card-outline card-interactive project-card"
+			data-testid="project-card"
 		>
-			<div class="row row-sm">
-				<span class="task-title">{project.name}</span>
-				<AiProvenance created_by={project.created_by} modified_by={project.modified_by} />
-			</div>
-			{project.description && <p class="task-summary">{project.description}</p>}
-			<div style={{ height: "100%" }} />
-			<div class="stack stack-sm" style={{ "font-size": "small", gap: "6px" }}>
-				<span class="row row-sm">
-					<span style={{ color: "var(--fg-faint)" }}>{formatDueDate(project.updated_at)}</span>
-					<span
-						style={{
-							color: STATUS_COLORS[project.status],
-							"font-weight": "500",
-							"margin-left": "auto",
-						}}
-					>
-						{STATUS_LABELS[project.status]}
-					</span>
-					{project.repo_url && (
-						<span class="row row-sm" style={{ color: "var(--fg-faint)" }} title="GitHub repository">
-							<GithubIcon size={16} />
-						</span>
-					)}
+			<div class="row row-between project-card-head">
+				<span class="row row-sm project-card-title">
+					<span class="card-title truncate">{project().name}</span>
+					<AiProvenance created_by={project().created_by} modified_by={project().modified_by} />
 				</span>
+				<StatusBadge kind="project" value={project().status} size="sm" />
+			</div>
+			<Show when={project().description}>
+				<p class="card-description project-card-desc">{project().description}</p>
+			</Show>
 
-				<Show when={pipeline_status}>
-					{(status) => {
-						const run = status().latest_run;
-						const run_status = get_pipeline_status_label(run);
-						const color = pipeline_status_color(run_status);
-						const icon = pipeline_status_icon(run_status);
-						const relative_time = run?.finished_at ? formatRelativeTime(new Date(run.finished_at)) : "";
-
-						return (
-							<div class="stack stack-sm" style={{ gap: "6px" }}>
-								<span class="row row-sm" style={{ color, "font-size": "0.9em" }}>
-									<span>{icon}</span>
-									<span style={{ "margin-left": "4px", "text-transform": "lowercase" }}>{run_status}</span>
-									{relative_time && (
-										<span style={{ "margin-left": "auto", color: "var(--fg-faint)" }}>{relative_time}</span>
-									)}
-								</span>
-
-								<Show when={status().pending_approval_count > 0}>
-									<span
-										class="row row-sm"
-										style={{ color: "color-mix(in srgb, var(--fg-muted) 70%, orange)", "font-size": "0.9em" }}
-									>
-										<span>→</span>
-										<span style={{ "margin-left": "4px" }}>{status().pending_approval_count} awaiting approval</span>
-									</span>
-								</Show>
-							</div>
-						);
-					}}
-				</Show>
+			<div class="project-card-bottom">
+				<div class="row row-sm project-card-sub">
+					<ProgressRing
+						value={counts().done}
+						max={Math.max(counts().total, 1)}
+						size={14}
+						label={tasks_label(counts())}
+					/>
+					<span>{tasks_label(counts())}</span>
+					<Show when={props.pipeline_status}>{(status) => <PipelineLine status={status()} />}</Show>
+				</div>
+				<div class="card-footer">
+					<span class="row row-sm">
+						<Show when={project().visibility === "PRIVATE"}>
+							<Lock size={12} aria-hidden />
+						</Show>
+						<span>{project().visibility.toLowerCase()}</span>
+						<span aria-hidden>·</span>
+						<span class="text-faint">{updated_label(project().updated_at)}</span>
+					</span>
+					<Show when={project().repo_url}>
+						{(url) => (
+							<span class="row row-sm text-faint project-card-repo" title="GitHub repository">
+								<GithubIcon size={12} />
+								<span class="truncate">{repo_slug(url())}</span>
+							</span>
+						)}
+					</Show>
+				</div>
 			</div>
 		</a>
 	);
 };
+
+function PipelineLine(props: { status: PipelineStatus }) {
+	const run = () => props.status.latest_run;
+	const finished = () => {
+		const at = run()?.finished_at;
+		return at ? formatRelativeTime(new Date(at)) : null;
+	};
+
+	return (
+		<>
+			<span aria-hidden>·</span>
+			<Show when={run()} fallback={<span class="text-faint">no deploys yet</span>}>
+				{(latest) => (
+					<span class="row row-sm" data-testid="project-card-pipeline">
+						<StatusBadge kind="run" value={latest().status} size="sm" />
+						<Show when={finished()}>{(age) => <span class="text-faint">{age()}</span>}</Show>
+					</span>
+				)}
+			</Show>
+			<Show when={props.status.pending_approval_count > 0}>
+				<StatusBadge
+					kind="run"
+					value="awaiting_approval"
+					size="sm"
+					label={`${String(props.status.pending_approval_count)} awaiting`}
+				/>
+			</Show>
+		</>
+	);
+}

@@ -24,30 +24,50 @@
 	}
 }
 
-.date-highlighted {
-	.date {
-		filter: brightness(100%);
-	}
-
-	.year {
-		filter: brightness(80%);
-	}
-}
-
+/* Static marketing previews only (anon /todo); live task rows use the shared DUE_STATE map. */
 .priority-low {
-	color: color-mix(in srgb, var(--fg-muted) 70%, green);
+	color: var(--success-fg);
 }
 
 .priority-medium {
-	color: color-mix(in srgb, var(--fg-muted) 70%, orange);
+	color: var(--warning-fg);
 }
 
 .priority-high {
-	color: color-mix(in srgb, var(--fg-muted) 70%, red);
+	color: var(--error-fg);
 }
 
 .priority-none {
 	color: var(--fg-faint);
+}
+
+/* Task rows (TaskCard). The meta line sits at the bottom so grid-view cards align. */
+.task-card {
+	gap: var(--space-2xs);
+	height: 100%;
+}
+
+.task-card-meta {
+	margin-top: auto;
+	font-size: var(--text-xs);
+	color: var(--fg-subtle);
+}
+
+.task-card-line {
+	flex-wrap: wrap;
+}
+
+.task-card-project {
+	color: var(--fg-subtle);
+}
+
+.task-card-provenance {
+	display: flex;
+	margin-left: auto;
+}
+
+.task-progress-done {
+	color: var(--success-fg);
 }
 
 code > pre {
@@ -166,51 +186,76 @@ article {
 	}
 }
 
-.history-timeline {
-	display: flex;
-	flex-direction: column;
-	gap: 1rem;
-	padding-left: 30px;
-	position: relative;
+.history-detail {
+	font-size: var(--text-sm);
+	color: var(--fg-subtle);
 }
 
-.history-timeline::before {
-	content: "";
-	display: block;
-	width: 1px;
-	height: calc(100% - 1rem);
-	background: var(--border);
-	position: absolute;
-	left: 10px;
-	top: 0.5rem;
-}
-
-.history-timeline-item::before {
-	content: "";
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: 0.5rem;
-	height: 0.5rem;
-	background: var(--border);
-	border-radius: 50%;
-	position: absolute;
-	left: -23.5px;
-	top: 0.5rem;
-	outline: 1px solid var(--bg);
-}
-
-.history-timeline-item {
-	position: relative;
-	display: flex;
-	flex-direction: column;
-	gap: 0.25rem;
-}
-
+/* Project list: the house card, footers aligned across a row (margin-top:auto on the bottom block). */
 .project-card-grid {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-	gap: 1rem;
+	grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+	gap: var(--space-sm);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.project-card-grid > li {
+	display: flex;
+	min-width: 0;
+}
+
+.project-card {
+	width: 100%;
+	min-width: 0;
+	gap: var(--space-sm);
+	text-decoration: none;
+	color: inherit;
+}
+
+.project-card-head {
+	align-items: flex-start;
+	gap: var(--space-sm);
+}
+
+.project-card-title {
+	min-width: 0;
+}
+
+.project-card-desc {
+	display: -webkit-box;
+	-webkit-line-clamp: 2;
+	-webkit-box-orient: vertical;
+	overflow: hidden;
+}
+
+.project-card-bottom {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-sm);
+	margin-top: auto;
+}
+
+.project-card-sub {
+	flex-wrap: wrap;
+	font-size: var(--text-xs);
+	color: var(--fg-subtle);
+}
+
+.project-card-repo {
+	min-width: 0;
+}
+
+/* Welcome banner (empty project list): numbered onboarding steps inside an info Banner. */
+.welcome-steps {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.welcome-step {
+	gap: var(--space-2xs);
 }
 
 .interactive-row {
@@ -230,7 +275,8 @@ article {
 	margin-right: 0.5ch;
 
 	a,
-	div {
+	div,
+	span {
 		display: inline-flex;
 	}
 }
@@ -407,42 +453,23 @@ details[open] .down-arrow {
 	width: 100%;
 }
 
-.project-blog__header {
-	display: flex;
-	justify-content: space-between;
-	align-items: center;
-	margin-bottom: 16px;
+.project-blog__title {
+	font-size: var(--text-base);
 }
 
 .project-blog__list {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: var(--space-sm);
+	margin: 0;
+	padding: 0;
+	list-style: none;
 }
 
 .project-blog__card {
-	display: block;
-	padding: 12px;
-	border: 1px solid var(--border);
-	border-radius: 4px;
+	gap: var(--space-xs);
 	text-decoration: none;
-	color: var(--fg);
-	transition: border-color 0.15s;
-}
-
-.project-blog__card:hover {
-	border-color: var(--accent);
-}
-
-.project-blog__card-title {
-	font-weight: 500;
-	margin-bottom: 4px;
-}
-
-.project-blog__card-desc {
-	font-size: 0.875rem;
-	color: var(--fg-muted);
-	margin-bottom: 8px;
+	color: inherit;
 }
 
 /* ── outline (v2.4 work tab) ────────────────────────────────────────── */
@@ -1997,12 +2024,6 @@ button.outline-row {
 	font-size: 1rem;
 }
 
-.waiting-on-you-error {
-	color: var(--error-fg);
-	font-size: 13px;
-	margin: 0;
-}
-
 .waiting-on-you-cards {
 	display: flex;
 	flex-direction: column;
@@ -2010,13 +2031,8 @@ button.outline-row {
 }
 
 .waiting-card {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	padding: 10px 14px;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--bg-alt);
+	gap: var(--space-sm);
+	padding: var(--space-sm) var(--space-md);
 }
 
 .waiting-card-head {

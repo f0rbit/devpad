@@ -66,6 +66,11 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
+	min-width: 0;
+}
+
+.devpad-auth-name {
+	max-width: 150px;
 }
 
 .unified-header__row2 {
@@ -90,10 +95,17 @@
 	min-height: 32px;
 }
 
+/* Phones: logo + auth stay on the first line and the app nav takes its own
+   full-width line (scrolling sideways if it ever outgrows it), instead of
+   wrapping mid-row and stranding "account" on a line of its own. */
 @media (max-width: 640px) {
 	.unified-header__apps {
-		gap: 6px;
-		font-size: 0.75rem;
+		order: 3;
+		flex-basis: 100%;
+		gap: var(--space-ms);
+		margin: 0;
+		overflow-x: auto;
+		scrollbar-width: none;
 	}
 	.unified-header__subnav {
 		gap: 6px;
@@ -113,7 +125,9 @@
 		background: var(--bg);
 		color: var(--fg-muted);
 		margin: unset;
-		width: calc(100% - 2em);
+		/* No explicit width: under the library's border-box reset a
+		   calc(100% - 2em) width plus 1em padding left the right gutter 2em
+		   wider than the left on every page. */
 		min-height: 100vh;
 		height: 100%;
 		padding: 1em;

@@ -21,13 +21,13 @@ if (!history_result.ok) return rethrow(history_result.error);
 const user_history = history_result.value;
 ---
 
-<PageLayout title="Account - devpad">
-	<div class="stack" style="gap: 15px;">
-		<a href="/api/auth/logout" style="width: min-content;">logout</a>
-		<br />
+<PageLayout title="account - devpad">
+	<main class="stack stack-lg">
+		<div class="row row-between">
+			<h1>account</h1>
+			<a href="/api/auth/logout" class="btn btn-secondary btn-sm">sign out</a>
+		</div>
 		<ApiKeyManager keys={keys} client:load />
-		<br />
-		<h3>history</h3>
-		<HistoryTimeline actions={user_history} view="account" client:load />
-	</div>
+		<HistoryTimeline title="history" actions={user_history} view="account" client:load />
+	</main>
 </PageLayout>

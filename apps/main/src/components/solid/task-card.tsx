@@ -1,9 +1,6 @@
-import { AiProvenance } from "@devpad/core/ui";
+import { AiProvenance, due_state_of, StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Project, Task, TaskWithDetails, UpsertTag } from "@devpad/schema";
-import Calendar from "lucide-solid/icons/calendar";
-import CalendarClock from "lucide-solid/icons/calendar-clock";
-import CalendarX2 from "lucide-solid/icons/calendar-x-2";
 import Circle from "lucide-solid/icons/circle";
 import CircleCheck from "lucide-solid/icons/circle-check";
 import CircleDot from "lucide-solid/icons/circle-dot";
@@ -12,18 +9,11 @@ import Square from "lucide-solid/icons/square";
 import SquareCheck from "lucide-solid/icons/square-check";
 import SquareDot from "lucide-solid/icons/square-dot";
 import Target from "lucide-solid/icons/target";
-import { createSignal, For, onMount } from "solid-js";
+import { createSignal, For, onMount, Show } from "solid-js";
 import { TagBadge } from "@/components/solid/tag-editor";
 import { log } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
-import {
-	advanceTaskProgress,
-	formatDueDate,
-	getPriorityClass,
-	getProgressIconType,
-	isPastDue,
-	isProgressClickable,
-} from "@/utils/task-status";
+import { advanceTaskProgress, formatDueDate, getProgressIconType, isProgressClickable } from "@/utils/task-status";
 
 type Props = {
 	task: TaskWithDetails;
@@ -57,10 +47,10 @@ const GoalInfo = ({ goal_id }: { goal_id: string }) => {
 	if (!goalName()) return null;
 
 	return (
-		<div style="display: flex; align-items: center; gap: 3px;" title={`Goal: ${goalName() ?? ""}`}>
-			<Target size={16} />
-			<span style={{ "font-size": "small", color: "var(--fg-muted)" }}>{goalName()}</span>
-		</div>
+		<span class="row row-sm" title={`goal: ${goalName() ?? ""}`}>
+			<Target size={14} />
+			<span>{goalName()}</span>
+		</span>
 	);
 };
 
@@ -69,20 +59,12 @@ export const TaskCard = (props: Props) => {
 	const { task, tags } = fetched_task;
 
 	const project_name = project?.name ?? null;
-	const priority_class = getPriorityClass(task.priority, !!task.end_time);
 
 	const tag_list = tags
 		.map((tag_id) => {
 			return user_tags.find((tag) => tag.id === tag_id) ?? null;
 		})
 		.filter(Boolean) as UpsertTag[];
-
-	const Clock = () => {
-		const end_time = task.end_time;
-		if (!end_time) return <Calendar size={16} />;
-		if (isPastDue(end_time)) return <CalendarX2 size={16} />;
-		return <CalendarClock size={16} />;
-	};
 
 	const progress = async () => {
 		await advanceTaskProgress(task.id, task.owner_id, task.progress, (newProgress) =>
@@ -97,7 +79,7 @@ export const TaskCard = (props: Props) => {
 	const containerClass = cardClass ? `${cardClass} stack stack-sm` : "stack stack-sm";
 
 	return (
-		<div class={containerClass} style={{ gap: "3px", height: "100%" }}>
+		<div class={`${containerClass} task-card`}>
 			<div>
 				<span class="progress-icon">
 					<TaskProgress
@@ -115,8 +97,7 @@ export const TaskCard = (props: Props) => {
 				</span>
 			</div>
 			{task.summary && <p class="task-summary">{task.summary}</p>}
-			<div style={{ height: "100%" }} />
-			<div class="stack stack-sm" style={{ "font-size": "small", gap: "6px" }}>
+			<div class="stack stack-sm task-card-meta">
 				{tag_list.length > 0 && (
 					<span class="row row-sm">
 						<For each={tag_list}>
@@ -124,24 +105,20 @@ export const TaskCard = (props: Props) => {
 						</For>
 					</span>
 				)}
-				<span class={`row row-sm ${priority_class}`}>
+				<span class="row row-sm task-card-line">
 					{has_linked && (
-						<div style="display: flex;" title="This task is linked to a codebase">
-							<Link size={16} />
-						</div>
+						<span class="row" title="linked to a codebase">
+							<Link size={14} />
+						</span>
 					)}
-					<Clock />
 					<DueDate date={task.end_time} />
 					{task.goal_id && <GoalInfo goal_id={task.goal_id} />}
 					{project_name && props.draw_project && (
-						<a href={`/project/${project_name}/tasks`}>
-							<span style={{ "font-size": "small", color: "var(--fg-subtle)" }}>
-								{" - "}
-								{project_name}
-							</span>
+						<a href={`/project/${project_name}/tasks`} class="task-card-project">
+							{project_name}
 						</a>
 					)}
-					<span style={{ "margin-left": "auto", display: "flex" }}>
+					<span class="task-card-provenance">
 						<AiProvenance created_by={task.created_by} modified_by={task.modified_by} />
 					</span>
 				</span>
@@ -150,8 +127,14 @@ export const TaskCard = (props: Props) => {
 	);
 };
 
-const DueDate = ({ date }: { date: string | null }) => {
-	return <span>{formatDueDate(date)}</span>;
+/** Due chip from the shared due map: error when overdue, warning when due soon, neutral later; nothing without a date. */
+const DueDate = (props: { date: string | null }) => {
+	const state = () => due_state_of(props.date, new Date());
+	return (
+		<Show when={props.date !== null && state() !== "none"}>
+			<StatusBadge kind="due" value={state()} size="sm" icon label={formatDueDate(props.date)} data-testid="task-due" />
+		</Show>
+	);
 };
 
 export function TaskProgress({
@@ -195,8 +178,8 @@ export function TaskProgress({
 	}
 
 	return (
-		<div class="priority-low">
+		<span class="task-progress-done">
 			<IconComponent size={16} />
-		</div>
+		</span>
 	);
 }

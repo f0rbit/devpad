@@ -2,6 +2,7 @@ import type { ApiResultError } from "@devpad/api";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { TaskWithDetails } from "@devpad/schema";
 import { log } from "@/lib/pulse";
+import { format_date } from "@/utils/time-utils";
 
 export type Progress = TaskWithDetails["task"]["progress"];
 export type Priority = TaskWithDetails["task"]["priority"];
@@ -53,22 +54,6 @@ export function canProgress(progress: Progress): boolean {
 }
 
 /**
- * Get CSS class for task priority
- */
-export function getPriorityClass(priority: Priority, hasEndTime: boolean = true): string {
-	switch (priority) {
-		case "HIGH":
-			return "priority-high";
-		case "MEDIUM":
-			return "priority-medium";
-		case "LOW":
-			return hasEndTime ? "priority-low" : "priority-none";
-		default:
-			return "priority-none";
-	}
-}
-
-/**
  * Update task progress via API
  */
 export async function updateTaskProgress(
@@ -111,46 +96,34 @@ export async function advanceTaskProgress(
 	await updateTaskProgress(taskId, ownerId, nextProgress, onSuccess, onError);
 }
 
+const plural = (n: number, unit: string): string => `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
+
 /**
- * Format due date with relative time
+ * Due date relative to now: "in 3 hours", "2 days ago", then the house date
+ * ("7 dec 2026") beyond two weeks. Units are pluralised correctly.
  */
 export function formatDueDate(date: string | null): string {
-	if (!date) return "No due date";
+	if (!date) return "no due date";
 
 	const now = new Date();
 	const due = new Date(date);
 	const past = now.getTime() > due.getTime();
 	const diff = Math.abs(due.getTime() - now.getTime());
 
-	const diffMinutes = diff / (1000 * 60);
-	const diffHours = diffMinutes / 60;
-	const diffDays = diffHours / 24;
+	const minutes = Math.round(diff / (1000 * 60));
+	const hours = Math.round(diff / (1000 * 60 * 60));
+	const days = Math.round(diff / (1000 * 60 * 60 * 24));
 
-	// Determine the appropriate span
-	let span: string | null = null;
-	if (diffMinutes < 60) {
-		span = `${String(Math.round(diffMinutes))} minutes`;
-	} else if (diffHours < 48) {
-		span = `${String(Math.round(diffHours))} hours`;
-	} else if (diffDays < 14) {
-		span = `${String(Math.round(diffDays))} days`;
-	}
-
-	if (span) {
-		return past ? `${span} ago` : span;
-	}
-
-	// Format as date
-	const options = { month: "long", day: "numeric", year: "numeric" } as const;
-	return new Intl.DateTimeFormat("en-US", options).format(due);
-}
-
-/**
- * Check if a due date is past due
- */
-export function isPastDue(date: string | null): boolean {
-	if (!date) return false;
-	return new Date(date) < new Date();
+	const span =
+		minutes < 60
+			? plural(minutes, "minute")
+			: hours < 48
+				? plural(hours, "hour")
+				: days < 14
+					? plural(days, "day")
+					: null;
+	if (span === null) return format_date(due);
+	return past ? `${span} ago` : `in ${span}`;
 }
 
 /**
