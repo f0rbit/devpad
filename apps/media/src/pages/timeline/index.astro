@@ -1,5 +1,6 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
+import { PageHeader } from "@f0rbit/ui";
 import TimelineList, { page_of, type TimelinePage } from "../../components/solid/timeline-list";
 import AppLayout from "../../layouts/AppLayout.astro";
 
@@ -24,18 +25,16 @@ if (profileSlug && Astro.locals.user) {
 ---
 
 <AppLayout 
-  title="Timeline | Media Timeline"
+  title="timeline · media timeline"
   description="Your aggregated activity feed from GitHub, Reddit, Twitter, and more."
   noindex={true}
 >
-  <section class="stack stack-sm" style="gap: 4px;">
-    <h1 class="page-title">Timeline</h1>
-    <p class="description">Exactly what this profile publishes — the same feed its API serves.</p>
+  <PageHeader title="timeline" description="Exactly what this profile publishes, newest first: the same feed its API serves.">
     {profileSlug && (
-      <a href={`/connections?profile=${encodeURIComponent(profileSlug)}`} class="text-sm">Change what's shown → Connections</a>
+      <a slot="actions" href={`/connections?profile=${encodeURIComponent(profileSlug)}`} class="btn btn-secondary btn-sm">change what's shown →</a>
     )}
-  </section>
-  <div class="timeline-skeleton">
+  </PageHeader>
+  <div class="media-reserve media-reserve-tall">
     <TimelineList 
       client:load
       profileSlug={profileSlug}
@@ -43,10 +42,3 @@ if (profileSlug && Astro.locals.user) {
     />
   </div>
 </AppLayout>
-
-<style>
-  /* Prevent layout shift while client component loads */
-  .timeline-skeleton {
-    min-height: 200px;
-  }
-</style>

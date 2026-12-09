@@ -1,8 +1,8 @@
-import { For, Show } from "solid-js";
+import { Timeline } from "@f0rbit/ui";
+import { For, onMount, Show } from "solid-js";
 import type { WeeklyActivity } from "@/utils/analytics";
-import { format } from "@/utils/formatters";
 import type { CommitGroup, TimelineItem } from "@/utils/types";
-import PlatformIcon from "../platform-icon";
+import { summary_item } from "../timeline-list";
 
 type ActivityChartProps = {
 	activity: WeeklyActivity[];
@@ -16,25 +16,20 @@ type ActivityPreviewProps = {
 	items: (TimelineItem | CommitGroup)[];
 };
 
-const formatDate = (dateStr: string): string => {
-	const date = new Date(dateStr);
-	return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-};
+const PREVIEW_LIMIT = 10;
 
-const formatFullDate = (dateStr: string): string => {
-	const date = new Date(dateStr);
-	return date.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
-};
+const formatDate = (dateStr: string): string =>
+	new Date(dateStr).toLocaleDateString("en-GB", { month: "short", day: "numeric" }).toLowerCase();
 
-const formatMonth = (dateStr: string): string => {
-	const date = new Date(dateStr);
-	return date.toLocaleDateString("en-US", { month: "short" });
-};
+const formatFullDate = (dateStr: string): string =>
+	new Date(dateStr).toLocaleDateString("en-GB", { weekday: "long", month: "long", day: "numeric" }).toLowerCase();
 
-// Get intensity level 0-4 based on count relative to max
+const formatMonth = (dateStr: string): string =>
+	new Date(dateStr).toLocaleDateString("en-GB", { month: "short" }).toLowerCase();
+
+// Intensity level 0-4 relative to the busiest day.
 const getIntensity = (count: number, max: number): number => {
-	if (count === 0) return 0;
-	if (max === 0) return 0;
+	if (count === 0 || max === 0) return 0;
 	const ratio = count / max;
 	if (ratio <= 0.25) return 1;
 	if (ratio <= 0.5) return 2;
@@ -42,105 +37,63 @@ const getIntensity = (count: number, max: number): number => {
 	return 4;
 };
 
-const DAY_LABELS = ["Mon", "", "Wed", "", "Fri", "", ""];
+const DAY_LABELS = ["mon", "", "wed", "", "fri", "", ""];
 
-// Cell size + gap = 14px per week (11px cell + 3px gap)
-const WEEK_WIDTH = 14;
-
-const getActivityPreviewTitle = (item: TimelineItem | CommitGroup): string => {
-	if (item.type === "commit_group") {
-		return `${String(item.commits.length)} commits to ${item.repo}`;
-	}
-	return item.title;
+/** Each week's month label, shown only where the month changes (a year spans 12, the first duplicate is dropped). */
+const month_labels = (activity: WeeklyActivity[]): string[] => {
+	let last = "";
+	const labels = activity.map((week) => {
+		const first = week.days.at(0);
+		if (!first) return "";
+		const month = formatMonth(first.date);
+		if (month === last) return "";
+		last = month;
+		return month;
+	});
+	const shown = labels.filter((label) => label !== "").length;
+	if (shown <= 12) return labels;
+	const first = labels.findIndex((label) => label !== "");
+	return labels.map((label, index) => (index === first ? "" : label));
 };
 
-const getActivityPreviewTimestamp = (item: TimelineItem | CommitGroup): string => {
-	if (item.type === "commit_group") {
-		return item.commits[0]?.timestamp ?? item.date;
-	}
-	return item.timestamp;
-};
-
-const getActivityPreviewPlatform = (item: TimelineItem | CommitGroup): string => {
-	if (item.type === "commit_group") {
-		return "github";
-	}
-	return item.platform;
-};
-
+/**
+ * The year heatmap is wider than a phone, so it scrolls inside its own box and
+ * opens scrolled to the most recent week.
+ */
 export default function ActivityChart(props: ActivityChartProps) {
-	// Get month labels - show each month once, at its first week occurrence (left to right)
-	// Skip the first month if it's a duplicate of a later month (handles year boundary)
-	const monthLabels = () => {
-		const labels: { month: string; weekIndex: number }[] = [];
-		let lastMonth = "";
-
-		// First pass: collect all month transitions
-		props.activity.forEach((week, idx) => {
-			if (week.days.length > 0) {
-				const month = formatMonth(week.days[0].date);
-				if (month !== lastMonth) {
-					labels.push({ month, weekIndex: idx });
-					lastMonth = month;
-				}
-			}
-		});
-
-		// If we have more than 12 months, skip the first one (it's a duplicate from previous year)
-		if (labels.length > 12) {
-			return labels.slice(1);
-		}
-
-		return labels;
-	};
+	let scroller: HTMLDivElement | undefined;
+	onMount(() => {
+		if (scroller) scroller.scrollLeft = scroller.scrollWidth;
+	});
+	const labels = () => month_labels(props.activity);
 
 	return (
-		<div>
-			{/* Month labels row */}
-			<div class="activity-grid-header">
-				<div class="activity-grid-day-spacer" />
-				<div class="activity-grid-months">
-					<For each={monthLabels()}>
-						{(label) => (
-							<span class="activity-month-label" style={{ left: `${String(label.weekIndex * WEEK_WIDTH)}px` }}>
-								{label.month}
-							</span>
-						)}
-					</For>
-				</div>
-			</div>
-
-			{/* Main grid with day labels */}
-			<div class="activity-grid-main">
-				{/* Day labels (Mon, Wed, Fri) */}
-				<div class="activity-grid-day-labels">
+		<div class="activity-scroll" ref={scroller}>
+			<div class="activity-grid">
+				<div class="activity-week activity-day-labels" aria-hidden="true">
+					<span class="activity-month-label" />
 					<For each={DAY_LABELS}>{(label) => <span class="activity-day-label">{label}</span>}</For>
 				</div>
-
-				{/* Grid of weeks */}
-				<div class="activity-grid">
-					<For each={props.activity}>
-						{(week) => (
-							<div class="activity-week">
-								<For each={week.days}>
-									{(day) => {
-										const intensity = () => getIntensity(day.count, props.maxCount);
-										const isSelected = () => props.selectedDate === day.date;
-
-										return (
-											<button
-												type="button"
-												class={`activity-cell activity-cell-${String(intensity())} ${isSelected() ? "activity-cell-selected" : ""}`}
-												title={`${formatDate(day.date)}: ${String(day.count)} entries`}
-												onClick={() => props.onSelectDate?.(day.date)}
-											/>
-										);
-									}}
-								</For>
-							</div>
-						)}
-					</For>
-				</div>
+				<For each={props.activity}>
+					{(week, index) => (
+						<div class="activity-week">
+							<span class="activity-month-label">{labels()[index()]}</span>
+							<For each={week.days}>
+								{(day) => (
+									<button
+										type="button"
+										class="activity-cell"
+										data-level={getIntensity(day.count, props.maxCount)}
+										data-selected={props.selectedDate === day.date ? "true" : undefined}
+										title={`${formatDate(day.date)}: ${String(day.count)} entries`}
+										aria-label={`${formatDate(day.date)}: ${String(day.count)} entries`}
+										onClick={() => props.onSelectDate?.(day.date)}
+									/>
+								)}
+							</For>
+						</div>
+					)}
+				</For>
 			</div>
 		</div>
 	);
@@ -149,27 +102,15 @@ export default function ActivityChart(props: ActivityChartProps) {
 export function ActivityPreview(props: ActivityPreviewProps) {
 	return (
 		<div class="activity-preview">
-			<div class="activity-preview-header">
-				<span class="activity-preview-date">{formatFullDate(props.date)}</span>
-				<span class="activity-preview-count">{props.items.length} entries</span>
+			<div class="row row-between">
+				<span class="font-medium text-sm">{formatFullDate(props.date)}</span>
+				<span class="text-faint text-xs">{props.items.length} entries</span>
 			</div>
 			<Show when={props.items.length > 0} fallback={<p class="text-faint text-sm">No activity on this day.</p>}>
-				<div class="activity-preview-list">
-					<For each={props.items.slice(0, 10)}>
-						{(item) => (
-							<div class="activity-preview-item">
-								<div class="activity-preview-icon">
-									<PlatformIcon platform={getActivityPreviewPlatform(item)} size={16} />
-								</div>
-								<span class="activity-preview-title">{getActivityPreviewTitle(item)}</span>
-								<span class="activity-preview-time">{format.relative(getActivityPreviewTimestamp(item))}</span>
-							</div>
-						)}
-					</For>
-					<Show when={props.items.length > 10}>
-						<p class="text-faint text-sm">And {props.items.length - 10} more...</p>
-					</Show>
-				</div>
+				<Timeline items={props.items.slice(0, PREVIEW_LIMIT).map(summary_item)} />
+				<Show when={props.items.length > PREVIEW_LIMIT}>
+					<p class="text-faint text-sm">and {props.items.length - PREVIEW_LIMIT} more…</p>
+				</Show>
 			</Show>
 		</div>
 	);

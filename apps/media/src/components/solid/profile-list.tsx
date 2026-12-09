@@ -48,25 +48,13 @@ const fetchProfiles = async (): Promise<Profile[]> => {
 	return result.value;
 };
 
-const createProfile = async (data: { slug: string; name: string; description?: string }): Promise<Profile> => {
-	const result = await getClient().media.profiles.create(data);
-	if (!result.ok) throw new Error(result.error.message);
-	return result.value;
-};
+type ProfileFields = { name: string; slug: string; description: string };
 
-const deleteProfile = async (id: string): Promise<void> => {
-	const result = await getClient().media.profiles.delete(id);
-	if (!result.ok) throw new Error(result.error.message);
-};
-
-const updateProfile = async (
-	id: string,
-	data: { slug?: string; name?: string; description?: string | null },
-): Promise<Profile> => {
-	const result = await getClient().media.profiles.update(id, data);
-	if (!result.ok) throw new Error(result.error.message);
-	return result.value;
-};
+const slug_of = (name: string): string =>
+	name
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, "-")
+		.replace(/^-|-$/g, "");
 
 export type ProfileSummary = Profile;
 
@@ -121,48 +109,68 @@ function ProfileListContent(props: ProfileListProps) {
 		setTimeout(() => setCopiedSlug(null), 2000);
 	};
 
+	const [deleteError, setDeleteError] = createSignal<string | null>(null);
+
 	const handleDelete = async (profile: Profile) => {
 		if (!confirm(`Delete profile "${profile.name}"? This cannot be undone.`)) return;
-		await deleteProfile(profile.id);
+		setDeleteError(null);
+		const result = await getClient().media.profiles.delete(profile.id);
+		if (!result.ok) {
+			setDeleteError(result.error.message);
+			return;
+		}
 		await refetch();
 	};
 
 	return (
 		<div class="stack stack-lg">
-			<div class="row row-between" style={{ gap: "4px" }}>
-				<h6 class="text-muted font-medium">Your Profiles</h6>
-				<Button variant="secondary" size="sm" onClick={() => setShowCreateForm(true)}>
-					<span class="row row-sm">
+			<Show when={!showCreateForm()}>
+				<div class="row row-end">
+					<Button variant="secondary" size="sm" onClick={() => setShowCreateForm(true)}>
 						<Plus size={16} />
-						Create Profile
-					</span>
-				</Button>
-			</div>
+						new profile
+					</Button>
+				</div>
+			</Show>
 
 			<Show when={showCreateForm()}>
-				<CreateProfileForm
-					onSuccess={(newProfile) => {
-						setShowCreateForm(false);
-						// Reload page to refresh SSR components (ProfileSelector in header)
-						// Navigate to the new profile
-						window.location.href = `/connections?profile=${encodeURIComponent(newProfile.slug)}`;
+				<ProfileForm
+					title="new profile"
+					submitLabel="create profile"
+					idPrefix="create-profile"
+					initial={{ name: "", slug: "", description: "" }}
+					autoSlug
+					onSubmit={async (fields) => {
+						const result = await getClient().media.profiles.create({
+							name: fields.name,
+							slug: fields.slug,
+							description: fields.description || undefined,
+						});
+						if (!result.ok) return result.error.message;
+						// A full navigation refreshes the SSR profile selector in the header.
+						window.location.href = `/connections?profile=${encodeURIComponent(result.value.slug)}`;
+						return null;
 					}}
 					onCancel={() => setShowCreateForm(false)}
 				/>
 			</Show>
 
 			<Show when={profiles.loading}>
-				<Loading message="Loading profiles..." />
+				<Loading message="loading profiles…" />
 			</Show>
 
 			<Show when={error_of(profiles)}>
-				{(failure) => <ErrorDisplay prefix="Failed to load profiles" message={failure().message} />}
+				{(failure) => <ErrorDisplay prefix="couldn't load profiles" message={failure().message} />}
+			</Show>
+
+			<Show when={deleteError()}>
+				{(message) => <ErrorDisplay prefix="couldn't delete the profile" message={message()} />}
 			</Show>
 
 			<Show when={!profiles.loading && !profiles.error && profiles().length === 0}>
 				<Empty
-					title="No profiles yet"
-					description="Create a profile to share a curated timeline with specific platforms visible."
+					title="no profiles yet"
+					description="A profile is a curated view of your activity, served by its own API endpoint."
 				/>
 			</Show>
 
@@ -189,11 +197,21 @@ function ProfileListContent(props: ProfileListProps) {
 								/>
 							}
 						>
-							<EditProfileForm
-								profile={profile}
-								onSuccess={() => {
+							<ProfileForm
+								title="edit profile"
+								submitLabel="save changes"
+								idPrefix="edit-profile"
+								initial={{ name: profile.name, slug: profile.slug, description: profile.description ?? "" }}
+								onSubmit={async (fields) => {
+									const result = await getClient().media.profiles.update(profile.id, {
+										name: fields.name,
+										slug: fields.slug,
+										description: fields.description || null,
+									});
+									if (!result.ok) return result.error.message;
 									setEditingProfile(null);
 									run_task(Promise.resolve(refetch()), { component: "profile-list", action: "refetch" });
+									return null;
 								}}
 								onCancel={() => setEditingProfile(null)}
 							/>
@@ -219,25 +237,27 @@ function ProfileCard(props: ProfileCardProps) {
 	const endpoint = apiUrls.profiles(`/${props.profile.slug}/timeline`);
 
 	return (
-		<Card class={props.isCurrent ? "card-active" : ""}>
-			<CardHeader class="row row-between items-start" style={{ gap: "4px" }}>
-				<div class="stack stack-sm" style={{ gap: "2px" }}>
-					<div class="row items-center">
+		<Card class="profile-card" data-current={props.isCurrent ? "true" : undefined}>
+			<CardHeader class="row row-between row-start">
+				<div class="stack stack-sm profile-card-text">
+					<div class="row row-sm">
 						<CardTitle>{props.profile.name}</CardTitle>
 						<Show when={props.isCurrent}>
-							<Badge variant="success">Currently Viewing</Badge>
+							<Badge variant="accent" size="sm">
+								viewing
+							</Badge>
 						</Show>
 					</div>
 					<CardDescription>/{props.profile.slug}</CardDescription>
 				</div>
 				<div class="row row-sm">
-					<Button icon variant="ghost" label="View timeline" onClick={props.onView}>
+					<Button icon variant="ghost" label="view timeline" onClick={props.onView}>
 						<Eye size={16} />
 					</Button>
-					<Button icon variant="ghost" label="Edit profile" onClick={props.onEdit}>
+					<Button icon variant="ghost" label="edit profile" onClick={props.onEdit}>
 						<Pencil size={16} />
 					</Button>
-					<Button icon variant="ghost" label="Delete profile" onClick={props.onDelete}>
+					<Button icon variant="ghost" tone="error" label="delete profile" onClick={props.onDelete}>
 						<Trash2 size={16} />
 					</Button>
 				</div>
@@ -249,22 +269,11 @@ function ProfileCard(props: ProfileCardProps) {
 				</CardContent>
 			</Show>
 
-			<CardFooter class="row items-center">
-				<code
-					class="text-xs font-mono truncate"
-					style={{
-						flex: "1",
-						padding: "4px 8px",
-						background: "var(--bg-alt)",
-						"border-radius": "4px",
-						border: "1px solid var(--border)",
-					}}
-				>
-					{endpoint}
-				</code>
-				<Button icon variant="ghost" label={props.copied ? "Copied!" : "Copy endpoint"} onClick={props.onCopy}>
+			<CardFooter>
+				<code class="profile-endpoint font-mono text-xs truncate">{endpoint}</code>
+				<Button icon variant="ghost" label={props.copied ? "copied" : "copy endpoint"} onClick={props.onCopy}>
 					<Show when={props.copied} fallback={<Copy size={16} />}>
-						<Check size={16} style={{ color: "var(--success-fg)" }} />
+						<Check size={16} class="profile-copied" />
 					</Show>
 				</Button>
 			</CardFooter>
@@ -272,201 +281,94 @@ function ProfileCard(props: ProfileCardProps) {
 	);
 }
 
-type CreateProfileFormProps = {
-	onSuccess: (profile: Profile) => void;
+type ProfileFormProps = {
+	title: string;
+	submitLabel: string;
+	idPrefix: string;
+	initial: ProfileFields;
+	/** Fill the slug from the name as it's typed (new profiles only). */
+	autoSlug?: boolean;
+	/** Resolves with an error message to show, or null on success. */
+	onSubmit: (fields: ProfileFields) => Promise<string | null>;
 	onCancel: () => void;
 };
 
-function CreateProfileForm(props: CreateProfileFormProps) {
-	const [name, setName] = createSignal("");
-	const [slug, setSlug] = createSignal("");
-	const [description, setDescription] = createSignal("");
+function ProfileForm(props: ProfileFormProps) {
+	const [name, setName] = createSignal(props.initial.name);
+	const [slug, setSlug] = createSignal(props.initial.slug);
+	const [description, setDescription] = createSignal(props.initial.description);
 	const [error, setError] = createSignal<string | null>(null);
 	const [submitting, setSubmitting] = createSignal(false);
-
-	const handleNameChange = (value: string) => {
-		setName(value);
-		const generatedSlug = value
-			.toLowerCase()
-			.replace(/[^a-z0-9]+/g, "-")
-			.replace(/^-|-$/g, "");
-		setSlug(generatedSlug);
-	};
 
 	const handleSubmit = async (e: Event) => {
 		e.preventDefault();
 		if (!name().trim() || !slug().trim()) {
-			setError("Name and slug are required");
+			setError("Name and slug are required.");
 			return;
 		}
-
 		setSubmitting(true);
 		setError(null);
-
-		try {
-			const newProfile = await createProfile({
-				name: name().trim(),
-				slug: slug().trim(),
-				description: description().trim() || undefined,
-			});
-			props.onSuccess(newProfile);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to create profile");
-		} finally {
-			setSubmitting(false);
-		}
+		const message = await props.onSubmit({
+			name: name().trim(),
+			slug: slug().trim(),
+			description: description().trim(),
+		});
+		setSubmitting(false);
+		setError(message);
 	};
 
 	return (
 		<Card>
 			<form
+				class="stack"
 				onSubmit={(e) => {
 					run_task(handleSubmit(e), { component: "profile-list", action: "submit" });
 				}}
 			>
 				<CardHeader>
-					<CardTitle>Create New Profile</CardTitle>
+					<CardTitle>{props.title}</CardTitle>
 				</CardHeader>
 
-				<CardContent class="stack stack-sm" style={{ gap: "12px" }}>
-					<FormField label="Name" id="create-profile-name">
+				<CardContent class="stack">
+					<FormField label="name" id={`${props.idPrefix}-name`}>
 						<Input
-							id="create-profile-name"
+							id={`${props.idPrefix}-name`}
 							value={name()}
 							onInput={(e) => {
-								handleNameChange(e.currentTarget.value);
+								setName(e.currentTarget.value);
+								if (props.autoSlug) setSlug(slug_of(e.currentTarget.value));
 							}}
-							placeholder="My Public Timeline"
+							placeholder="my public timeline"
 						/>
 					</FormField>
 
-					<FormField label="Slug (URL path)" id="create-profile-slug">
+					<FormField label="slug" description="The profile's URL path." id={`${props.idPrefix}-slug`}>
 						<Input
-							id="create-profile-slug"
+							id={`${props.idPrefix}-slug`}
 							value={slug()}
 							onInput={(e) => setSlug(e.currentTarget.value)}
 							placeholder="my-public-timeline"
 						/>
 					</FormField>
 
-					<FormField label="Description (optional)" id="create-profile-description">
+					<FormField label="description (optional)" id={`${props.idPrefix}-description`}>
 						<Input
-							id="create-profile-description"
+							id={`${props.idPrefix}-description`}
 							value={description()}
 							onInput={(e) => setDescription(e.currentTarget.value)}
-							placeholder="A brief description"
+							placeholder="a brief description"
 						/>
 					</FormField>
 
-					<Show when={error()}>
-						<p class="text-sm" style={{ color: "var(--error-fg)" }}>
-							{error()}
-						</p>
-					</Show>
+					<Show when={error()}>{(message) => <ErrorDisplay class="text-sm" message={message()} />}</Show>
 				</CardContent>
 
 				<CardFooter class="row row-end">
-					<Button variant="secondary" onClick={props.onCancel}>
-						Cancel
+					<Button variant="ghost" onClick={props.onCancel}>
+						cancel
 					</Button>
 					<Button variant="primary" type="submit" loading={submitting()}>
-						Create Profile
-					</Button>
-				</CardFooter>
-			</form>
-		</Card>
-	);
-}
-
-type EditProfileFormProps = {
-	profile: Profile;
-	onSuccess: () => void;
-	onCancel: () => void;
-};
-
-function EditProfileForm(props: EditProfileFormProps) {
-	const [name, setName] = createSignal(props.profile.name);
-	const [slug, setSlug] = createSignal(props.profile.slug);
-	const [description, setDescription] = createSignal(props.profile.description ?? "");
-	const [error, setError] = createSignal<string | null>(null);
-	const [submitting, setSubmitting] = createSignal(false);
-
-	const handleSubmit = async (e: Event) => {
-		e.preventDefault();
-		if (!name().trim() || !slug().trim()) {
-			setError("Name and slug are required");
-			return;
-		}
-
-		setSubmitting(true);
-		setError(null);
-
-		try {
-			await updateProfile(props.profile.id, {
-				name: name().trim(),
-				slug: slug().trim(),
-				description: description().trim() || null,
-			});
-			props.onSuccess();
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to update profile");
-		} finally {
-			setSubmitting(false);
-		}
-	};
-
-	return (
-		<Card>
-			<form
-				onSubmit={(e) => {
-					run_task(handleSubmit(e), { component: "profile-list", action: "submit" });
-				}}
-			>
-				<CardHeader>
-					<CardTitle>Edit Profile</CardTitle>
-				</CardHeader>
-
-				<CardContent class="stack stack-sm" style={{ gap: "12px" }}>
-					<FormField label="Name" id="edit-profile-name">
-						<Input
-							id="edit-profile-name"
-							value={name()}
-							onInput={(e) => setName(e.currentTarget.value)}
-							placeholder="My Public Timeline"
-						/>
-					</FormField>
-
-					<FormField label="Slug (URL path)" id="edit-profile-slug">
-						<Input
-							id="edit-profile-slug"
-							value={slug()}
-							onInput={(e) => setSlug(e.currentTarget.value)}
-							placeholder="my-public-timeline"
-						/>
-					</FormField>
-
-					<FormField label="Description (optional)" id="edit-profile-description">
-						<Input
-							id="edit-profile-description"
-							value={description()}
-							onInput={(e) => setDescription(e.currentTarget.value)}
-							placeholder="A brief description"
-						/>
-					</FormField>
-
-					<Show when={error()}>
-						<p class="text-sm" style={{ color: "var(--error-fg)" }}>
-							{error()}
-						</p>
-					</Show>
-				</CardContent>
-
-				<CardFooter class="row row-end">
-					<Button variant="secondary" onClick={props.onCancel}>
-						Cancel
-					</Button>
-					<Button variant="primary" type="submit" loading={submitting()}>
-						Save Changes
+						{props.submitLabel}
 					</Button>
 				</CardFooter>
 			</form>

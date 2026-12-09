@@ -8,28 +8,28 @@ type Feature = {
 const FEATURES: Feature[] = [
 	{
 		icon: "clock",
-		title: "Unified Timeline",
+		title: "unified timeline",
 		description: "See commits, posts, and social activity in one chronological stream. Group commits by repository and expand pull requests to see individual changes.",
 	},
 	{
 		icon: "users",
-		title: "Profile Sharing",
+		title: "profile sharing",
 		description: "Create multiple profiles to organize different contexts. Share a public timeline on your portfolio or keep it private for personal tracking.",
 	},
 	{
 		icon: "shield",
-		title: "Privacy-first",
+		title: "privacy-first",
 		description: "AES-256 encrypted tokens stored securely. Your connection credentials are never exposed through the API or shared with third parties.",
 	},
 ];
 ---
 
 <section class="landing-section">
-	<h2 class="section-title">Why Media Timeline</h2>
+	<h2 class="section-title">why media timeline</h2>
 	<div class="grid grid-3">
 		{FEATURES.map((feature) => (
-			<div class="card card-flat">
-				<div class="row" style="gap: var(--space-sm); margin-bottom: var(--space-sm);">
+			<div class="card card-outline">
+				<div class="row">
 					<span class="card-icon">
 						{feature.icon === "clock" && (
 							<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">

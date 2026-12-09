@@ -37,7 +37,7 @@ const platform = (p: string): string => {
 		github: "GitHub",
 		bluesky: "Bluesky",
 		youtube: "YouTube",
-		devpad: "Devpad",
+		devpad: "devpad",
 		reddit: "Reddit",
 		twitter: "Twitter/X",
 	};

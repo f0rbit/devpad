@@ -289,6 +289,20 @@ export const CENSUS_STATES: readonly CensusState[] = [
 		},
 	},
 	{
+		// The GitHub card's repo visibility panel opened: shown/hidden rows, toggles, type checkboxes.
+		name: "visibility-panel",
+		on: { app: "media", template: "/connections", context: "media · synced profile" },
+		act: async (page) => {
+			const trigger = page.getByTestId("media-visibility-panel").locator("button[aria-expanded]").first();
+			await with_retry(
+				async () => {
+					if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
+				},
+				(timeout) => visible(page.getByTestId("media-visibility-row"), timeout),
+			);
+		},
+	},
+	{
 		name: "waiting-on-you",
 		viewport: true,
 		on: { app: "main", template: "/todo" },

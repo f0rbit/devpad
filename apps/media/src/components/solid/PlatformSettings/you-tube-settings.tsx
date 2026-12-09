@@ -1,60 +1,22 @@
-import { Checkbox } from "@f0rbit/ui";
-import { createSignal, Show } from "solid-js";
-import { run_task } from "@/lib/run-task";
-import { getClient } from "@/utils/client";
+import { Show } from "solid-js";
+import { SettingToggle, SettingsGroup } from "./setting-toggle";
+import { type SettingsProps, use_connection_settings } from "./use-settings";
 
-type Props = {
-	accountId: string;
-	settings: { include_watch_history?: boolean; include_liked?: boolean; channel_name?: string } | null;
-	onUpdate: () => void;
+const DEFAULTS = { include_watch_history: true, include_liked: false };
+
+const channel_of = (settings: Record<string, unknown> | null): string | null => {
+	const name = settings?.channel_name;
+	return typeof name === "string" && name !== "" ? name : null;
 };
 
-export default function YouTubeSettings(props: Props) {
-	const [updating, setUpdating] = createSignal(false);
-
-	const includeWatchHistory = () => props.settings?.include_watch_history ?? true;
-	const includeLiked = () => props.settings?.include_liked ?? false;
-
-	const updateSetting = async (key: string, value: boolean) => {
-		setUpdating(true);
-		const result = await getClient().media.connections.settings.update(props.accountId, {
-			...props.settings,
-			[key]: value,
-		});
-		setUpdating(false);
-		if (!result.ok) {
-			console.error("[YouTubeSettings] Failed to update setting:", result.error);
-			return;
-		}
-		props.onUpdate();
-	};
+export default function YouTubeSettings(props: SettingsProps) {
+	const settings = use_connection_settings(props, DEFAULTS, "you-tube-settings");
 
 	return (
-		<div class="settings-section">
-			<h6 class="settings-title text-subtle text-sm font-medium">Channel Settings</h6>
-			<Show when={props.settings?.channel_name}>
-				<p class="text-faint text-sm">Channel: {props.settings?.channel_name}</p>
-			</Show>
-			<div class="filter-toggles">
-				<Checkbox
-					checked={includeWatchHistory()}
-					onChange={() => {
-						run_task(updateSetting("include_watch_history", !includeWatchHistory()), {
-							component: "you-tube-settings",
-						});
-					}}
-					label="Include watch history"
-					disabled={updating()}
-				/>
-				<Checkbox
-					checked={includeLiked()}
-					onChange={() => {
-						run_task(updateSetting("include_liked", !includeLiked()), { component: "you-tube-settings" });
-					}}
-					label="Include liked videos"
-					disabled={updating()}
-				/>
-			</div>
-		</div>
+		<SettingsGroup title="what this channel shows">
+			<Show when={channel_of(props.settings)}>{(name) => <p class="text-faint text-sm">channel: {name()}</p>}</Show>
+			<SettingToggle settings={settings} name="include_watch_history" label="include watch history" />
+			<SettingToggle settings={settings} name="include_liked" label="include liked videos" />
+		</SettingsGroup>
 	);
 }

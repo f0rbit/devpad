@@ -1,5 +1,6 @@
 ---
 import { getServerApiClient, serverApiOrigin } from "@devpad/core/ui/api-client";
+import { PageHeader, Section } from "@f0rbit/ui";
 import ConnectionList from "../../components/solid/connection-list";
 import ProfileList from "../../components/solid/profile-list";
 import AppLayout from "../../layouts/AppLayout.astro";
@@ -36,30 +37,23 @@ if (Astro.locals.user) {
 ---
 
 <AppLayout 
-  title="Connections | Media Timeline"
+  title="connections · media timeline"
   description="Connect and manage your GitHub, Twitter, Reddit, Bluesky, and YouTube accounts."
   noindex={true}
 >
-  <section class="stack stack-sm" style="gap: 4px;">
-    <h1 class="page-title">Connections</h1>
-    <p class="description">Manage your connected platforms and profiles.</p>
-  </section>
-  
-  <section class="connections-section">
-    <h2 class="section-title">Profiles</h2>
-    <p class="section-description">Create profiles to share different views of your activity via API.</p>
-    <div class="content-skeleton">
+  <PageHeader title="connections" description="Your profiles, and the platforms each one pulls activity from." />
+
+  <Section title="profiles" description="Each profile is a curated view of your activity with its own API endpoint.">
+    <div class="media-reserve">
       <ProfileList 
         client:load
         initialProfiles={initialProfiles}
       />
     </div>
-  </section>
-  
-  <section class="connections-section">
-    <h2 class="section-title">Connected Platforms</h2>
-    <p class="section-description">Connect your accounts to aggregate activity.</p>
-    <div class="content-skeleton">
+  </Section>
+
+  <Section title="connected platforms" description="Connect an account to pull its activity into the selected profile.">
+    <div class="media-reserve">
       <ConnectionList 
         client:load
         apiOrigin={apiOrigin}
@@ -68,28 +62,5 @@ if (Astro.locals.user) {
         initialConnections={initialConnections}
       />
     </div>
-  </section>
+  </Section>
 </AppLayout>
-
-<style>
-  .connections-section {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  
-  .section-title {
-    font-size: 1rem;
-    font-weight: 500;
-  }
-  
-  .section-description {
-    color: var(--fg-subtle);
-    font-size: 0.875rem;
-  }
-  
-  /* Prevent layout shift while client components load */
-  .content-skeleton {
-    min-height: 100px;
-  }
-</style>

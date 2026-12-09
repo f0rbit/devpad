@@ -3,8 +3,8 @@ import TimelinePreview from "./timeline-preview";
 ---
 
 <section id="preview" class="landing-section">
-	<h2 class="section-title">See it in action</h2>
-	<p class="text-muted" style="text-align: center; margin: 0;">A unified view of your commits, posts, and thoughts.</p>
+	<h2 class="section-title">see it in action</h2>
+	<p class="text-muted section-lede">A unified view of your commits, posts, and thoughts.</p>
 	<div class="timeline-demo-container">
 		<TimelinePreview client:load />
 	</div>
@@ -23,6 +23,11 @@ import TimelinePreview from "./timeline-preview";
 	}
 
 	.section-title {
+		text-align: center;
+		margin: 0;
+	}
+
+	.section-lede {
 		text-align: center;
 		margin: 0;
 	}

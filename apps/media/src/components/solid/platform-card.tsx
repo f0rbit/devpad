@@ -1,4 +1,4 @@
-import { Button, Status } from "@f0rbit/ui";
+import { Button, Card, Status } from "@f0rbit/ui";
 import { Match, Show, Switch } from "solid-js";
 import { apiUrls } from "@/utils/client";
 import { format } from "@/utils/formatters";
@@ -14,8 +14,18 @@ import YouTubeSettings from "./PlatformSettings/you-tube-settings";
 import PlatformSetupForm, { type Platform } from "./platform-setup-form";
 import RedditCredentialsForm from "./reddit-credentials-form";
 
-type ConnectionState = "not_configured" | "inactive" | "active" | "error";
-const mapState = (s: ConnectionState): "active" | "inactive" | "error" => (s === "not_configured" ? "inactive" : s);
+/** `setup` = never connected; `inactive` = connected but paused; `active` = syncing. */
+type CardState = "setup" | "inactive" | "active";
+
+const STATUS_STATE = { setup: "inactive", inactive: "inactive", active: "active" } as const satisfies Record<
+	CardState,
+	"active" | "inactive"
+>;
+
+const STATUS_LABEL = { setup: "not connected", inactive: "paused", active: "active" } as const satisfies Record<
+	CardState,
+	string
+>;
 
 type Props = {
 	platform: Platform;
@@ -30,16 +40,9 @@ type Props = {
 function RedditSetup(props: { profileId: string; onConnectionChange: () => void }) {
 	// Reddit "script" apps authenticate directly when saving credentials,
 	// so saving credentials = connecting (no OAuth redirect needed)
-
-	const handleCredentialsSaved = () => {
-		// Credentials saved + authenticated = connection created
-		// Refresh the connections list to show the new connection
-		props.onConnectionChange();
-	};
-
 	return (
-		<div class="oauth-setup">
-			<RedditCredentialsForm profileId={props.profileId} onSuccess={handleCredentialsSaved} existingClientId={null} />
+		<div class="platform-card-setup">
+			<RedditCredentialsForm profileId={props.profileId} onSuccess={props.onConnectionChange} existingClientId={null} />
 		</div>
 	);
 }
@@ -51,10 +54,13 @@ function TwitterOAuthButton(props: { profileId: string; apiOrigin: string }) {
 	};
 
 	return (
-		<div class="oauth-setup" data-connect-url={apiUrls.connect("twitter", props.profileId, props.apiOrigin)}>
-			<p class="text-faint text-sm">Connect your Twitter/X account to sync your tweets.</p>
+		<div
+			class="platform-card-setup platform-card-oauth"
+			data-connect-url={apiUrls.connect("twitter", props.profileId, props.apiOrigin)}
+		>
+			<p class="text-subtle text-sm">Connect your Twitter/X account to sync your tweets.</p>
 			<Button variant="secondary" onClick={handleConnect}>
-				Connect with Twitter/X
+				connect Twitter/X
 			</Button>
 		</div>
 	);
@@ -67,10 +73,13 @@ function GitHubOAuthButton(props: { profileId: string; apiOrigin: string }) {
 	};
 
 	return (
-		<div class="oauth-setup" data-connect-url={apiUrls.connect("github", props.profileId, props.apiOrigin)}>
-			<p class="text-faint text-sm">Connect your GitHub account to sync your commits and pull requests.</p>
+		<div
+			class="platform-card-setup platform-card-oauth"
+			data-connect-url={apiUrls.connect("github", props.profileId, props.apiOrigin)}
+		>
+			<p class="text-subtle text-sm">Connect your GitHub account to sync your commits and pull requests.</p>
 			<Button variant="secondary" onClick={handleConnect}>
-				Connect with GitHub
+				connect GitHub
 			</Button>
 		</div>
 	);
@@ -85,112 +94,67 @@ type ActiveConnectionSettingsProps = {
 };
 
 function ActiveConnectionSettings(props: ActiveConnectionSettingsProps) {
+	const account = () => props.connection.account_id;
+	const settings = () => props.connection.settings ?? null;
+
 	return (
 		<Switch>
 			<Match when={props.platform === "github"}>
 				<GitHubSettings profileId={props.profileId} profileSlug={props.profileSlug} />
 			</Match>
 			<Match when={props.platform === "bluesky"}>
-				<BlueskySettings
-					accountId={props.connection.account_id}
-					settings={props.connection.settings as { include_replies?: boolean; include_reposts?: boolean } | null}
-					onUpdate={props.onUpdate}
-				/>
+				<BlueskySettings accountId={account()} settings={settings()} onUpdate={props.onUpdate} />
 			</Match>
 			<Match when={props.platform === "youtube"}>
-				<YouTubeSettings
-					accountId={props.connection.account_id}
-					settings={
-						props.connection.settings as {
-							include_watch_history?: boolean;
-							include_liked?: boolean;
-							channel_name?: string;
-						} | null
-					}
-					onUpdate={props.onUpdate}
-				/>
+				<YouTubeSettings accountId={account()} settings={settings()} onUpdate={props.onUpdate} />
 			</Match>
 			<Match when={props.platform === "devpad"}>
-				<DevpadSettings
-					accountId={props.connection.account_id}
-					settings={props.connection.settings as { hidden_projects?: string[]; all_projects?: boolean } | null}
-					onUpdate={props.onUpdate}
-				/>
+				<DevpadSettings accountId={account()} settings={settings()} onUpdate={props.onUpdate} />
 			</Match>
 			<Match when={props.platform === "reddit"}>
-				<RedditSettings
-					accountId={props.connection.account_id}
-					settings={
-						props.connection.settings as {
-							include_posts?: boolean;
-							include_comments?: boolean;
-							hidden_subreddits?: string[];
-						} | null
-					}
-					onUpdate={props.onUpdate}
-				/>
+				<RedditSettings accountId={account()} settings={settings()} onUpdate={props.onUpdate} />
 			</Match>
 			<Match when={props.platform === "twitter"}>
-				<TwitterSettings
-					accountId={props.connection.account_id}
-					settings={
-						props.connection.settings as {
-							include_retweets?: boolean;
-							include_replies?: boolean;
-							hide_sensitive?: boolean;
-						} | null
-					}
-					onUpdate={props.onUpdate}
-				/>
+				<TwitterSettings accountId={account()} settings={settings()} onUpdate={props.onUpdate} />
 			</Match>
 		</Switch>
 	);
 }
 
 export default function PlatformCard(props: Props) {
-	const state = (): ConnectionState => {
-		if (!props.connection) return "not_configured";
+	const state = (): CardState => {
+		if (!props.connection) return "setup";
 		return props.connection.is_active ? "active" : "inactive";
 	};
 
-	const cardClass = () => {
-		const base = `card platform-card platform-${props.platform}`;
-		if (state() === "inactive") return `${base} card-inactive`;
-		if (state() === "not_configured") return `${base} card-setup`;
-		return base;
+	const meta = (connection: ConnectionWithSettings): string => {
+		const parts = [connection.platform_username ?? "connected"];
+		if (state() === "inactive") parts.push("paused");
+		if (state() === "active" && connection.last_fetched_at)
+			parts.push(`synced ${format.relative(connection.last_fetched_at)}`);
+		return parts.join(" · ");
 	};
 
 	return (
-		<div class={cardClass()}>
-			<div class="row row-between" style={{ gap: "4px" }}>
-				<div class="row" style={{ gap: "12px" }}>
-					<PlatformIcon platform={props.platform} size={24} />
-					<div class="row row-sm" style={{ "margin-bottom": state() === "inactive" ? "-0.15rem" : "" }}>
-						<h6 class="text-muted font-medium">{format.platform(props.platform)}</h6>
-						<Show when={props.connection} keyed>
-							{(connection) => (
-								<>
-									<span class="text-subtle text-sm">{"·"}</span>
-									<span class="text-subtle text-sm">
-										{connection.platform_username ?? "Connected"}
-										<Show when={state() === "inactive"}> · Paused</Show>
-										<Show when={state() === "active" && connection.last_fetched_at} keyed>
-											{(lastFetched) => <> · Last synced: {format.relative(lastFetched)}</>}
-										</Show>
-									</span>
-								</>
-							)}
-						</Show>
-					</div>
+		<Card class={`platform-card platform-${props.platform}`} data-state={state()} data-platform={props.platform}>
+			<div class="platform-card-head">
+				<span class="platform-card-icon">
+					<PlatformIcon platform={props.platform} size={18} />
+				</span>
+				<div class="platform-card-title">
+					<h3 class="platform-card-name">{format.platform(props.platform)}</h3>
+					<Show when={props.connection} keyed>
+						{(connection) => <span class="platform-card-meta">{meta(connection)}</span>}
+					</Show>
 				</div>
-				<div class="row items-center">
-					<Status state={mapState(state())} />
+				<div class="row row-sm platform-card-actions">
+					<Status state={STATUS_STATE[state()]} label={STATUS_LABEL[state()]} />
 					<Show when={props.connection} keyed>
 						{(connection) => (
 							<ConnectionActions
 								accountId={connection.account_id}
 								isActive={connection.is_active ?? false}
-								state={state() as "active" | "inactive"}
+								state={state() === "active" ? "active" : "inactive"}
 								onAction={props.onConnectionChange}
 							/>
 						)}
@@ -199,16 +163,16 @@ export default function PlatformCard(props: Props) {
 			</div>
 
 			<Switch>
-				<Match when={state() === "not_configured" && props.platform === "reddit"}>
+				<Match when={state() === "setup" && props.platform === "reddit"}>
 					<RedditSetup profileId={props.profileId} onConnectionChange={props.onConnectionChange} />
 				</Match>
-				<Match when={state() === "not_configured" && props.platform === "twitter"}>
+				<Match when={state() === "setup" && props.platform === "twitter"}>
 					<TwitterOAuthButton profileId={props.profileId} apiOrigin={props.apiOrigin ?? ""} />
 				</Match>
-				<Match when={state() === "not_configured" && props.platform === "github"}>
+				<Match when={state() === "setup" && props.platform === "github"}>
 					<GitHubOAuthButton profileId={props.profileId} apiOrigin={props.apiOrigin ?? ""} />
 				</Match>
-				<Match when={state() === "not_configured"}>
+				<Match when={state() === "setup"}>
 					<PlatformSetupForm
 						platform={props.platform}
 						profileId={props.profileId}
@@ -217,7 +181,7 @@ export default function PlatformCard(props: Props) {
 				</Match>
 				<Match when={state() === "active" && props.connection} keyed>
 					{(connection) => (
-						<div class="platform-settings">
+						<div class="platform-card-body">
 							<ActiveConnectionSettings
 								platform={props.platform}
 								profileId={props.profileId}
@@ -229,6 +193,6 @@ export default function PlatformCard(props: Props) {
 					)}
 				</Match>
 			</Switch>
-		</div>
+		</Card>
 	);
 }

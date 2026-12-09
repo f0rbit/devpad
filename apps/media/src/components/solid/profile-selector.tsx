@@ -1,5 +1,14 @@
 import IslandBoundary from "@/lib/island-boundary";
-import { Button, Chevron, Dropdown, DropdownDivider, DropdownItem, DropdownMenu, DropdownTrigger } from "@f0rbit/ui";
+import {
+	Button,
+	Chevron,
+	Dropdown,
+	DropdownDivider,
+	DropdownItem,
+	DropdownMenu,
+	DropdownTrigger,
+	Skeleton,
+} from "@f0rbit/ui";
 import { Check, Plus, Users } from "lucide-solid";
 import { createEffect, createResource, For, on, Show } from "solid-js";
 import { isServer } from "solid-js/web";
@@ -116,9 +125,9 @@ function ProfileSelectorContent(props: ProfileSelectorProps) {
 	};
 
 	const buttonLabel = () => {
-		if (!hasInitialData() && authState.loading) return "Loading...";
+		if (!hasInitialData() && authState.loading) return "loading…";
 		const profile = currentProfile();
-		return profile?.name ?? "Select Profile";
+		return profile?.name ?? "select profile";
 	};
 
 	createEffect(
@@ -152,21 +161,21 @@ function ProfileSelectorContent(props: ProfileSelectorProps) {
 	const isLoading = () => !hasInitialData() && authState.loading;
 
 	return (
-		<Show when={!isLoading()} fallback={<div class="auth-loading" />}>
+		<Show when={!isLoading()} fallback={<Skeleton width="120px" height="32px" label="loading profiles" />}>
 			<Show
 				when={isAuthenticated()}
 				fallback={
 					<Button variant="secondary" onClick={handleLogin}>
-						Login
+						sign in
 					</Button>
 				}
 			>
 				<Show
 					when={!hasNoProfiles()}
 					fallback={
-						<a href={buildUrl("/connections", currentSlug())} class="profile-selector-create-link">
+						<a href={buildUrl("/connections", currentSlug())} class="btn btn-secondary btn-sm">
 							<Plus size={16} />
-							<span>Create Profile</span>
+							new profile
 						</a>
 					}
 				>
@@ -187,8 +196,8 @@ function ProfileSelectorContent(props: ProfileSelectorProps) {
 											handleSelect(profile.slug);
 										}}
 									>
-										<Show when={currentSlug() === profile.slug}>
-											<Check size={16} />
+										<Show when={currentSlug() === profile.slug} fallback={<span class="profile-selector-check" />}>
+											<Check size={16} class="profile-selector-check" aria-hidden />
 										</Show>
 										{profile.name}
 									</DropdownItem>
@@ -197,7 +206,7 @@ function ProfileSelectorContent(props: ProfileSelectorProps) {
 							<DropdownDivider />
 							<DropdownItem onClick={handleManageProfiles}>
 								<Plus size={16} />
-								Manage Profiles
+								manage profiles
 							</DropdownItem>
 						</DropdownMenu>
 					</Dropdown>
