@@ -50,6 +50,7 @@
 		"./ui/styles": "./src/ui/styles/globals.css",
 		"./ui/api-client": "./src/ui/api-client.ts",
 		"./ui/client": "./src/ui/client.ts",
+		"./ui/date": "./src/ui/date.ts",
 		"./ui/buffer-html": "./src/ui/buffer-html.ts",
 		"./ui/doc-render-css": "./src/ui/styles/doc-render-css.ts",
 		"./ui/island-boundary": "./src/ui/island-boundary.tsx",

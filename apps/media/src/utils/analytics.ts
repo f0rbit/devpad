@@ -36,6 +36,8 @@ const getEntryPlatform = (entry: TimelineEntry): Platform => (isCommitGroup(entr
 
 const getEntryType = (entry: TimelineEntry): string => (isCommitGroup(entry) ? "commits" : entry.type);
 
+const entryCount = (entry: TimelineEntry): number => (isCommitGroup(entry) ? entry.commits.length : 1);
+
 const toDateString = (timestamp: string): string => timestamp.slice(0, 10);
 
 const formatDateISO = (date: Date): string => date.toISOString().slice(0, 10);
@@ -77,7 +79,7 @@ export function calculateDashboardStats(groups: TimelineGroup[]): DashboardStats
 	const sorted = sortDescending(timestamps, (t) => t);
 
 	return {
-		totalEntries: entries.length,
+		totalEntries: entries.reduce((sum, entry) => sum + entryCount(entry), 0),
 		activeDays: uniqueDates.length,
 		platforms,
 		lastActivity: sorted[0] ?? null,

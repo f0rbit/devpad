@@ -15,6 +15,7 @@ type VersionInfo = {
 
 type PostInfo = {
 	slug: string;
+	title: string;
 	corpus_version: string | null;
 };
 
@@ -48,6 +49,7 @@ if (versions.length > 0) {
 		if (post) {
 			postInfo = {
 				slug: post.slug,
+				title: post.title,
 				corpus_version: post.corpus_version ? normalizeHash(post.corpus_version) : null,
 			};
 		}
@@ -61,7 +63,7 @@ const backUrl = postInfo ? `/posts/${postInfo.slug}` : "/posts";
 <AppLayout title="version history">
 	<section class="stack">
 		<PageHeader title="version history">
-			<Breadcrumb slot="breadcrumb" items={[{ label: "posts", href: "/posts" }, { label: postInfo?.slug ?? "post", href: backUrl }, { label: "history" }]} />
+			<Breadcrumb slot="breadcrumb" items={[{ label: "posts", href: "/posts" }, { label: postInfo?.title ?? "post", href: backUrl }, { label: "history" }]} />
 		</PageHeader>
 
 		{error ? (

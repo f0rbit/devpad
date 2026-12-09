@@ -1,11 +1,6 @@
-const date = (dateStr: string): string => {
-	const d = new Date(dateStr);
-	return d.toLocaleDateString("en-US", {
-		year: "numeric",
-		month: "long",
-		day: "numeric",
-	});
-};
+import { format_date, format_short_date } from "@devpad/core/ui/date";
+
+const date = (dateStr: string): string => format_date(new Date(dateStr));
 
 const time = (dateStr: string): string => {
 	const d = new Date(dateStr);
@@ -29,7 +24,7 @@ const relative = (dateStr: string): string => {
 	if (diffHours < 24) return `${String(diffHours)}h ago`;
 	if (diffDays < 7) return `${String(diffDays)}d ago`;
 
-	return date(dateStr);
+	return format_short_date(d, now);
 };
 
 const platform = (p: string): string => {

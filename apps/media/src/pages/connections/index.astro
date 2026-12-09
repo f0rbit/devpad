@@ -43,14 +43,12 @@ if (Astro.locals.user) {
 >
   <PageHeader title="connections" description="Your profiles, and the platforms each one pulls activity from." />
 
-  <Section title="profiles" description="Each profile is a curated view of your activity with its own API endpoint.">
-    <div class="media-reserve">
-      <ProfileList 
-        client:load
-        initialProfiles={initialProfiles}
-      />
-    </div>
-  </Section>
+  <div class="media-reserve">
+    <ProfileList 
+      client:load
+      initialProfiles={initialProfiles}
+    />
+  </div>
 
   <Section title="connected platforms" description="Connect an account to pull its activity into the selected profile.">
     <div class="media-reserve">

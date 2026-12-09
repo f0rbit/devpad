@@ -6,7 +6,7 @@ const signedIn = !!Astro.locals.user;
 	<h2 class="section-title">ready to see your story?</h2>
 	<p class="text-muted">Updated live. A free API. Endless possibilities.</p>
 	{signedIn ? (
-		<a href="/dashboard" class="btn btn-secondary">open your dashboard</a>
+		<a href="/dashboard" class="btn btn-secondary">go to dashboard →</a>
 	) : (
 		<a href="/connections" class="btn btn-secondary">get started</a>
 	)}

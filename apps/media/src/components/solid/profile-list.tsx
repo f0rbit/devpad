@@ -11,6 +11,7 @@ import {
 	Empty,
 	FormField,
 	Input,
+	Section,
 } from "@f0rbit/ui";
 import { Check, Copy, Eye, Pencil, Plus, Trash2 } from "lucide-solid";
 import { createResource, createSignal, For, Show } from "solid-js";
@@ -122,104 +123,110 @@ function ProfileListContent(props: ProfileListProps) {
 		await refetch();
 	};
 
+	const create_button = (
+		<Show when={!showCreateForm()}>
+			<Button variant="secondary" size="sm" onClick={() => setShowCreateForm(true)}>
+				<Plus size={16} />
+				new profile
+			</Button>
+		</Show>
+	);
+
 	return (
-		<div class="stack stack-lg">
-			<Show when={!showCreateForm()}>
-				<div class="row row-end">
-					<Button variant="secondary" size="sm" onClick={() => setShowCreateForm(true)}>
-						<Plus size={16} />
-						new profile
-					</Button>
-				</div>
-			</Show>
+		<Section
+			title="profiles"
+			description="Each profile is a curated view of your activity with its own API endpoint."
+			actions={create_button}
+		>
+			<div class="stack stack-lg">
+				<Show when={showCreateForm()}>
+					<ProfileForm
+						title="new profile"
+						submitLabel="create profile"
+						idPrefix="create-profile"
+						initial={{ name: "", slug: "", description: "" }}
+						autoSlug
+						onSubmit={async (fields) => {
+							const result = await getClient().media.profiles.create({
+								name: fields.name,
+								slug: fields.slug,
+								description: fields.description || undefined,
+							});
+							if (!result.ok) return result.error.message;
+							// A full navigation refreshes the SSR profile selector in the header.
+							window.location.href = `/connections?profile=${encodeURIComponent(result.value.slug)}`;
+							return null;
+						}}
+						onCancel={() => setShowCreateForm(false)}
+					/>
+				</Show>
 
-			<Show when={showCreateForm()}>
-				<ProfileForm
-					title="new profile"
-					submitLabel="create profile"
-					idPrefix="create-profile"
-					initial={{ name: "", slug: "", description: "" }}
-					autoSlug
-					onSubmit={async (fields) => {
-						const result = await getClient().media.profiles.create({
-							name: fields.name,
-							slug: fields.slug,
-							description: fields.description || undefined,
-						});
-						if (!result.ok) return result.error.message;
-						// A full navigation refreshes the SSR profile selector in the header.
-						window.location.href = `/connections?profile=${encodeURIComponent(result.value.slug)}`;
-						return null;
-					}}
-					onCancel={() => setShowCreateForm(false)}
-				/>
-			</Show>
+				<Show when={profiles.loading}>
+					<Loading message="loading profiles…" />
+				</Show>
 
-			<Show when={profiles.loading}>
-				<Loading message="loading profiles…" />
-			</Show>
+				<Show when={error_of(profiles)}>
+					{(failure) => <ErrorDisplay prefix="couldn't load profiles" message={failure().message} />}
+				</Show>
 
-			<Show when={error_of(profiles)}>
-				{(failure) => <ErrorDisplay prefix="couldn't load profiles" message={failure().message} />}
-			</Show>
+				<Show when={deleteError()}>
+					{(message) => <ErrorDisplay prefix="couldn't delete the profile" message={message()} />}
+				</Show>
 
-			<Show when={deleteError()}>
-				{(message) => <ErrorDisplay prefix="couldn't delete the profile" message={message()} />}
-			</Show>
+				<Show when={!profiles.loading && !profiles.error && profiles().length === 0}>
+					<Empty
+						title="no profiles yet"
+						description="A profile is a curated view of your activity, served by its own API endpoint."
+					/>
+				</Show>
 
-			<Show when={!profiles.loading && !profiles.error && profiles().length === 0}>
-				<Empty
-					title="no profiles yet"
-					description="A profile is a curated view of your activity, served by its own API endpoint."
-				/>
-			</Show>
-
-			<Show when={!profiles.loading && !profiles.error && profiles().length > 0}>
-				<For each={profiles()}>
-					{(profile) => (
-						<Show
-							when={editingProfile()?.id === profile.id}
-							fallback={
-								<ProfileCard
-									profile={profile}
-									isCurrent={currentSlug() === profile.slug}
-									onView={() => {
-										handleViewTimeline(profile.slug);
+				<Show when={!profiles.loading && !profiles.error && profiles().length > 0}>
+					<For each={profiles()}>
+						{(profile) => (
+							<Show
+								when={editingProfile()?.id === profile.id}
+								fallback={
+									<ProfileCard
+										profile={profile}
+										isCurrent={currentSlug() === profile.slug}
+										onView={() => {
+											handleViewTimeline(profile.slug);
+										}}
+										onEdit={() => setEditingProfile(profile)}
+										onDelete={() => {
+											run_task(handleDelete(profile), { component: "profile-list", action: "delete" });
+										}}
+										onCopy={() => {
+											run_task(handleCopy(profile.slug), { component: "profile-list", action: "copy" });
+										}}
+										copied={copiedSlug() === profile.slug}
+									/>
+								}
+							>
+								<ProfileForm
+									title="edit profile"
+									submitLabel="save changes"
+									idPrefix="edit-profile"
+									initial={{ name: profile.name, slug: profile.slug, description: profile.description ?? "" }}
+									onSubmit={async (fields) => {
+										const result = await getClient().media.profiles.update(profile.id, {
+											name: fields.name,
+											slug: fields.slug,
+											description: fields.description || null,
+										});
+										if (!result.ok) return result.error.message;
+										setEditingProfile(null);
+										run_task(Promise.resolve(refetch()), { component: "profile-list", action: "refetch" });
+										return null;
 									}}
-									onEdit={() => setEditingProfile(profile)}
-									onDelete={() => {
-										run_task(handleDelete(profile), { component: "profile-list", action: "delete" });
-									}}
-									onCopy={() => {
-										run_task(handleCopy(profile.slug), { component: "profile-list", action: "copy" });
-									}}
-									copied={copiedSlug() === profile.slug}
+									onCancel={() => setEditingProfile(null)}
 								/>
-							}
-						>
-							<ProfileForm
-								title="edit profile"
-								submitLabel="save changes"
-								idPrefix="edit-profile"
-								initial={{ name: profile.name, slug: profile.slug, description: profile.description ?? "" }}
-								onSubmit={async (fields) => {
-									const result = await getClient().media.profiles.update(profile.id, {
-										name: fields.name,
-										slug: fields.slug,
-										description: fields.description || null,
-									});
-									if (!result.ok) return result.error.message;
-									setEditingProfile(null);
-									run_task(Promise.resolve(refetch()), { component: "profile-list", action: "refetch" });
-									return null;
-								}}
-								onCancel={() => setEditingProfile(null)}
-							/>
-						</Show>
-					)}
-				</For>
-			</Show>
-		</div>
+							</Show>
+						)}
+					</For>
+				</Show>
+			</div>
+		</Section>
 	);
 }
 

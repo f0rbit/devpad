@@ -1,4 +1,5 @@
 ---
+import { getServerApiClient } from "@devpad/core/ui/api-client";
 import { Avatar } from "@f0rbit/ui";
 import CalendarCheck from "lucide-astro/CalendarCheck";
 import FileText from "lucide-astro/FileText";
@@ -12,6 +13,13 @@ import HowItWorks from "@/components/landing/how-it-works";
 import BaseLayout from "@/layouts/base-layout.astro";
 
 const user = Astro.locals.user;
+
+const post_count = user ? await count_posts() : null;
+
+async function count_posts(): Promise<number | null> {
+	const result = await getServerApiClient(Astro.locals).blog.posts.list({ limit: 1 });
+	return result.ok ? result.value.total_posts : null;
+}
 
 const structuredData = {
 	"@context": "https://schema.org",
@@ -51,7 +59,7 @@ const samples = [
 		<nav class="landing-nav row row-between">
 			<a href="/" class="landing-brand">blog</a>
 			{user ? (
-				<a href="/posts" class="btn btn-secondary btn-sm">your posts →</a>
+				<a href="/posts" class="btn btn-primary btn-sm" data-testid="blog-header-posts">your posts →</a>
 			) : (
 				<a href="/api/auth/login" class="btn btn-secondary btn-sm">login</a>
 			)}
@@ -61,7 +69,7 @@ const samples = [
 			{user && (
 				<span class="row row-sm text-sm text-muted">
 					<Avatar name={user.name} size="sm" />
-					signed in as {user.name}
+					signed in as {user.name}{post_count !== null && ` · ${post_count} ${post_count === 1 ? "post" : "posts"}`}
 				</span>
 			)}
 			<h1 class="landing-title">blogging. for developers.</h1>
@@ -71,7 +79,7 @@ const samples = [
 			{user ? (
 				<div class="row">
 					<a href="/posts" class="btn btn-primary btn-lg">go to your posts →</a>
-					<a href="/posts/new" class="btn btn-ghost btn-lg">new post</a>
+					<a href="/posts/new" class="btn btn-secondary btn-lg">new post</a>
 				</div>
 			) : (
 				<a href="/api/auth/login" class="btn btn-primary btn-lg">get started</a>

@@ -1,12 +1,12 @@
 import { err, ok, type Result } from "@f0rbit/corpus";
-import { Badge, Button, Checkbox, Collapsible, FormField, Input, Toggle } from "@f0rbit/ui";
+import { Badge, Banner, Button, Checkbox, Collapsible, FormField, Input, Toggle } from "@f0rbit/ui";
 import { createSignal, For, onMount, Show } from "solid-js";
 import IslandBoundary from "@/lib/island-boundary";
 import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
 import { format } from "@/utils/formatters";
 import type { ProfileRepoVisibility, SetRepoVisibilityInput } from "@/utils/types";
-import { ErrorDisplay, Loading, SettingRow, use_optimistic } from "@devpad/core/ui";
+import { ErrorDisplay, format_short_date, Loading, SettingRow, use_optimistic } from "@devpad/core/ui";
 
 type Props = {
 	profileId: string;
@@ -59,10 +59,8 @@ const plural = (count: number, one: string, many: string): string => `${String(c
 
 const short_push_date = (iso: string): string => {
 	const pushed = new Date(iso);
-	const now = new Date();
-	if (now.getTime() - pushed.getTime() < WEEK_MS) return format.relative(iso);
-	const same_year = pushed.getFullYear() === now.getFullYear();
-	return pushed.toLocaleDateString("en", { month: "short", day: "numeric", year: same_year ? undefined : "numeric" });
+	if (Date.now() - pushed.getTime() < WEEK_MS) return format.relative(iso);
+	return format_short_date(pushed);
 };
 
 const matches = (full_name: string, query: string): boolean =>
@@ -198,8 +196,12 @@ function GitHubVisibilityPanel(props: Props) {
 					</div>
 
 					<Show when={privateShown().length > 0}>
-						<div data-testid="media-visibility-private-warning" class="row row-sm media-wrap">
-							<Badge variant="warning">private repos shown on forbit.dev:</Badge>
+						<Banner
+							data-testid="media-visibility-private-warning"
+							tone="warning"
+							size="compact"
+							title="private repos shown on forbit.dev"
+						>
 							<For each={privateShown()}>
 								{(repo, index) => (
 									<span class="text-sm">
@@ -216,7 +218,7 @@ function GitHubVisibilityPanel(props: Props) {
 									</span>
 								)}
 							</For>
-						</div>
+						</Banner>
 					</Show>
 
 					<Show when={loading()}>

@@ -10,6 +10,7 @@ export {
 } from "./island-boundary";
 export type { DevpadAuthProps } from "./devpad-auth";
 export { DevpadAuth } from "./devpad-auth";
+export { format_date, format_month, format_short_date } from "./date";
 export { DevpadFooter } from "./devpad-footer";
 export type { AppId, DevpadHeaderProps } from "./devpad-header";
 export { DevpadHeader } from "./devpad-header";

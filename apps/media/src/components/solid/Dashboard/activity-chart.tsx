@@ -1,3 +1,4 @@
+import { format_month, format_short_date } from "@devpad/core/ui";
 import { Timeline } from "@f0rbit/ui";
 import { For, onMount, Show } from "solid-js";
 import type { WeeklyActivity } from "@/utils/analytics";
@@ -18,14 +19,14 @@ type ActivityPreviewProps = {
 
 const PREVIEW_LIMIT = 10;
 
-const formatDate = (dateStr: string): string =>
-	new Date(dateStr).toLocaleDateString("en-GB", { month: "short", day: "numeric" }).toLowerCase();
+const formatDate = (dateStr: string): string => format_short_date(new Date(dateStr));
 
-const formatFullDate = (dateStr: string): string =>
-	new Date(dateStr).toLocaleDateString("en-GB", { weekday: "long", month: "long", day: "numeric" }).toLowerCase();
+const formatFullDate = (dateStr: string): string => {
+	const at = new Date(dateStr);
+	return `${at.toLocaleDateString("en-GB", { weekday: "long" }).toLowerCase()}, ${format_short_date(at)}`;
+};
 
-const formatMonth = (dateStr: string): string =>
-	new Date(dateStr).toLocaleDateString("en-GB", { month: "short" }).toLowerCase();
+const formatMonth = (dateStr: string): string => format_month(new Date(dateStr));
 
 // Intensity level 0-4 relative to the busiest day.
 const getIntensity = (count: number, max: number): number => {

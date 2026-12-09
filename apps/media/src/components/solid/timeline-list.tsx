@@ -1,5 +1,5 @@
 import IslandBoundary from "@/lib/island-boundary";
-import { ErrorDisplay, ResourceState, StatusBadge } from "@devpad/core/ui";
+import { ErrorDisplay, format_short_date, ResourceState, StatusBadge } from "@devpad/core/ui";
 import { Badge, Button, Clamp, Empty, Timeline, type TimelineItem as EventItem } from "@f0rbit/ui";
 import ArrowBigUp from "lucide-solid/icons/arrow-big-up";
 import Circle from "lucide-solid/icons/circle";
@@ -154,13 +154,7 @@ const day_heading = (date: string, now: Date): { title: string; date: string } =
 	if (Number.isNaN(at.getTime())) return { title: date, date: "" };
 	const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 	const days = Math.round((midnight - at.getTime()) / DAY_MS);
-	const short = at
-		.toLocaleDateString("en-GB", {
-			day: "numeric",
-			month: "short",
-			year: at.getFullYear() === now.getFullYear() ? undefined : "numeric",
-		})
-		.toLowerCase();
+	const short = format_short_date(at, now);
 	if (days === 0) return { title: "today", date: short };
 	if (days === 1) return { title: "yesterday", date: short };
 	if (days > 1 && days < 7)

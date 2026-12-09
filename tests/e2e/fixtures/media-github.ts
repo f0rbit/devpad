@@ -179,9 +179,20 @@ const commit = (sha_char: string, date: string, message: string): FakeGitHubComm
 });
 
 const DAY_MS = 86_400_000;
-const HISTORY_END_MS = Date.UTC(2026, 1, 28, 10);
+const HOUR_MS = 3_600_000;
 
-/** `count` older alpha commits, one per day back from 2026-02-28 (each its own date group). */
+/**
+ * Dates are relative to seed time (like the pipelines fixture), so the dashboard's year heatmap
+ * and the timeline always open on populated days. Day 0 is yesterday (UTC); the newest event
+ * lands at noon on it, every other event a whole number of days earlier.
+ */
+const now = new Date();
+const ANCHOR_MS = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - DAY_MS;
+const at = (day: number, hour: number): string => new Date(ANCHOR_MS + day * DAY_MS + hour * HOUR_MS).toISOString();
+
+const HISTORY_END_MS = ANCHOR_MS - 9 * DAY_MS + 10 * HOUR_MS;
+
+/** `count` older alpha commits, one per day back from day -9 (each its own date group). */
 const history = (count: number): FakeGitHubCommit[] =>
 	Array.from({ length: count }, (_, index) => ({
 		sha: (index + 1).toString(16).padStart(40, "0"),
@@ -206,21 +217,21 @@ export const media_github_account = (
 			owner: username,
 			name: "alpha",
 			is_private: false,
-			pushed_at: "2026-03-04T12:00:00Z",
+			pushed_at: at(-5, 12),
 			commits: [
 				...history(options.history_commits ?? 0),
-				commit("a", "2026-03-01T10:00:00Z", "alpha: first standalone commit"),
-				commit("b", "2026-03-02T10:00:00Z", "alpha: second standalone commit"),
-				commit("c", "2026-03-03T10:00:00Z", "alpha: third standalone commit"),
-				commit("d", "2026-03-04T09:00:00Z", "alpha: commit landed by PR #1"),
+				commit("a", at(-8, 10), "alpha: first standalone commit"),
+				commit("b", at(-7, 10), "alpha: second standalone commit"),
+				commit("c", at(-6, 10), "alpha: third standalone commit"),
+				commit("d", at(-5, 9), "alpha: commit landed by PR #1"),
 			],
 			pulls: [
 				{
 					number: 1,
 					title: "alpha: feature PR",
 					state: "closed",
-					updated_at: "2026-03-04T12:00:00Z",
-					merged_at: "2026-03-04T12:00:00Z",
+					updated_at: at(-5, 12),
+					merged_at: at(-5, 12),
 					commit_shas: ["d".repeat(40)],
 				},
 			],
@@ -229,19 +240,19 @@ export const media_github_account = (
 			owner: username,
 			name: "beta",
 			is_private: false,
-			pushed_at: "2026-03-07T12:00:00Z",
+			pushed_at: at(-2, 12),
 			commits: [
-				commit("e", "2026-03-05T10:00:00Z", "beta: standalone commit"),
-				commit("f", "2026-03-06T10:00:00Z", "beta: PR commit one"),
-				commit("1", "2026-03-06T11:00:00Z", "beta: PR commit two"),
+				commit("e", at(-4, 10), "beta: standalone commit"),
+				commit("f", at(-3, 10), "beta: PR commit one"),
+				commit("1", at(-3, 11), "beta: PR commit two"),
 			],
 			pulls: [
 				{
 					number: 7,
 					title: "beta: feature PR",
 					state: "closed",
-					updated_at: "2026-03-07T12:00:00Z",
-					merged_at: "2026-03-07T12:00:00Z",
+					updated_at: at(-2, 12),
+					merged_at: at(-2, 12),
 					commit_shas: ["f".repeat(40), "1".repeat(40)],
 				},
 			],
@@ -250,14 +261,14 @@ export const media_github_account = (
 			owner: username,
 			name: "secret",
 			is_private: true,
-			pushed_at: "2026-03-09T12:00:00Z",
-			commits: [commit("2", "2026-03-08T10:00:00Z", "secret: private commit")],
+			pushed_at: at(0, 12),
+			commits: [commit("2", at(-1, 10), "secret: private commit")],
 			pulls: [
 				{
 					number: 3,
 					title: "secret: private PR",
 					state: "open",
-					updated_at: "2026-03-09T12:00:00Z",
+					updated_at: at(0, 12),
 					merged_at: null,
 					commit_shas: [],
 				},

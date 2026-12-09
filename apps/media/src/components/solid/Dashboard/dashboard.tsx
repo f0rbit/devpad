@@ -11,6 +11,7 @@ import {
 	type DashboardStats as Stats,
 } from "@/utils/analytics";
 import { getClient } from "@/utils/client";
+import { fetch_timeline_pages } from "@/utils/timeline-pages";
 import type { ProfileTimelineResponse } from "@/utils/types";
 import { ResourceState } from "@devpad/core/ui";
 import ActivityChart, { ActivityPreview } from "./activity-chart";
@@ -52,7 +53,10 @@ function DashboardRoot(props: DashboardProps) {
 		},
 		async (slug): Promise<ProfileTimelineResponse | null> => {
 			if (!slug) return null;
-			const result = await getClient().media.profiles.timeline(slug);
+			const client = getClient();
+			const result = await fetch_timeline_pages((before) =>
+				client.media.profiles.timeline(slug, before ? { before } : undefined),
+			);
 			if (!result.ok) throw new Error(result.error.message);
 			return result.value;
 		},
@@ -131,7 +135,7 @@ function DashboardContent(props: DashboardContentProps) {
 			</Show>
 
 			<Show when={stats().totalEntries > 0}>
-				<DashboardStats stats={stats()} />
+				<DashboardStats stats={stats()} partial={props.response.meta.has_more} />
 
 				<Show when={activity().length > 0}>
 					<Section

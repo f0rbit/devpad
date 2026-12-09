@@ -90,6 +90,7 @@ const ProjectSelector = (props: ProjectSelectorProps) => {
 		<div class="stack stack-sm">
 			<div class="row">
 				<MultiSelect
+					class="text-sm"
 					options={options()}
 					value={props.selectedIds}
 					onChange={props.onChange}

@@ -59,9 +59,11 @@ function TwitterOAuthButton(props: { profileId: string; apiOrigin: string }) {
 			data-connect-url={apiUrls.connect("twitter", props.profileId, props.apiOrigin)}
 		>
 			<p class="text-subtle text-sm">Connect your Twitter/X account to sync your tweets.</p>
-			<Button variant="secondary" onClick={handleConnect}>
-				connect Twitter/X
-			</Button>
+			<div class="row row-end">
+				<Button variant="secondary" onClick={handleConnect}>
+					connect Twitter/X
+				</Button>
+			</div>
 		</div>
 	);
 }
@@ -78,9 +80,11 @@ function GitHubOAuthButton(props: { profileId: string; apiOrigin: string }) {
 			data-connect-url={apiUrls.connect("github", props.profileId, props.apiOrigin)}
 		>
 			<p class="text-subtle text-sm">Connect your GitHub account to sync your commits and pull requests.</p>
-			<Button variant="secondary" onClick={handleConnect}>
-				connect GitHub
-			</Button>
+			<div class="row row-end">
+				<Button variant="secondary" onClick={handleConnect}>
+					connect GitHub
+				</Button>
+			</div>
 		</div>
 	);
 }

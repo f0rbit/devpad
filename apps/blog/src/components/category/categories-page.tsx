@@ -1,7 +1,7 @@
 import IslandBoundary from "@/lib/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Category as SchemaCategory } from "@devpad/schema/blog";
-import { Banner, Button, buildTree, Fieldset, Spinner, Tree } from "@f0rbit/ui";
+import { Banner, Button, buildTree, Empty, Fieldset, Spinner, Tree } from "@f0rbit/ui";
 import { type Component, createMemo, createResource, createSignal, Show } from "solid-js";
 import { unwrap } from "@/lib/client";
 import { run_task } from "@/lib/run-task";
@@ -149,41 +149,45 @@ const CategoriesPageContent: Component<Props> = (props) => {
 				{(cats) => (
 					<>
 						<Fieldset legend="hierarchy" count={cats.length}>
-							<Tree
-								nodes={treeNodes()}
-								class="category-tree"
-								showGuides
-								defaultExpanded
-								renderActions={(node) => (
-									<>
-										<Button
-											variant="ghost"
-											icon
-											size="sm"
-											onClick={() => {
-												selectParentForAdd(node.id);
-											}}
-											label={`add a category under ${node.label}`}
-										>
-											<IconPlus />
-										</Button>
-										{node.id !== "root" && (
+							<Show
+								when={treeNodes().length > 0}
+								fallback={<Empty size="sm" title="no categories yet" description="Posts without one go under root." />}
+							>
+								<Tree
+									nodes={treeNodes()}
+									class="category-tree"
+									showGuides
+									defaultExpanded
+									renderActions={(node) => (
+										<>
 											<Button
 												variant="ghost"
 												icon
 												size="sm"
 												onClick={() => {
-													run_task(handleDelete(node.id), { component: "categories-page", action: "delete" });
+													selectParentForAdd(node.id);
 												}}
-												label={`delete ${node.label}`}
+												label={`add a category under ${node.label}`}
 											>
-												<IconMinus />
+												<IconPlus />
 											</Button>
-										)}
-									</>
-								)}
-								emptyMessage="no categories yet. Posts without one go under root."
-							/>
+											{node.id !== "root" && (
+												<Button
+													variant="ghost"
+													icon
+													size="sm"
+													onClick={() => {
+														run_task(handleDelete(node.id), { component: "categories-page", action: "delete" });
+													}}
+													label={`delete ${node.label}`}
+												>
+													<IconMinus />
+												</Button>
+											)}
+										</>
+									)}
+								/>
+							</Show>
 						</Fieldset>
 
 						<CategoryForm

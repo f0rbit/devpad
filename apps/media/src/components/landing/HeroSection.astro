@@ -1,7 +1,9 @@
 ---
+import { Avatar } from "@f0rbit/ui";
 import PlatformOrbit from "./platform-orbit";
 
-const signedIn = !!Astro.locals.user;
+const user = Astro.locals.user;
+const signedIn = !!user;
 ---
 
 <section class="hero-section">
@@ -9,6 +11,12 @@ const signedIn = !!Astro.locals.user;
 		<PlatformOrbit client:load />
 	</div>
 	<div class="hero-content">
+		{user && (
+			<span class="row row-sm text-sm text-muted" data-testid="media-signed-in">
+				<Avatar name={user.name} size="sm" />
+				signed in as {user.name}
+			</span>
+		)}
 		<h1>your digital footprint, one timeline.</h1>
 		<p class="text-muted description">
 			Aggregate activity from GitHub, Reddit, Twitter, and more into a single, beautiful timeline.
@@ -137,5 +145,11 @@ const signedIn = !!Astro.locals.user;
 		.orbit-icon:nth-child(4) { right: 8%; bottom: 10%; }
 		.orbit-icon:nth-child(5) { left: 25%; top: 2%; }
 		.orbit-icon:nth-child(6) { right: 25%; bottom: 2%; }
+	}
+
+	@media (max-width: 600px) {
+		.orbit-wrapper {
+			display: none !important;
+		}
 	}
 </style>
