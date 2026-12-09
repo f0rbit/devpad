@@ -3015,3 +3015,129 @@ button.outline-row {
 		grid-template-columns: 4rem minmax(0, 1fr) auto;
 	}
 }
+
+/* pulse: tabs, KPI strip, event rows, widget */
+.pulse-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--space-sm);
+}
+
+.pulse-card-title {
+	font-size: var(--text-sm);
+	font-weight: 600;
+	color: var(--fg);
+}
+
+.pulse-mono {
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+}
+
+.pulse-truncate {
+	display: block;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* Joined strip: the 1px gaps over a border-coloured fill are the dividers. Each
+ * cell re-points --border so the Stat inside draws no box of its own. */
+.pulse-kpis {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+	gap: 1px;
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	background: var(--border);
+}
+
+.pulse-kpi {
+	--border: transparent;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding-bottom: var(--space-sm);
+	background: var(--bg);
+	font-variant-numeric: tabular-nums;
+}
+
+.pulse-kpi-delta {
+	margin-top: calc(-1 * var(--space-sm));
+	color: var(--fg-faint);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
+}
+
+.pulse-kpi-delta[data-tone="success"] {
+	color: var(--success-fg);
+}
+
+.pulse-kpi-delta[data-tone="error"] {
+	color: var(--error-fg);
+}
+
+.pulse-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-sm);
+}
+
+.pulse-filter-search {
+	flex: 1;
+	min-width: 12rem;
+}
+
+.pulse-events,
+.pulse-subs {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+}
+
+.pulse-subs {
+	padding: 0 var(--space-md);
+}
+
+.pulse-event + .pulse-event {
+	border-top: 1px solid var(--border);
+}
+
+.pulse-event-message {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.pulse-event-trailing {
+	display: inline-flex;
+	gap: var(--space-sm);
+	color: var(--fg-faint);
+	font-size: var(--text-xs);
+	white-space: nowrap;
+}
+
+.pulse-event-detail {
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-xs);
+	padding: var(--space-sm) var(--space-md) var(--space-md);
+}
+
+.pulse-widget-value {
+	color: var(--fg);
+	font-size: var(--text-xl);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.pulse-widget-errors {
+	color: var(--fg-faint);
+}
+
+.pulse-widget-errors[data-has-errors] {
+	color: var(--error-fg);
+}

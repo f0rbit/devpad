@@ -1,10 +1,19 @@
 ---
-import type { PulseErrorIssue, PulseEventRow, PulseLatencyResult, PulseSummary } from "@devpad/api";
+import type { ApiResultError, PulseErrorIssue, PulseEventRow, PulseLatencyResult, PulseSummary } from "@devpad/api";
 import { pulseSummaryHasData } from "@devpad/api";
+import { Banner } from "@f0rbit/ui";
 import { z } from "zod";
 import PulseCreateIngestKey from "@/components/solid/pulse/pulse-create-ingest-key";
 import PulseErrors from "@/components/solid/pulse/pulse-errors";
 import PulseLogs from "@/components/solid/pulse/pulse-logs";
+import {
+	classify_read_error,
+	parse_range,
+	parse_tab,
+	previous_window,
+	type PulseReadError,
+} from "@/components/solid/pulse/pulse-model";
+import PulseNav from "@/components/solid/pulse/pulse-nav";
 import PulseOverview from "@/components/solid/pulse/pulse-overview";
 import PulseRequests from "@/components/solid/pulse/pulse-requests";
 import PulseSubscriptions from "@/components/solid/pulse/pulse-subscriptions";
@@ -18,157 +27,118 @@ const guard = await getProject(Astro);
 if (guard instanceof Response) return guard;
 const { client, project } = guard;
 
-const VALID_TABS = ["overview", "errors", "logs", "requests", "subscriptions"] as const;
-type TabName = (typeof VALID_TABS)[number];
-const tab_param = Astro.url.searchParams.get("tab") ?? "overview";
-const active_tab: TabName = (VALID_TABS as readonly string[]).includes(tab_param) ? (tab_param as TabName) : "overview";
+const active_tab = parse_tab(Astro.url.searchParams.get("tab"));
+const range = parse_range(Astro.url.searchParams.get("range"));
 
-const tabs: Array<{ name: TabName; label: string }> = [
-	{ name: "overview", label: "overview" },
-	{ name: "errors", label: "errors" },
-	{ name: "logs", label: "logs" },
-	{ name: "requests", label: "requests" },
-	{ name: "subscriptions", label: "subscriptions" },
-];
+// Every read failure goes through one classifier: 503 → offline, no HTTP status (an empty
+// 204 or unparseable body) → no data, anything else → an error Banner with collapsed detail.
+// A tab read that comes back unreachable after the summary didn't is shown as a failure.
+const read_error = (error: ApiResultError, title: string): PulseReadError | null => {
+	const outcome = classify_read_error(error, title);
+	if (outcome.kind === "empty") return null;
+	if (outcome.kind === "unreachable") return { title, detail: "the pulse worker is unreachable right now." };
+	return outcome.error;
+};
 
-// Always load summary (drives overview KPIs + empty-state detection).
-const summary_result = await client.pulse.summary({ project_id: project.id, range: "7d" });
+// Always load summary (drives overview KPIs, the errors tab count and empty-state detection).
+const summary_result = await client.pulse.summary({ project_id: project.id, range });
 
 let unreachable = false;
 let summary: PulseSummary | null = null;
-let summary_error: string | null = null;
+let summary_error: PulseReadError | null = null;
 if (summary_result.ok) {
 	summary = summary_result.value;
+} else if (classify_read_error(summary_result.error, "").kind === "unreachable") {
+	unreachable = true;
 } else {
-	const code = summary_result.error?.code ?? "";
-	if (code === "pulse_unreachable" || summary_result.error?.status_code === 503) {
-		unreachable = true;
-	} else {
-		summary_error = summary_result.error?.message ?? code ?? "Failed to load pulse summary";
-	}
+	summary_error = read_error(summary_result.error, "couldn't read the summary from pulse");
 }
 
 // Determine "no data yet" state — used to show SDK install instructions.
 const has_any_data = pulseSummaryHasData(summary);
 
+// The prior window, for KPI deltas. Best-effort: a failure just means no deltas.
+let previous: PulseSummary | null = null;
+if (!unreachable && has_any_data && active_tab === "overview") {
+	const r = await client.pulse.summary({ project_id: project.id, range: previous_window(range, Date.now()) });
+	if (r.ok) previous = r.value;
+}
+
 // Fetch tab-specific data only when needed and reachable.
 let errors_list: PulseErrorIssue[] = [];
-let errors_error: string | null = null;
 let logs_list: PulseEventRow[] = [];
-let logs_error: string | null = null;
 let latency_data: PulseLatencyResult | null = null;
-let latency_error: string | null = null;
-let subs_data: any[] = [];
-let subs_error: string | null = null;
+let subs_data: unknown[] = [];
+let tab_error: PulseReadError | null = null;
 
 if (!unreachable && active_tab === "errors") {
-	const r = await client.pulse.errors({ project_id: project.id, range: "7d", group_by_fingerprint: true });
+	const r = await client.pulse.errors({ project_id: project.id, range, group_by_fingerprint: true });
 	if (r.ok) errors_list = "issues" in r.value ? r.value.issues : [];
-	else errors_error = r.error?.message ?? "Failed to load errors";
+	else tab_error = read_error(r.error, "couldn't read errors from pulse");
 }
 if (!unreachable && active_tab === "logs") {
-	const r = await client.pulse.logs({ project_id: project.id, range: "24h" });
+	const r = await client.pulse.logs({ project_id: project.id, range });
 	if (r.ok) logs_list = r.value.logs;
-	else logs_error = r.error?.message ?? "Failed to load logs";
+	else tab_error = read_error(r.error, "couldn't read logs from pulse");
 }
 if (!unreachable && active_tab === "requests") {
-	const r = await client.pulse.latency({ project_id: project.id, range: "24h" });
+	const r = await client.pulse.latency({ project_id: project.id, range });
 	if (r.ok) latency_data = r.value;
-	else latency_error = r.error?.message ?? "Failed to load latency";
+	else tab_error = read_error(r.error, "couldn't read latency from pulse");
 }
 if (!unreachable && active_tab === "subscriptions") {
+	// Unparsed read: an empty 204 arrives as `ok(undefined)`.
 	const r = await client.pulse.subs.list({ project_id: project.id });
-	if (r.ok) subs_data = (r.value ?? []) as any[];
-	else subs_error = r.error?.message ?? "Failed to load subscriptions";
+	if (r.ok) subs_data = Array.isArray(r.value) ? r.value : [];
+	else tab_error = read_error(r.error, "couldn't read subscriptions from pulse");
 }
 
 // Empty-state SDK helper: look up an ingest key (only if no data yet AND on overview).
 // The pulse proxy returns the key rows as `unknown[]` — parse the one field used here.
 const IngestKeySchema = z.object({ id: z.string() });
 let ingest_key_id: string | null = null;
-let has_ingest_key = false;
-if (!unreachable && !has_any_data && active_tab === "overview") {
+if (!unreachable && !summary_error && !has_any_data && active_tab === "overview") {
 	const keys_result = await client.pulse.keys.list({ project_id: project.id });
 	if (keys_result.ok && Array.isArray(keys_result.value)) {
 		const keys = IngestKeySchema.array().catch([]).parse(keys_result.value);
-		if (keys.length > 0) {
-			has_ingest_key = true;
-			ingest_key_id = keys[0].id;
-		}
+		ingest_key_id = keys.at(0)?.id ?? null;
 	}
 }
 
 // Public ingest endpoint surfaced to users in the empty-state SDK snippet.
 // Override with PUBLIC_PULSE_INGEST_URL for self-hosted deployments.
 const pulse_ingest_url = import.meta.env.PUBLIC_PULSE_INGEST_URL ?? "https://pulse.devpad.tools";
+
+const error_count = summary && summary.errors > 0 ? summary.errors : undefined;
 ---
 
 <PageLayout title={`Pulse - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
 		<div class="stack">
-			<h5>project pulse</h5>
-			<nav aria-label="pulse tabs" data-testid="pulse-tabs">
-				{tabs.map(t => (
-					<a
-						href={`/project/${project_id}/pulse${t.name === "overview" ? "" : `?tab=${t.name}`}`}
-						class={active_tab === t.name ? "nav-link active" : "nav-link"}
-						aria-current={active_tab === t.name ? "page" : undefined}
-						data-tab={t.name}
-						data-testid={`pulse-tab-${t.name}`}
-					>
-						{t.label}
-					</a>
-				))}
-			</nav>
-			<br />
+			<PulseNav projectSlug={project_id} tab={active_tab} range={range} errorCount={error_count} />
 
 			{unreachable && (
-				<div class="stack stack-sm" data-testid="pulse-unreachable" style="padding: 1.5rem; border: 1px solid var(--border); border-radius: var(--radius, 4px);">
-					<h3 style="margin: 0;">analytics service offline</h3>
-					<p class="text-sm text-faint" style="margin: 0;">The pulse worker is unreachable right now. Try again later.</p>
+				<Banner tone="info" title="analytics offline" data-testid="pulse-unreachable">
+					the pulse worker is unreachable right now. try again later.
+				</Banner>
+			)}
+
+			{!unreachable && !summary_error && !has_any_data && active_tab === "overview" && (
+				<div data-testid="pulse-empty">
+					<PulseCreateIngestKey projectId={project.id} ingestUrl={pulse_ingest_url} existingKeyId={ingest_key_id} client:load />
 				</div>
 			)}
 
-			{!unreachable && !has_any_data && active_tab === "overview" && (
-				<div class="stack stack-sm" data-testid="pulse-empty" style="padding: 1.5rem; border: 1px dashed var(--border); border-radius: var(--radius, 4px);">
-					<h3 style="margin: 0;">no analytics data yet</h3>
-					<p class="text-sm text-faint" style="margin: 0;">Add the pulse SDK to start collecting events:</p>
-					<pre style="margin: 0; padding: 0.75rem; background: var(--code-bg); border-radius: var(--radius, 4px); font-size: 0.8rem; overflow: auto;"><code>{`import { createPulse } from "@f0rbit/pulse-client";
-
-const pulse = createPulse({
-  project_id: "${project.id}",
-  ingest_key: "<your-ingest-key>",
-  endpoint: "${pulse_ingest_url}",
-});
-
-pulse.event("signup", { plan: "pro" });`}</code></pre>
-					{has_ingest_key ? (
-						<p class="text-sm text-faint" style="margin: 0;">
-							This project already has an ingest key (<code>{ingest_key_id}</code>). Create another one below if you've lost it.
-						</p>
-					) : null}
-					<PulseCreateIngestKey projectId={project.id} client:load />
-				</div>
+			{!unreachable && active_tab === "overview" && (summary_error || has_any_data) && (
+				<PulseOverview summary={summary} previous={previous} range={range} error={summary_error} client:visible />
 			)}
-
-			{!unreachable && (active_tab !== "overview" || has_any_data) && (
-				<>
-					{active_tab === "overview" && (
-						<PulseOverview projectId={project.id} projectSlug={project_id} summary={summary} error={summary_error} client:visible />
-					)}
-					{active_tab === "errors" && (
-						<PulseErrors projectId={project.id} projectSlug={project_id} issues={errors_list} error={errors_error} client:visible />
-					)}
-					{active_tab === "logs" && (
-						<PulseLogs projectId={project.id} projectSlug={project_id} logs={logs_list} error={logs_error} client:visible />
-					)}
-					{active_tab === "requests" && (
-						<PulseRequests projectId={project.id} projectSlug={project_id} latency={latency_data} error={latency_error} client:visible />
-					)}
-					{active_tab === "subscriptions" && (
-						<PulseSubscriptions projectId={project.id} projectSlug={project_id} subscriptions={subs_data} error={subs_error} client:load />
-					)}
-				</>
+			{!unreachable && active_tab === "errors" && <PulseErrors issues={errors_list} error={tab_error} client:visible />}
+			{!unreachable && active_tab === "logs" && <PulseLogs logs={logs_list} error={tab_error} client:visible />}
+			{!unreachable && active_tab === "requests" && (
+				<PulseRequests latency={latency_data} range={range} error={tab_error} client:visible />
+			)}
+			{!unreachable && active_tab === "subscriptions" && (
+				<PulseSubscriptions projectId={project.id} subscriptions={subs_data} error={tab_error} client:load />
 			)}
 		</div>
 	</ProjectLayout>
