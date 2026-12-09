@@ -14,6 +14,8 @@ export const E2E_OUTLINE_PROJECT_ID = "e2e-outline-project" as const;
 export const E2E_TASK_PHASE = "task_e2e-outline-phase" as const;
 /** child of the phase — HIGH priority, claimed, IN_PROGRESS (advances to COMPLETED in interaction tests). */
 export const E2E_TASK_CHILD_1 = "task_e2e-outline-child-1" as const;
+/** child-1's description — the census `editor-fields` state reads it back out of the hydrated task editor. */
+export const E2E_TASK_CHILD_1_DESCRIPTION = "Rows render the title, rollup ring and edge chips." as const;
 /** child of the phase — LOW priority, UNSTARTED, blocked by the standalone leaf. */
 export const E2E_TASK_CHILD_2 = "task_e2e-outline-child-2" as const;
 /** standalone root-level leaf, blocks child-2 — exercises the rail's "blocked by" section. */

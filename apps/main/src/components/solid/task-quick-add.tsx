@@ -73,7 +73,13 @@ export function TaskQuickAdd({ project_id, user_id, onCreated }: Props) {
 				onChange={(e) => setPriority(e.target.value as "LOW" | "MEDIUM" | "HIGH")}
 				disabled={loading()}
 			>
-				<For each={PRIORITY_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
+				<For each={PRIORITY_OPTIONS}>
+					{(option) => (
+						<option value={option.value} selected={option.value === priority()}>
+							{option.label}
+						</option>
+					)}
+				</For>
 			</select>
 			<button
 				type="button"

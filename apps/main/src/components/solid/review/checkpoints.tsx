@@ -1,3 +1,4 @@
+import { bind_value } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PulseSummary } from "@devpad/api";
 import type { Document, Signoff, Task } from "@devpad/schema";
@@ -119,7 +120,7 @@ function PlanCheckpointCard(props: { task: Task }) {
 			<Show when={pending()} fallback={<p class="text-xs text-faint">No pending plan checkpoint request.</p>}>
 				<Textarea
 					placeholder="reason (optional)"
-					value={reason()}
+					ref={bind_value(reason)}
 					onInput={(e) => {
 						setReason(e.currentTarget.value);
 					}}
@@ -263,7 +264,7 @@ function TypesCheckpointCard(props: { task: Task }) {
 			<Show when={pending()} fallback={<p class="text-xs text-faint">No pending types checkpoint request.</p>}>
 				<Textarea
 					placeholder="reason (optional)"
-					value={reason()}
+					ref={bind_value(reason)}
 					onInput={(e) => {
 						setReason(e.currentTarget.value);
 					}}

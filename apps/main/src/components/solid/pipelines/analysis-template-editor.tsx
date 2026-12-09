@@ -1,3 +1,4 @@
+import { bind_value } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { PipelineAnalysisTemplate } from "@devpad/schema";
 import { try_catch } from "@f0rbit/corpus";
@@ -135,7 +136,7 @@ export default function AnalysisTemplateEditor(props: AnalysisTemplateEditorProp
 					>
 						<Textarea
 							class="font-mono"
-							value={thresholdDsl()}
+							ref={bind_value(thresholdDsl)}
 							error={thresholdError() !== null}
 							onInput={(e: InputEvent & { currentTarget: HTMLTextAreaElement }) =>
 								setThresholdDsl(e.currentTarget.value)

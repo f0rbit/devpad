@@ -28,7 +28,7 @@ import { E2E_CANVAS_PROJECT_ID } from "../e2e/fixtures/canvas-ids";
 import { E2E_CANVAS_P3_PROJECT_ID } from "../e2e/fixtures/canvas-p3-ids";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "../e2e/fixtures/canvas-staging";
 import { E2E_DENSITY_PROJECT_ID } from "../e2e/fixtures/density-ids";
-import { E2E_OUTLINE_PROJECT_ID, E2E_TASK_LEAF, E2E_TASK_MILESTONE } from "../e2e/fixtures/outline-ids";
+import { E2E_OUTLINE_PROJECT_ID, E2E_TASK_CHILD_1, E2E_TASK_MILESTONE } from "../e2e/fixtures/outline-ids";
 import {
 	E2E_EXTERNAL_PROJECT_ID,
 	E2E_PROJECT_ID,
@@ -229,7 +229,8 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 				only: [PROJECT_HOME],
 			}),
 		),
-		{ name: "todo", app: "main", tag: "task", params: { todo_id: E2E_TASK_LEAF } },
+		// child-1 carries a description and non-default progress/priority, so the editor's fields are checkable.
+		{ name: "todo", app: "main", tag: "task", params: { todo_id: E2E_TASK_CHILD_1 } },
 		{ name: "blog post", app: "blog", tag: "post", params: { slug: seeded.post.slug, uuid: seeded.post.uuid } },
 		{ name: "media", app: "media", params: {} },
 		{
