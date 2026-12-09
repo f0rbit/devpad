@@ -85,6 +85,8 @@ export const EXPECTED_STATUS: Readonly<Partial<Record<string, number>>> = {
 export type Context = {
 	name: string;
 	app: AppName;
+	/** Short label standing in for the param values in a census shot key (`run-awaiting`, `project-docs-outline`). */
+	tag?: string;
 	params: Record<string, string>;
 	/** Appended to every path this context fills (query-selected surfaces, e.g. `?profile=`). */
 	query?: string;
@@ -98,8 +100,8 @@ export type Context = {
 	forbid?: readonly string[];
 };
 
-const RUN_ROUTE = "/project/:project_id/pipeline/runs/:run_id";
-const PROJECT_HOME = "/project/:project_id";
+export const RUN_ROUTE = "/project/:project_id/pipeline/runs/:run_id";
+export const PROJECT_HOME = "/project/:project_id";
 const PIPELINE_TEMPLATES = ["/project/:project_id/pipeline", RUN_ROUTE];
 
 /** Variants rendered for a template on top of the bare path (query-selected surfaces). */
@@ -132,6 +134,16 @@ export type Seeded = {
 	post: { slug: string; uuid: string };
 };
 
+/** Census key tag per canvas fixture project. */
+const CANVAS_TAGS: Readonly<Record<string, string>> = {
+	[E2E_CANVAS_PROJECT_ID]: "canvas",
+	[E2E_CANVAS_P3_PROJECT_ID]: "canvas-p3",
+	[E2E_CANVAS_STAGING_PROJECT_ID]: "canvas-staging",
+	[E2E_DENSITY_PROJECT_ID]: "density",
+};
+
+export const canvas_context_name = (id: string): string => `canvas · ${id}`;
+
 export const contexts_for = (seeded: Seeded): Context[] => {
 	const slug_of = (id: string): string => seeded.project_slugs[id] ?? "";
 	const live_pipeline = { forbid: ["pipeline-degraded"] };
@@ -139,6 +151,7 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 		{
 			name: "outline",
 			app: "main",
+			tag: "outline",
 			params: {
 				project_id: slug_of(E2E_OUTLINE_PROJECT_ID),
 				milestone_id: E2E_TASK_MILESTONE,
@@ -148,6 +161,7 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 		{
 			name: "pipeline · awaiting approval",
 			app: "main",
+			tag: "awaiting",
 			params: { project_id: slug_of(E2E_PROJECT_ID), run_id: E2E_RUN_AWAITING },
 			require: { [RUN_ROUTE]: ["stage-gate-approve", "stage-gate-deny"] },
 			...live_pipeline,
@@ -155,6 +169,7 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 		{
 			name: "pipeline · completed",
 			app: "main",
+			tag: "completed",
 			params: { project_id: slug_of(E2E_PROJECT_ID), run_id: E2E_RUN_COMPLETED },
 			only: PIPELINE_TEMPLATES,
 			...live_pipeline,
@@ -162,6 +177,7 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 		{
 			name: "external · awaiting approval",
 			app: "main",
+			tag: "ext-awaiting",
 			params: { project_id: slug_of(E2E_EXTERNAL_PROJECT_ID), run_id: E2E_RUN_EXT_AWAITING },
 			require: { [RUN_ROUTE]: ["stage-gate-approve", "stage-gate-external-note"] },
 			...live_pipeline,
@@ -169,6 +185,7 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 		{
 			name: "external · unconfirmed",
 			app: "main",
+			tag: "ext-unconfirmed",
 			params: { project_id: slug_of(E2E_EXTERNAL_PROJECT_ID), run_id: E2E_RUN_EXT_UNCONFIRMED },
 			only: PIPELINE_TEMPLATES,
 			require: { [RUN_ROUTE]: ["run-unconfirmed"] },
@@ -177,23 +194,26 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 		{
 			name: "pipeline · no package",
 			app: "main",
+			tag: "nopkg",
 			params: { project_id: slug_of(E2E_PROJECT_NO_PKG) },
 			only: [PROJECT_HOME, "/project/:project_id/pipeline"],
 		},
 		...[E2E_CANVAS_PROJECT_ID, E2E_CANVAS_P3_PROJECT_ID, E2E_CANVAS_STAGING_PROJECT_ID, E2E_DENSITY_PROJECT_ID].map(
 			(id): Context => ({
-				name: `canvas · ${id}`,
+				name: canvas_context_name(id),
 				app: "main",
+				tag: CANVAS_TAGS[id],
 				params: { project_id: slug_of(id) },
 				only: [PROJECT_HOME],
 			}),
 		),
-		{ name: "todo", app: "main", params: { todo_id: E2E_TASK_LEAF } },
-		{ name: "blog post", app: "blog", params: { slug: seeded.post.slug, uuid: seeded.post.uuid } },
+		{ name: "todo", app: "main", tag: "task", params: { todo_id: E2E_TASK_LEAF } },
+		{ name: "blog post", app: "blog", tag: "post", params: { slug: seeded.post.slug, uuid: seeded.post.uuid } },
 		{ name: "media", app: "media", params: {} },
 		{
 			name: "media · synced profile",
 			app: "media",
+			tag: "profile",
 			params: {},
 			query: `?profile=${MEDIA_PROFILE_SLUG}`,
 			only: MEDIA_PROFILE_TEMPLATES,
@@ -209,7 +229,8 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 	];
 };
 
-export type Planned = { context: Context; path: string };
+/** `variant` is the `VARIANTS` suffix the path carries (`""` for the bare path). */
+export type Planned = { context: Context; path: string; variant: string };
 
 /** Every concrete URL path for a template, or the params nothing could fill. */
 export const plan = (template: RenderTemplate, contexts: readonly Context[]): Result<Planned[], string[]> => {
@@ -228,7 +249,7 @@ export const plan = (template: RenderTemplate, contexts: readonly Context[]): Re
 			const path = `${filled.value}${variant}${context.query ?? ""}`;
 			if (seen.has(path)) continue;
 			seen.add(path);
-			planned.push({ context, path });
+			planned.push({ context, path, variant });
 		}
 	}
 	if (planned.length > 0) return ok(planned);

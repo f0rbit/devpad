@@ -1,28 +1,37 @@
 /**
- * Screenshot census over the BUILT unified bundle (ui-system, task 0.1).
+ * Screenshot census over the BUILT unified bundle (ui-system, tasks 0.1 + 3.0).
  *
  * Boots and seeds exactly the render crawl's environment
  * (`tests/render/routes.ts`), resolves every crawled URL (following the same
  * `Astro.redirect` hops the crawl follows, never into `/api/*`), then drives
- * Playwright Chromium over each page × theme × viewport and writes
+ * Playwright Chromium over each page × theme × viewport — plus the
+ * interaction states in `states.ts` — and writes
  *
- *   .census/<stamp>/<app>__<route-slug>__<theme>[__mobile].png
+ *   .census/<stamp>/<app>__<route-slug>[__state-<name>]__<theme>[__mobile].png
  *   .census/<stamp>/census.json
+ *   .census/latest → <stamp>
+ *
+ * The shot key `<app>__<route-slug>` names the page by its static path
+ * segments plus its fixture context's tag (`main__run-awaiting`,
+ * `main__project-pipeline-awaiting`, `main__project-canvas-staging`).
  *
  * `--check` additionally asserts (exit 1 on any problem): no mobile page is
  * wider than the viewport (`scrollWidth > 391`) unless it is listed in
  * `overflow-allowlist.json`; no allowlist entry is stale; no
  * `island-error` / `render-error` testid; no console error; the crawl's
- * expected status. `--check` always shoots mobile in both themes.
+ * expected status; every state reached. `--check` always shoots mobile in both
+ * themes. State shots get every check except the overflow allowlist.
  *
  * Hermetic: bun's fetch is wrapped by the network guard, and the browser's
  * requests to anything but loopback / `*.localhost` / `*.invalid` are
- * aborted (and recorded).
+ * aborted (and recorded). Every shot gets a fresh browser context, so no
+ * cookie a page sets (the project home's `canvas_view`) leaks into another.
  *
- * Usage: `bun run census -- [--theme light|dark|both] [--mobile] [--check]`
- * (builds both bundles first; `census:run` / `census:check:run` skip the build).
+ * Usage: `bun run census -- [--theme light|dark|both] [--mobile] [--check]
+ *   [--only <glob,glob…>] [--crop]` (builds both bundles first; `census:run` /
+ * `census:check:run` skip the build).
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, normalize, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { err, ok, type Result } from "@f0rbit/corpus";
@@ -32,6 +41,7 @@ import {
 	type AppName,
 	APPS,
 	boot_render_env,
+	type Context,
 	contexts_for,
 	discover,
 	EXPECTED_STATUS,
@@ -45,6 +55,7 @@ import {
 import { dispose_runtime_cache, ROOT, type WorkerdHandle } from "../runtime/workerd";
 import { blocked_host, install_network_guard } from "../shared/network-guard";
 import { set_test_db } from "../shared/test-db";
+import { CENSUS_STATES, type CensusState, state_matches } from "./states";
 
 const RENDER_TIMEOUT_MS = 20_000;
 const NAVIGATION_TIMEOUT_MS = 30_000;
@@ -57,6 +68,10 @@ const DESKTOP_VIEWPORT = { width: 1280, height: 800 };
 const ERROR_TESTIDS = ["island-error", "render-error"] as const;
 const ALLOWLIST_PATH = join(import.meta.dir, "overflow-allowlist.json");
 const ASSETS_DIR = join(ROOT, "dist");
+const CENSUS_DIR = join(ROOT, ".census");
+const LATEST_LINK = join(CENSUS_DIR, "latest");
+/** A path prefix renamed in shot keys: the run detail page reads `run-<tag>`, not `project-pipeline-runs-<tag>`. */
+const SLUG_RENAMES: readonly (readonly [string, string])[] = [["project-pipeline-runs", "run"]];
 
 // ─── args ────────────────────────────────────────────────────────────
 
@@ -66,22 +81,38 @@ const args_schema = z.object({
 	theme: z.enum(["light", "dark", "both"]).default("light"),
 	mobile: z.boolean().default(false),
 	check: z.boolean().default(false),
+	crop: z.boolean().default(false),
+	only: z.string().min(1).optional(),
 });
 
-type CensusArgs = { themes: Theme[]; mobile: boolean; check: boolean };
+type CensusArgs = { themes: Theme[]; mobile: boolean; check: boolean; crop: boolean; only: string[] | null };
 
 const parse_args = (argv: string[]): Result<CensusArgs, string> => {
 	const raw = parseArgs({
 		args: argv,
-		options: { theme: { type: "string" }, mobile: { type: "boolean" }, check: { type: "boolean" } },
+		options: {
+			theme: { type: "string" },
+			mobile: { type: "boolean" },
+			check: { type: "boolean" },
+			crop: { type: "boolean" },
+			only: { type: "string" },
+		},
 		allowPositionals: false,
 		strict: false,
 	});
 	const parsed = args_schema.safeParse(raw.values);
 	if (!parsed.success) return err(`census: bad arguments — ${parsed.error.message}`);
-	const { theme, mobile, check } = parsed.data;
-	if (check) return ok({ themes: ["light", "dark"], mobile: true, check });
-	return ok({ themes: theme === "both" ? ["light", "dark"] : [theme], mobile, check });
+	const { theme, mobile, check, crop } = parsed.data;
+	const only =
+		parsed.data.only === undefined
+			? null
+			: parsed.data.only
+					.split(",")
+					.map((glob) => glob.trim())
+					.filter((glob) => glob !== "");
+	if (only?.length === 0) return err("census: --only needs at least one glob");
+	if (check) return ok({ themes: ["light", "dark"], mobile: true, check, crop, only });
+	return ok({ themes: theme === "both" ? ["light", "dark"] : [theme], mobile, check, crop, only });
 };
 
 // ─── targets: the crawl's URLs, redirects resolved ───────────────────
@@ -90,12 +121,16 @@ type Target = {
 	app: AppName;
 	template: string;
 	context: string;
+	/** The `VARIANTS` suffix of the planned path (`""` = bare). */
+	variant: string;
 	/** The crawl's planned path (pre-redirect). */
 	path: string;
 	/** The page actually shot (after same-origin `Astro.redirect` hops). */
 	url: string;
 	/** `<app>:<pathname+search>` of `url` — the allowlist key. */
 	key: string;
+	/** `<app>__<route-slug>` — the shot key (file-name prefix, `--only` subject). */
+	shot_key: string;
 	expected_status: number;
 };
 
@@ -104,6 +139,42 @@ type Skipped = { app: AppName; template: string; path: string; reason: string };
 const key_of = (app: AppName, url: string): string => {
 	const parsed = new URL(url);
 	return `${app}:${parsed.pathname}${parsed.search}`;
+};
+
+const slug_part = (part: string): string =>
+	part
+		.replace(/[^a-zA-Z0-9]+/g, "-")
+		.replace(/^-+|-+$/g, "")
+		.toLowerCase();
+
+/**
+ * Static path segments, then the context's tag when a param value (path
+ * segment or context query) was dropped, then any other query value:
+ * `/project/<slug>/pipeline/runs/<id>` under "awaiting" → `run-awaiting`.
+ */
+const slug_for = (url: string, context: Context): Result<string, string> => {
+	const parsed = new URL(url);
+	const values = new Set(Object.values(context.params));
+	const segments = parsed.pathname
+		.split("/")
+		.filter((segment) => segment !== "")
+		.map(decodeURIComponent);
+	const kept = segments.filter((segment) => !values.has(segment));
+	const context_query = new URLSearchParams(context.query ?? "");
+	const from_context = (name: string, value: string): boolean => context_query.get(name) === value;
+	const extra = [...parsed.searchParams]
+		.filter(([name, value]) => !from_context(name, value))
+		.map(([, value]) => value);
+	const parametrized =
+		kept.length !== segments.length || [...parsed.searchParams].some(([name, value]) => from_context(name, value));
+	if (parametrized && context.tag === undefined) return err(`context "${context.name}" fills params but has no tag`);
+	const path = SLUG_RENAMES.reduce(
+		(current, [from, to]) =>
+			current === from || current.startsWith(`${from}-`) ? `${to}${current.slice(from.length)}` : current,
+		slug_part(kept.join("-")),
+	);
+	const parts = [path === "" ? "index" : path, ...(parametrized ? [context.tag ?? ""] : []), ...extra];
+	return ok(parts.map(slug_part).join("-"));
 };
 
 /** Follow the crawl's redirect rule: same-origin page targets only; an `/api/*` target is not a page (logout drops the session). */
@@ -125,12 +196,13 @@ const resolve_url = async (origin: string, path: string): Promise<Result<string,
 
 const collect_targets = async (
 	main: WorkerdHandle,
-	contexts: ReturnType<typeof contexts_for>,
+	contexts: readonly Context[],
 ): Promise<Result<{ targets: Target[]; skipped: Skipped[] }, string[]>> => {
 	const targets: Target[] = [];
 	const skipped: Skipped[] = [];
 	const failures: string[] = [];
 	const seen = new Set<string>();
+	const shot_keys = new Map<string, string>();
 	for (const app of APPS) {
 		const templates = discover(app);
 		if (!templates.ok) {
@@ -158,20 +230,77 @@ const collect_targets = async (
 				const key = key_of(app, resolved.value);
 				if (seen.has(key)) continue;
 				seen.add(key);
+				const slug = slug_for(resolved.value, entry.context);
+				if (!slug.ok) {
+					failures.push(`${app}:${entry.path}: ${slug.error}`);
+					continue;
+				}
+				const shot_key = `${app}__${slug.value}`;
+				const clash = shot_keys.get(shot_key);
+				if (clash !== undefined) failures.push(`shot key "${shot_key}" names both ${clash} and ${key}`);
+				shot_keys.set(shot_key, key);
 				const redirected = resolved.value !== `${origin}${entry.path}`;
 				targets.push({
 					app,
 					template: template.template,
 					context: entry.context.name,
+					variant: entry.variant,
 					path: entry.path,
 					url: resolved.value,
 					key,
+					shot_key,
 					expected_status: redirected ? 200 : (EXPECTED_STATUS[`${app}:${template.template}`] ?? 200),
 				});
 			}
 		}
 	}
 	return failures.length > 0 ? err(failures) : ok({ targets, skipped });
+};
+
+// ─── shot plan: pages + states, narrowed by --only ───────────────────
+
+type Planned = {
+	target: Target;
+	state: CensusState | null;
+	/** The URL navigated to (the target's, plus the state's query). */
+	url: string;
+	shot_key: string;
+};
+
+const with_query = (url: string, query: Readonly<Record<string, string>> | undefined): string => {
+	if (query === undefined) return url;
+	const parsed = new URL(url);
+	for (const [name, value] of Object.entries(query)) parsed.searchParams.set(name, value);
+	return parsed.href;
+};
+
+const plan_shots = (targets: readonly Target[]): Result<Planned[], string[]> => {
+	const planned: Planned[] = targets.map((target) => ({
+		target,
+		state: null,
+		url: target.url,
+		shot_key: target.shot_key,
+	}));
+	const failures: string[] = [];
+	for (const state of CENSUS_STATES) {
+		const bases = targets.filter((target) => state_matches(state.on, target));
+		if (bases.length === 0) failures.push(`state "${state.name}": no crawled page matches ${JSON.stringify(state.on)}`);
+		for (const target of bases)
+			planned.push({
+				target,
+				state,
+				url: with_query(target.url, state.query),
+				shot_key: `${target.shot_key}__state-${state.name}`,
+			});
+	}
+	return failures.length > 0 ? err(failures) : ok(planned);
+};
+
+/** A page matches when its own key or (for a state) its base page's key matches a glob. */
+const select_shots = (planned: readonly Planned[], globs: readonly string[]): Planned[] => {
+	const compiled = globs.map((glob) => new Bun.Glob(glob));
+	const matches = (key: string): boolean => compiled.some((glob) => glob.match(key));
+	return planned.filter((entry) => matches(entry.shot_key) || (entry.state !== null && matches(entry.target.shot_key)));
 };
 
 // ─── shooting ────────────────────────────────────────────────────────
@@ -193,12 +322,22 @@ const asset_file = (url: string): string | null => {
 	return existsSync(file) && statSync(file).isFile() ? file : null;
 };
 
+/**
+ * The element that pushes a mobile page past the viewport: the rightmost one
+ * overflowing its own parent outside any clipping scroller, else simply the
+ * rightmost element past the device width.
+ */
+type OverflowCulprit = { selector: string; right: number };
+
 type Shot = {
 	app: AppName;
 	template: string;
 	context: string;
 	url: string;
 	key: string;
+	shot_key: string;
+	/** The interaction state (`states.ts`), or null for the page as loaded. */
+	state: string | null;
 	theme: Theme;
 	mobile: boolean;
 	file: string;
@@ -206,6 +345,7 @@ type Shot = {
 	expected_status: number;
 	scroll_width: number;
 	viewport_width: number;
+	overflow_culprit: OverflowCulprit | null;
 	console_errors: string[];
 	error_testids: string[];
 	blocked_requests: string[];
@@ -214,17 +354,8 @@ type Shot = {
 	failure: string | null;
 };
 
-const slug_of = (key: string): string => {
-	const path = key.slice(key.indexOf(":") + 1);
-	const slug = path
-		.replace(/[^a-zA-Z0-9]+/g, "-")
-		.replace(/^-+|-+$/g, "")
-		.toLowerCase();
-	return slug === "" ? "index" : slug;
-};
-
-const file_for = (target: Target, theme: Theme, mobile: boolean): string =>
-	`${target.app}__${slug_of(target.key)}__${theme}${mobile ? "__mobile" : ""}.png`;
+const file_for = (shot_key: string, theme: Theme, mobile: boolean): string =>
+	`${shot_key}__${theme}${mobile ? "__mobile" : ""}.png`;
 
 const describe_error = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -244,14 +375,65 @@ const new_context = async (browser: Browser, main: WorkerdHandle, mobile: boolea
 	return context;
 };
 
-const shoot = async (
-	context: BrowserContext,
-	target: Target,
-	theme: Theme,
-	mobile: boolean,
-	out_dir: string,
-): Promise<Shot> => {
-	const file = file_for(target, theme, mobile);
+/** Runs in the page. */
+const find_overflow_culprit = (limit: number): OverflowCulprit | null => {
+	// oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate serialises find_overflow_culprit alone, so its helpers must live inside it
+	const clipped = (element: Element): boolean => {
+		for (let parent = element.parentElement; parent !== null && parent !== document.body; parent = parent.parentElement)
+			if (getComputedStyle(parent).overflowX !== "visible") return true;
+		return false;
+	};
+	// oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate serialises find_overflow_culprit alone, so its helpers must live inside it
+	const describe = (element: Element): string => {
+		const testid = element.getAttribute("data-testid");
+		const classes = Array.from(element.classList)
+			.slice(0, 3)
+			.map((name) => `.${CSS.escape(name)}`);
+		return `${element.tagName.toLowerCase()}${element.id === "" ? "" : `#${CSS.escape(element.id)}`}${testid === null ? "" : `[data-testid="${testid}"]`}${classes.join("")}`;
+	};
+	const path_of = (element: Element): string => {
+		const parts: string[] = [];
+		for (
+			let node: Element | null = element;
+			node !== null && node !== document.body && parts.length < 4;
+			node = node.parentElement
+		)
+			parts.unshift(describe(node));
+		return parts.join(" > ");
+	};
+	let culprit: { element: Element; right: number } | null = null;
+	let widest: { element: Element; right: number } | null = null;
+	for (const element of Array.from(document.body.querySelectorAll("*"))) {
+		const rect = element.getBoundingClientRect();
+		const right = rect.right + window.scrollX;
+		if (rect.width === 0 || right <= limit) continue;
+		if (widest === null || right > widest.right) widest = { element, right };
+		if (clipped(element)) continue;
+		const parent_right = (element.parentElement?.getBoundingClientRect().right ?? 0) + window.scrollX;
+		if (right > parent_right + 0.5 && (culprit === null || right > culprit.right)) culprit = { element, right };
+	}
+	// Text spilling out of its element (an unwrapped `<pre>`) widens the page without any box crossing the edge.
+	const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+	const range = document.createRange();
+	for (let text = walker.nextNode(); text !== null; text = walker.nextNode()) {
+		const owner = text.parentElement;
+		if (owner === null || (text.textContent ?? "").trim() === "") continue;
+		range.selectNodeContents(text);
+		const right = range.getBoundingClientRect().right + window.scrollX;
+		if (right <= limit || getComputedStyle(owner).overflowX !== "visible" || clipped(owner)) continue;
+		const owner_right = owner.getBoundingClientRect().right + window.scrollX;
+		if (right > owner_right + 0.5 && (culprit === null || right > culprit.right)) culprit = { element: owner, right };
+	}
+	const pick = culprit ?? widest;
+	return pick === null ? null : { selector: path_of(pick.element), right: Math.round(pick.right) };
+};
+
+type ShootOptions = { theme: Theme; mobile: boolean; crop: boolean; out_dir: string };
+
+const shoot = async (context: BrowserContext, entry: Planned, options: ShootOptions): Promise<Shot> => {
+	const { target, state } = entry;
+	const { theme, mobile } = options;
+	const file = file_for(entry.shot_key, theme, mobile);
 	const page = await context.newPage();
 	const console_errors: string[] = [];
 	const blocked_requests: string[] = [];
@@ -277,12 +459,17 @@ const shoot = async (
 	});
 	await page.emulateMedia({ colorScheme: theme });
 
-	const base: Omit<Shot, "status" | "scroll_width" | "viewport_width" | "network_idle" | "failure"> = {
+	const base: Omit<
+		Shot,
+		"status" | "scroll_width" | "viewport_width" | "overflow_culprit" | "network_idle" | "failure"
+	> = {
 		app: target.app,
 		template: target.template,
 		context: target.context,
-		url: target.url,
+		url: entry.url,
 		key: target.key,
+		shot_key: entry.shot_key,
+		state: state?.name ?? null,
 		theme,
 		mobile,
 		file,
@@ -291,13 +478,24 @@ const shoot = async (
 		error_testids: [],
 		blocked_requests,
 	};
-	const response = await settle(page.goto(target.url, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS }));
+	const response = await settle(page.goto(entry.url, { waitUntil: "load", timeout: NAVIGATION_TIMEOUT_MS }));
 	if (!response.ok) {
 		await page.close();
-		return { ...base, status: null, scroll_width: 0, viewport_width: 0, network_idle: false, failure: response.error };
+		return {
+			...base,
+			status: null,
+			scroll_width: 0,
+			viewport_width: 0,
+			overflow_culprit: null,
+			network_idle: false,
+			failure: response.error,
+		};
 	}
 	// Islands hydrate and fetch after `load`; the built bundle has no HMR socket, so idle is reachable.
-	const idle = await settle(page.waitForLoadState("networkidle", { timeout: SETTLE_TIMEOUT_MS }));
+	let idle = await settle(page.waitForLoadState("networkidle", { timeout: SETTLE_TIMEOUT_MS }));
+	const acted = state?.act === undefined ? ok(undefined) : await settle(state.act(page));
+	if (state?.act !== undefined)
+		idle = await settle(page.waitForLoadState("networkidle", { timeout: SETTLE_TIMEOUT_MS }));
 	const measured = await page.evaluate(
 		(testids) => ({
 			scroll_width: document.documentElement.scrollWidth,
@@ -306,7 +504,14 @@ const shoot = async (
 		}),
 		[...ERROR_TESTIDS],
 	);
-	const shot = await settle(page.screenshot({ path: join(out_dir, file), fullPage: true }));
+	// The mobile layout viewport widens to the content (`innerWidth` then equals `scrollWidth`), so measure against the device width.
+	const overflow_culprit =
+		mobile && measured.scroll_width > MOBILE_MAX_SCROLL_WIDTH
+			? await page.evaluate(find_overflow_culprit, MOBILE_MAX_SCROLL_WIDTH)
+			: null;
+	const shot = await settle(
+		page.screenshot({ path: join(options.out_dir, file), fullPage: !(options.crop || state?.viewport === true) }),
+	);
 	const status = response.value?.status() ?? null;
 	// A resource failing to load is an error, except the two the census causes or expects:
 	// a request it aborted itself (hermetic) and the document answering its expected non-200 status.
@@ -316,14 +521,20 @@ const shoot = async (
 		console_errors.push(`${failed.text} (${failed.url})`);
 	}
 	await page.close();
+	const failure = !acted.ok
+		? `state "${state?.name ?? ""}" not reached: ${acted.error}`
+		: shot.ok
+			? null
+			: `screenshot failed: ${shot.error}`;
 	return {
 		...base,
 		status,
 		scroll_width: measured.scroll_width,
 		network_idle: idle.ok,
 		viewport_width: measured.viewport_width,
+		overflow_culprit,
 		error_testids: measured.error_testids,
-		failure: shot.ok ? null : `screenshot failed: ${shot.error}`,
+		failure,
 	};
 };
 
@@ -351,9 +562,15 @@ const read_allowlist = (): Result<Record<string, string>, string> => {
 	return parsed.success ? ok(parsed.data) : err(`overflow-allowlist.json: ${parsed.error.message}`);
 };
 
-const overflows = (shot: Shot): boolean => shot.mobile && shot.scroll_width > MOBILE_MAX_SCROLL_WIDTH;
+/** Page shots only: a state (an open modal, a zoomed canvas) is not a layout the allowlist describes. */
+const overflows = (shot: Shot): boolean =>
+	shot.state === null && shot.mobile && shot.scroll_width > MOBILE_MAX_SCROLL_WIDTH;
 
-const check_problems = (shots: readonly Shot[], allowlist: Readonly<Record<string, string>>): string[] => {
+const check_problems = (
+	shots: readonly Shot[],
+	allowlist: Readonly<Record<string, string>>,
+	full_run: boolean,
+): string[] => {
 	const problems: string[] = [];
 	for (const shot of shots) {
 		const label = `${shot.file} (${shot.url})`;
@@ -364,9 +581,11 @@ const check_problems = (shots: readonly Shot[], allowlist: Readonly<Record<strin
 		for (const message of shot.console_errors) problems.push(`${label}: console error — ${message}`);
 		if (overflows(shot) && !Object.hasOwn(allowlist, shot.key))
 			problems.push(
-				`${label}: mobile scrollWidth ${String(shot.scroll_width)} > ${String(MOBILE_MAX_SCROLL_WIDTH)} (not in overflow-allowlist.json as "${shot.key}")`,
+				`${label}: mobile scrollWidth ${String(shot.scroll_width)} > ${String(MOBILE_MAX_SCROLL_WIDTH)} (not in overflow-allowlist.json as "${shot.key}")${shot.overflow_culprit === null ? "" : ` — widest: ${shot.overflow_culprit.selector} (right ${String(shot.overflow_culprit.right)})`}`,
 			);
 	}
+	// Staleness is only knowable when every page was shot.
+	if (!full_run) return problems;
 	const overflowing = new Set(shots.filter(overflows).map((shot) => shot.key));
 	for (const key of Object.keys(allowlist))
 		if (!overflowing.has(key))
@@ -377,6 +596,12 @@ const check_problems = (shots: readonly Shot[], allowlist: Readonly<Record<strin
 // ─── main ────────────────────────────────────────────────────────────
 
 const stamp = (): string => new Date().toISOString().replace(/[:.]/g, "-");
+
+/** `.census/latest` → the newest run dir (relative, so the tree stays movable). */
+const point_latest = (run_name: string): void => {
+	rmSync(LATEST_LINK, { force: true });
+	symlinkSync(run_name, LATEST_LINK);
+};
 
 const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> => {
 	const started = performance.now();
@@ -397,26 +622,49 @@ const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> =
 	const { targets, skipped } = collected.value;
 	for (const skip of skipped)
 		process.stderr.write(`census: SKIP ${skip.app}:${skip.path} [${skip.template}] — ${skip.reason}\n`);
+	const all_shots = plan_shots(targets);
+	if (!all_shots.ok) {
+		process.stderr.write(`census: state planning failed\n${all_shots.error.map((line) => `  ${line}\n`).join("")}`);
+		return 1;
+	}
+	const selected = args.only === null ? all_shots.value : select_shots(all_shots.value, args.only);
+	if (args.only !== null) {
+		process.stderr.write(
+			`census: --only ${args.only.join(",")} matched ${String(selected.length)} key(s)${selected.map((entry) => `\n  ${entry.shot_key}`).join("")}\n`,
+		);
+		if (selected.length === 0) return 2;
+	}
 
-	const out_dir = join(ROOT, ".census", stamp());
+	const run_name = stamp();
+	const out_dir = join(CENSUS_DIR, run_name);
 	mkdirSync(out_dir, { recursive: true });
+	point_latest(run_name);
 	const variants = args.themes.flatMap((theme) =>
 		(args.mobile ? [false, true] : [false]).map((mobile) => ({ theme, mobile })),
 	);
+	const jobs = variants.flatMap((variant) =>
+		selected
+			.filter((entry) => !(variant.mobile && entry.state?.desktop_only === true))
+			.map((entry) => ({ entry, ...variant })),
+	);
 
 	const browser = await chromium.launch();
-	const shots: Shot[] = [];
-	for (const variant of variants) {
-		const context = await new_context(browser, env.main, variant.mobile);
-		shots.push(
-			...(await pool(targets, CONCURRENCY, (target) => shoot(context, target, variant.theme, variant.mobile, out_dir))),
-		);
+	const shots = await pool(jobs, CONCURRENCY, async (job) => {
+		const context = await new_context(browser, env.main, job.mobile);
+		const shot = await shoot(context, job.entry, {
+			theme: job.theme,
+			mobile: job.mobile,
+			crop: args.crop,
+			out_dir,
+		});
 		await context.close();
-	}
+		return shot;
+	});
 	await browser.close();
 
-	const problems = args.check ? check_problems(shots, allowlist.value) : [];
+	const problems = args.check ? check_problems(shots, allowlist.value, args.only === null) : [];
 	const overflowing = [...new Set(shots.filter(overflows).map((shot) => shot.key))];
+	const failed = shots.filter((shot) => shot.failure !== null);
 	writeFileSync(
 		join(out_dir, "census.json"),
 		`${JSON.stringify({ args, out_dir, targets: targets.length, skipped, overflowing, problems, shots }, null, "\t")}\n`,
@@ -427,12 +675,20 @@ const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> =
 		process.stderr.write(`census: ${app} — ${String(count)} URLs\n`);
 	}
 	const seconds = ((performance.now() - started) / 1000).toFixed(1);
+	const states = selected.filter((entry) => entry.state !== null).length;
 	process.stderr.write(
-		`census: ${String(shots.length)} shots (${String(targets.length)} URLs × ${String(variants.length)} variants) in ${seconds}s → ${out_dir}\n`,
+		`census: ${String(shots.length)} shots (${String(selected.length - states)} pages + ${String(states)} states × ${String(variants.length)} variants, desktop-only states skipped on mobile) in ${seconds}s\n`,
 	);
 	process.stderr.write(
 		`census: mobile overflow on ${String(overflowing.length)} URL(s)${overflowing.map((key) => `\n  ${key}`).join("")}\n`,
 	);
+	for (const shot of failed) process.stderr.write(`census: FAILED ${shot.file} — ${shot.failure ?? ""}\n`);
+	const code = summarise(args, problems);
+	process.stderr.write(`census: output → ${out_dir} (also .census/latest)\n`);
+	return code;
+};
+
+const summarise = (args: CensusArgs, problems: readonly string[]): number => {
 	if (!args.check) return 0;
 	if (problems.length === 0) {
 		process.stderr.write("census: check passed\n");
