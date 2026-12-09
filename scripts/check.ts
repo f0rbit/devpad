@@ -83,7 +83,8 @@ export const resolve_since = (now: Date, provided?: string): Result<string, Sinc
 
 /* ─── SSR page probes ────────────────────────────────────────────── */
 
-const NOT_FOUND_PATH = "/404";
+/** The error pages answer with the status they render, never 200. */
+const EXPECTED_PAGE_STATUS: Readonly<Partial<Record<string, number>>> = { "/404": 404, "/401": 401 };
 
 const page_probe = async (input: {
 	do_fetch: FetchFn;
@@ -108,7 +109,7 @@ const page_probe = async (input: {
 		if (!input.expected_redirect) return fail(label, `unexpected HTTP ${String(response.status)} redirect`);
 		return pass(label, "expected redirect");
 	}
-	const expected_status = input.path === NOT_FOUND_PATH ? 404 : 200;
+	const expected_status = EXPECTED_PAGE_STATUS[input.path] ?? 200;
 	if (response.status !== expected_status) return fail(label, `HTTP ${String(response.status)}`);
 	const body = await try_catch_async(
 		() => response.text(),
