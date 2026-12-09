@@ -1,4 +1,5 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
+import { Select } from "@f0rbit/ui";
 import type { TaskWithDetails } from "@devpad/schema";
 import Loader from "lucide-solid/icons/loader";
 import Plus from "lucide-solid/icons/plus";
@@ -55,32 +56,25 @@ export function TaskQuickAdd({ project_id, user_id, onCreated }: Props) {
 	};
 
 	return (
-		<div class="row" style={{ padding: "6px 0", "border-bottom": "1px solid var(--border)", "margin-bottom": "9px" }}>
+		<div class="row task-quick-add">
 			<input
 				type="text"
-				class="input"
-				style={{ flex: 1 }}
+				class="input task-quick-add-title"
 				placeholder="add task…"
 				value={title()}
 				onInput={(e) => setTitle(e.target.value)}
 				onKeyDown={handleKeyDown}
 				disabled={loading()}
 			/>
-			<select
-				class="select"
-				style={{ width: "auto", "min-width": "80px" }}
+			<Select
+				class="task-quick-add-priority"
+				aria-label="priority"
 				value={priority()}
 				onChange={(e) => setPriority(e.target.value as "LOW" | "MEDIUM" | "HIGH")}
 				disabled={loading()}
 			>
-				<For each={PRIORITY_OPTIONS}>
-					{(option) => (
-						<option value={option.value} selected={option.value === priority()}>
-							{option.label}
-						</option>
-					)}
-				</For>
-			</select>
+				<For each={PRIORITY_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
+			</Select>
 			<button
 				type="button"
 				class="btn btn-ghost btn-icon btn-sm"
@@ -89,12 +83,12 @@ export function TaskQuickAdd({ project_id, user_id, onCreated }: Props) {
 				}}
 				disabled={loading()}
 			>
-				<Show when={loading()} fallback={<Plus style={{ width: "1.1rem", height: "1.1rem" }} />}>
-					<Loader class="animate-spin" style={{ width: "1.1rem", height: "1.1rem" }} />
+				<Show when={loading()} fallback={<Plus class="task-quick-add-icon" />}>
+					<Loader class="animate-spin task-quick-add-icon" />
 				</Show>
 			</button>
 			<Show when={error()}>
-				<span style={{ color: "var(--error-fg)", "font-size": "smaller" }}>{error()}</span>
+				<span class="text-error text-xs">{error()}</span>
 			</Show>
 		</div>
 	);

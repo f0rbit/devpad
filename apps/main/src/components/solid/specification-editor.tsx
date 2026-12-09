@@ -1,5 +1,4 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
-import { bind_value } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import { Banner, Button, Section, Textarea } from "@f0rbit/ui";
 import Pencil from "lucide-solid/icons/pencil";
@@ -166,7 +165,7 @@ function SpecificationEditorContent(props: Props) {
 						</Show>
 						<Textarea
 							class="specification-editor-input"
-							ref={bind_value(markdown)}
+							value={markdown()}
 							rows={30}
 							onInput={(e) => setMarkdown(e.currentTarget.value)}
 						/>

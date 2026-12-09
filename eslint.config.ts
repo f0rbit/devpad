@@ -62,6 +62,18 @@ const NEVER_ANY_CAST_SELECTORS = [
 	},
 ];
 
+// Raw-field value selectors (ui-system 5.3). A `value=` on a raw `<textarea>`/`<select>` in a
+// hydrated Solid island renders as an attribute browsers ignore, and Solid skips the property
+// write while hydrating, so the field shows empty. @f0rbit/ui >= 0.2.4's Textarea/Select handle
+// it; use them. Same one-array rule: spread into the non-test block's `no-restricted-syntax`.
+const RAW_FIELD_VALUE_SELECTORS = [
+	{
+		selector: 'JSXOpeningElement[name.name=/^(textarea|select)$/] > JSXAttribute[name.name="value"]',
+		message:
+			"`value=` on a raw <textarea>/<select> is lost on hydration — use @f0rbit/ui's Textarea/Select, which keep a bound value through SSR + hydration.",
+	},
+];
+
 // Swallowed-error selectors (2.3b). Same rule as above: `no-restricted-syntax`
 // takes ONE options array per file, so the non-test block at the end of this
 // config spreads BOTH selector lists; test files only match the 2.3b block.
@@ -672,7 +684,12 @@ export default define_lint_config({
 			files: ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
 			ignores: TEST_GLOBS,
 			rules: {
-				"no-restricted-syntax": ["error", ...NEVER_ANY_CAST_SELECTORS, ...SWALLOWED_CATCH_SELECTORS],
+				"no-restricted-syntax": [
+					"error",
+					...NEVER_ANY_CAST_SELECTORS,
+					...SWALLOWED_CATCH_SELECTORS,
+					...RAW_FIELD_VALUE_SELECTORS,
+				],
 			},
 		},
 	],

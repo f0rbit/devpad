@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { height_excess, is_run_dir, latest_link_for, runs_to_prune, too_tall } from "./runs";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import {
+	height_excess,
+	is_run_dir,
+	latest_link_for,
+	MOBILE_MAX_SCROLL_WIDTH,
+	overflow_problem,
+	overflows,
+	runs_to_prune,
+	too_tall,
+} from "./runs";
 
 const run = (minute: number): string => `2026-12-09T08-${String(minute).padStart(2, "0")}-00-000Z`;
 
@@ -55,5 +66,30 @@ describe("height_excess", () => {
 	test("the limit is exclusive", () => {
 		expect(too_tall(400)).toBe(false);
 		expect(too_tall(401)).toBe(true);
+	});
+});
+
+describe("overflow check (no allowlist)", () => {
+	const page = { state: null, mobile: true, scroll_width: 392, overflow_culprit: { selector: "pre", right: 520 } };
+
+	test("any mobile page wider than 391px fails, naming the culprit", () => {
+		expect(overflows(page)).toBe(true);
+		expect(overflow_problem(page, "main__docs__light__mobile.png (/docs)")).toBe(
+			"main__docs__light__mobile.png (/docs): mobile scrollWidth 392 > 391 — widest: pre (right 520)",
+		);
+	});
+
+	test("391px fits; desktop shots and state shots are exempt", () => {
+		expect(overflow_problem({ ...page, scroll_width: MOBILE_MAX_SCROLL_WIDTH }, "x")).toBeNull();
+		expect(overflow_problem({ ...page, mobile: false }, "x")).toBeNull();
+		expect(overflow_problem({ ...page, state: "rollback-modal" }, "x")).toBeNull();
+	});
+
+	test("an overflow with no culprit still fails", () => {
+		expect(overflow_problem({ ...page, overflow_culprit: null }, "x")).toBe("x: mobile scrollWidth 392 > 391");
+	});
+
+	test("the allowlist file is gone", () => {
+		expect(existsSync(join(import.meta.dir, "overflow-allowlist.json"))).toBe(false);
 	});
 });

@@ -57,20 +57,20 @@ const isOverdue = goal.target_time && new Date(goal.target_time) < new Date() &&
 
 		<div class="card">
 			<div class="card-header">
-				<div class="row" style="gap: 0.75rem; align-items: center;">
+				<div class="row goal-title-row">
 					<h3 class="card-title">{goal.name}</h3>
 					<AiProvenance client:load created_by={goal.created_by} modified_by={goal.modified_by} />
 					{goal.finished_at && <span class="badge badge-success">completed</span>}
 					{!goal.finished_at && isOverdue && <span class="badge badge-error">overdue</span>}
 				</div>
 				{targetDate && (
-					<div class="row text-sm text-muted" style="gap: 0.25rem; margin-top: 0.25rem;">
+					<div class="row text-sm text-muted goal-target">
 						<span class={isOverdue ? "overdue-text" : ""}>Target: {targetDate}</span>
 					</div>
 				)}
 			</div>
 			<div class="card-content">
-				<div class="row" style="gap: 1.5rem;">
+				<div class="row goal-stats">
 					<div class="stat">
 						<span class="stat-value">{progressPercentage}%</span>
 						<span class="stat-label">complete</span>
@@ -90,12 +90,12 @@ const isOverdue = goal.target_time && new Date(goal.target_time) < new Date() &&
 					<div class="progress-fill" style={`width: ${progressPercentage}%`}></div>
 				</div>
 				{goal.description && (
-					<p class="text-sm text-muted" style="margin: 0;">{goal.description}</p>
+					<p class="text-sm text-muted goal-description">{goal.description}</p>
 				)}
 			</div>
 		</div>
 
-		<div style="margin-top: 1.5rem;">
+		<div class="goal-tasks">
 			{totalTasks > 0 ? (
 				<TaskSorter
 					client:load
@@ -145,6 +145,22 @@ const isOverdue = goal.target_time && new Date(goal.target_time) < new Date() &&
 		height: 100%;
 		background: var(--accent);
 		transition: width 0.3s ease;
+	}
+	.goal-title-row {
+		gap: 0.75rem;
+	}
+	.goal-target {
+		gap: 0.25rem;
+		margin-top: 0.25rem;
+	}
+	.goal-stats {
+		gap: 1.5rem;
+	}
+	.goal-description {
+		margin: 0;
+	}
+	.goal-tasks {
+		margin-top: 1.5rem;
 	}
 	.overdue-text {
 		color: var(--error-fg);

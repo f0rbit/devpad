@@ -15,8 +15,6 @@ export type { AppId, DevpadHeaderProps } from "./devpad-header";
 export { DevpadHeader } from "./devpad-header";
 export { DevpadLogo } from "./devpad-logo";
 export { EditorShell, type EditorField, type EditorShellProps, type EditorTab } from "./editor-shell";
-export { ErrorState, type ErrorStateProps } from "./error-state";
-export { bind_value } from "./field-value";
 export {
 	AsyncState,
 	ErrorDisplay,

@@ -75,16 +75,11 @@ const CategoryForm: Component<CategoryFormProps> = (props) => {
 					<FormField label="parent" id="category-parent">
 						<Select
 							id="category-parent"
+							value={parent()}
 							disabled={formState.submitting()}
 							onChange={(e) => setParent(e.currentTarget.value)}
 						>
-							<For each={parents()}>
-								{(option) => (
-									<option value={option} selected={parent() === option}>
-										{option}
-									</option>
-								)}
-							</For>
+							<For each={parents()}>{(option) => <option value={option}>{option}</option>}</For>
 						</Select>
 					</FormField>
 				</div>

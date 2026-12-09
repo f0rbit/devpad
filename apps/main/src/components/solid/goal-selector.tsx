@@ -124,21 +124,13 @@ export function GoalSelector({ project_id, goal_id, onChange, disabled = false }
 						handleSelectionChange(e.currentTarget.value);
 					}}
 				>
-					<option value="" selected={selected() === ""}>
-						{!project_id ? "pick a project first" : "no goal"}
-					</option>
+					<option value="">{!project_id ? "pick a project first" : "no goal"}</option>
 
 					<Show when={project_id && milestones().length > 0}>
 						<For each={milestones()}>
 							{(milestone) => (
 								<optgroup label={milestone.name}>
-									<For each={milestone.goals}>
-										{(goal) => (
-											<option value={goal.id} selected={goal.id === selected()}>
-												{goal.name}
-											</option>
-										)}
-									</For>
+									<For each={milestone.goals}>{(goal) => <option value={goal.id}>{goal.name}</option>}</For>
 								</optgroup>
 							)}
 						</For>

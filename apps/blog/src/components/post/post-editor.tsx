@@ -3,7 +3,7 @@ import { EditorShell, type EditorField, type EditorTab } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import { Banner, Button, ChipInput, Input, Select, Textarea } from "@f0rbit/ui";
 import type { Component } from "solid-js";
-import { createSignal, For, onMount, Show, untrack } from "solid-js";
+import { createSignal, For, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { unwrap } from "../../lib/client";
 import { date } from "../../lib/date-utils";
@@ -97,15 +97,6 @@ const updatePost = async (uuid: string, previous_slug: string, data: PostFormDat
 	if (post.slug !== previous_slug) window.location.href = `/posts/${post.slug}`;
 };
 
-/**
- * Solid skips property writes while hydrating and SSR renders `value` as an attribute,
- * which a <textarea> ignores — so an SSR'd body would hydrate empty (and save empty).
- * Write the value directly once the node exists.
- */
-const hydrateValue = (value: () => string) => (el: HTMLTextAreaElement) => {
-	el.value = untrack(value);
-};
-
 const PostEditorContent: Component<PostEditorProps> = (props) => {
 	const [title, setTitle] = createSignal(props.post?.title ?? "");
 	const [slug, setSlug] = createSignal(props.post?.slug ?? "");
@@ -192,16 +183,10 @@ const PostEditorContent: Component<PostEditorProps> = (props) => {
 			label: "category",
 			id: "post-category",
 			control: (
-				<Select id="post-category" onChange={(e) => setCategory(e.currentTarget.value)}>
-					<option value="root" selected={category() === "root"}>
-						root
-					</option>
+				<Select id="post-category" value={category()} onChange={(e) => setCategory(e.currentTarget.value)}>
+					<option value="root">root</option>
 					<For each={otherCategories()}>
-						{(c) => (
-							<option value={c.name} selected={category() === c.name}>
-								{c.parent ? `${c.parent}/${c.name}` : c.name}
-							</option>
-						)}
+						{(c) => <option value={c.name}>{c.parent ? `${c.parent}/${c.name}` : c.name}</option>}
 					</For>
 				</Select>
 			),
@@ -212,18 +197,13 @@ const PostEditorContent: Component<PostEditorProps> = (props) => {
 			control: (
 				<Select
 					id="post-format"
+					value={format()}
 					onChange={(e) => {
 						const next = FORMATS.find((f) => f.value === e.currentTarget.value);
 						if (next) setFormat(next.value);
 					}}
 				>
-					<For each={FORMATS}>
-						{(f) => (
-							<option value={f.value} selected={format() === f.value}>
-								{f.label}
-							</option>
-						)}
-					</For>
+					<For each={FORMATS}>{(f) => <option value={f.value}>{f.label}</option>}</For>
 				</Select>
 			),
 		},
@@ -281,7 +261,6 @@ const PostEditorContent: Component<PostEditorProps> = (props) => {
 			label: "write",
 			content: (
 				<Textarea
-					ref={hydrateValue(content)}
 					class="post-editor-body"
 					aria-label="post content"
 					placeholder="write your content…"

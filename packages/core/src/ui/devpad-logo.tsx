@@ -3,7 +3,7 @@ export function DevpadLogo({ size = 24 }: { size?: number }) {
 		<div style={{ width: `${String(size)}px`, height: `${String(size)}px` }}>
 			<svg
 				xmlns="http://www.w3.org/2000/svg"
-				style="width: 100%; height: 100%"
+				class="devpad-logo-svg"
 				viewBox="0 0 24 24"
 				fill="none"
 				stroke="currentColor"

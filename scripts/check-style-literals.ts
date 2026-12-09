@@ -28,21 +28,28 @@
  *     CSS or as a camelCase JS style key). `transparent`/`currentColor` are
  *     not palette colours and never count.
  *
- * Ratchet: literal findings are keyed `file:literal` with an occurrence count;
- * per-file `style=` attribute counts (`.tsx`/`.astro`) are keyed by file. Every
- * count may only go DOWN: a count above its baseline (or a key with no baseline)
- * fails; a count below its baseline fails with "lower the baseline to N".
+ * Colour literals are ZERO-TOLERANCE (ui-system phase 5): any literal fails,
+ * keyed `file:literal` with an occurrence count. There is no literal baseline.
  *
- * `--seed` rewrites the baseline from the current tree. It exists for phase
- * bootstrap ONLY — never use it to absorb a new violation.
+ * Inline `style=` attributes (`.tsx`/`.astro`) stay a blocking per-file
+ * CEILING in `check-style-literals.baseline.json`: only dynamic, data-driven
+ * styles belong there (canvas positions/transforms, data-driven tag colours,
+ * proportional bar widths), each entry carrying a `why`. A count above its
+ * ceiling (or a file with no entry) fails; a count below it fails with "lower
+ * the ceiling to N"; an entry with an empty `why` fails. Static layout belongs
+ * in a class.
+ *
+ * `--seed` rewrites the ceiling to the current counts, keeping existing `why`
+ * strings (a new entry gets an empty `why`, which then fails until justified).
+ * Never use it to absorb a new static style.
  */
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import {
 	balanced_end,
 	compare_counts,
 	type CountDelta,
-	count_map_schema,
 	kind_of,
 	mask,
 	read_json,
@@ -87,11 +94,9 @@ const COLOR_MIX_RE = /\bcolor-mix\(/gi;
 const DECL_RE = /["']?([a-zA-Z-]+)["']?\s*:\s*([^;{}\n]+)/g;
 const STYLE_ATTR_RE = /(?<![\w-])style\s*=/g;
 
-const baseline_schema = z.object({
-	literals: count_map_schema,
-	style_attrs: count_map_schema,
-});
-export type LiteralBaseline = z.infer<typeof baseline_schema>;
+const ceiling_entry_schema = z.object({ count: z.number().int().positive(), why: z.string() });
+const baseline_schema = z.object({ style_attrs: z.record(z.string(), ceiling_entry_schema) });
+export type StyleCeiling = z.infer<typeof baseline_schema>;
 
 const normalise = (literal: string): string => literal.replace(/\s+/g, " ").toLowerCase();
 
@@ -162,7 +167,9 @@ export const style_attr_count = (file: SourceFile): number => {
 	return [...strip_comments(file.content, kind).matchAll(STYLE_ATTR_RE)].length;
 };
 
-export const literal_findings = (files: readonly SourceFile[]): LiteralBaseline => {
+export type LiteralFindings = { literals: Record<string, number>; style_attrs: Record<string, number> };
+
+export const literal_findings = (files: readonly SourceFile[]): LiteralFindings => {
 	const style_attrs: Record<string, number> = {};
 	for (const file of files) {
 		const count = style_attr_count(file);
@@ -175,58 +182,70 @@ export const literal_findings = (files: readonly SourceFile[]): LiteralBaseline 
 };
 
 export type LiteralReport = {
-	literals: { increased: CountDelta[]; decreased: CountDelta[] };
+	literals: CountDelta[];
 	style_attrs: { increased: CountDelta[]; decreased: CountDelta[] };
+	unjustified: string[];
 };
 
-export const check_style_literals = (files: readonly SourceFile[], baseline: LiteralBaseline): LiteralReport => {
+const ceiling_counts = (ceiling: StyleCeiling): Record<string, number> =>
+	Object.fromEntries(Object.entries(ceiling.style_attrs).map(([key, entry]) => [key, entry.count]));
+
+export const check_style_literals = (files: readonly SourceFile[], ceiling: StyleCeiling): LiteralReport => {
 	const found = literal_findings(files);
 	return {
-		literals: compare_counts(found.literals, baseline.literals),
-		style_attrs: compare_counts(found.style_attrs, baseline.style_attrs),
+		literals: compare_counts(found.literals, {}).increased,
+		style_attrs: compare_counts(found.style_attrs, ceiling_counts(ceiling)),
+		unjustified: Object.entries(ceiling.style_attrs)
+			.filter(([, entry]) => entry.why.trim() === "")
+			.map(([key]) => key)
+			.toSorted(),
 	};
 };
 
 export const report_failures = (report: LiteralReport): string[] => [
-	...report.literals.increased.map((delta) =>
-		delta.baseline === 0
-			? `  NEW colour literal ${delta.key} (x${String(delta.found)}) — use a token`
-			: `  MORE colour literal ${delta.key}: ${String(delta.found)} > baseline ${String(delta.baseline)} — use a token`,
-	),
-	...report.literals.decreased.map((delta) =>
-		delta.found === 0
-			? `  STALE baseline entry ${delta.key} no longer occurs — remove it`
-			: `  FEWER colour literal ${delta.key}: lower the baseline to ${String(delta.found)}`,
+	...report.literals.map(
+		(delta) => `  colour literal ${delta.key} (x${String(delta.found)}) — use a token (literals are zero-tolerance)`,
 	),
 	...report.style_attrs.increased.map(
 		(delta) =>
-			`  MORE style= in ${delta.key}: ${String(delta.found)} > baseline ${String(delta.baseline)} — use a class or component`,
+			`  MORE style= in ${delta.key}: ${String(delta.found)} > ceiling ${String(delta.baseline)} — use a class or component`,
 	),
 	...report.style_attrs.decreased.map((delta) =>
 		delta.found === 0
-			? `  STALE style= baseline for ${delta.key} — remove it`
-			: `  FEWER style= in ${delta.key}: lower the baseline to ${String(delta.found)}`,
+			? `  STALE style= ceiling for ${delta.key} — remove it`
+			: `  FEWER style= in ${delta.key}: lower the ceiling to ${String(delta.found)}`,
 	),
+	...report.unjustified.map((key) => `  style= ceiling for ${key} has no \`why\` — say why the style is dynamic`),
 ];
 
 const baseline_path = join(import.meta.dir, "check-style-literals.baseline.json");
 
+export const seed_ceiling = (found: LiteralFindings, previous: StyleCeiling | null): StyleCeiling => {
+	const reasons: Partial<StyleCeiling["style_attrs"]> = previous?.style_attrs ?? {};
+	return {
+		style_attrs: Object.fromEntries(
+			Object.entries(found.style_attrs).map(([key, count]) => [key, { count, why: reasons[key]?.why ?? "" }]),
+		),
+	};
+};
+
 const run = (): number => {
 	const files = read_ui_sources(repo_root, EXTS);
 	if (seeding()) {
-		const found = literal_findings(files);
-		write_json(baseline_path, found);
+		const previous = existsSync(baseline_path) ? read_json(baseline_path, baseline_schema) : null;
+		const ceiling = seed_ceiling(literal_findings(files), previous);
+		write_json(baseline_path, ceiling);
 		write(
-			`style-literal check: seeded ${String(Object.keys(found.literals).length)} literal key(s), ${String(Object.keys(found.style_attrs).length)} style= file(s) — phase bootstrap only`,
+			`style-literal check: seeded the style= ceiling for ${String(Object.keys(ceiling.style_attrs).length)} file(s) — justify every entry's \`why\``,
 		);
 		return 0;
 	}
 	const failures = report_failures(check_style_literals(files, read_json(baseline_path, baseline_schema)));
 	if (failures.length === 0) {
-		write(`style-literal check: ${String(files.length)} files, 0 new literals, no style= growth`);
+		write(`style-literal check: ${String(files.length)} files, 0 colour literals, style= within ceiling`);
 		return 0;
 	}
-	write("style-literal check failed (scripts/check-style-literals.baseline.json):");
+	write("style-literal check failed (style= ceiling: scripts/check-style-literals.baseline.json):");
 	for (const line of failures) write(line);
 	return 1;
 };

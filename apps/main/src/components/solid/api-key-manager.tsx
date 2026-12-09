@@ -194,13 +194,7 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 								value={newKeyScope()}
 								onChange={(e) => setNewKeyScope(e.currentTarget.value as ApiKeyScope)}
 							>
-								<For each={SCOPE_OPTIONS}>
-									{(opt) => (
-										<option value={opt.value} selected={opt.value === newKeyScope()}>
-											{opt.label}
-										</option>
-									)}
-								</For>
+								<For each={SCOPE_OPTIONS}>{(opt) => <option value={opt.value}>{opt.label}</option>}</For>
 							</Select>
 						</FormField>
 					</div>

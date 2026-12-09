@@ -12,7 +12,7 @@ const project_id = Astro.params.project_id!;
 
 <PageLayout title={`new milestone - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<h4 class="font-medium" style="margin: 0;">new milestone</h4>
+		<h4 class="font-medium form-page-title">new milestone</h4>
 		<section class="stack" id="milestone-form" data-project-id={project.id}>
 			<fieldset class="fieldset">
 				<legend class="fieldset-legend">milestone</legend>
@@ -39,7 +39,7 @@ const project_id = Astro.params.project_id!;
 				</div>
 			</fieldset>
 
-			<p id="error" class="form-field-error" style="display: none;"></p>
+			<p id="error" class="form-field-error" hidden></p>
 
 			<div class="row row-end form-actions">
 				<button type="button" id="cancel-milestone" class="btn btn-ghost">cancel</button>
@@ -54,7 +54,7 @@ const project_id = Astro.params.project_id!;
 
 	async function createMilestone() {
 		const errorEl = document.getElementById("error") as HTMLParagraphElement;
-		errorEl.style.display = "none";
+		errorEl.hidden = true;
 		errorEl.innerText = "";
 
 		const getValue = (id: string) => {
@@ -69,14 +69,14 @@ const project_id = Astro.params.project_id!;
 		
 		if (!name) {
 			errorEl.innerText = "Milestone name is required";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 			return;
 		}
 
 		const projectId = document.getElementById("milestone-form")?.dataset.projectId;
 		if (!projectId) {
 			errorEl.innerText = "Project ID not found";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 			return;
 		}
 
@@ -93,7 +93,7 @@ const project_id = Astro.params.project_id!;
 			if (!result.ok) {
 				console.error("Failed to create milestone:", result.error);
 				errorEl.innerText = result.error.message || "Failed to create milestone";
-				errorEl.style.display = "block";
+				errorEl.hidden = false;
 				return;
 			}
 
@@ -102,7 +102,7 @@ const project_id = Astro.params.project_id!;
 		} catch (error) {
 			console.error("Failed to create milestone:", error);
 			errorEl.innerText = "Failed to create milestone";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 		}
 	}
 

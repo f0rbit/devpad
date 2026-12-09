@@ -4,6 +4,7 @@ import {
 	literals_in,
 	literal_findings,
 	report_failures,
+	seed_ceiling,
 	style_attr_count,
 } from "./check-style-literals";
 
@@ -54,61 +55,67 @@ const a = "#abc"; const b = "#abcd"; const c = "#AABBCC"; const d = "#aabbccdd";
 	});
 });
 
-describe("check-style-literals ratchet", () => {
-	const base_file = file(
-		"apps/x/src/a.tsx",
-		`const C = { pass: "#6fcf97" }; <p style={{ width: "1px" }} /> <p style={{ width: "2px" }} />`,
-	);
-	const baseline = { literals: { "apps/x/src/a.tsx:#6fcf97": 1 }, style_attrs: { "apps/x/src/a.tsx": 2 } };
+describe("check-style-literals: zero-tolerance literals, style= ceiling", () => {
+	const base_file = file("apps/x/src/a.tsx", `<p style={{ width: "1px" }} /> <p style={{ width: "2px" }} />`);
+	const ceiling = { style_attrs: { "apps/x/src/a.tsx": { count: 2, why: "data-driven widths" } } };
 
-	test("the seeded baseline passes", () => {
-		expect(literal_findings([base_file])).toEqual(baseline);
-		expect(report_failures(check_style_literals([base_file], baseline))).toEqual([]);
+	test("a tree within its ceiling and with no literals passes", () => {
+		expect(literal_findings([base_file])).toEqual({ literals: {}, style_attrs: { "apps/x/src/a.tsx": 2 } });
+		expect(report_failures(check_style_literals([base_file], ceiling))).toEqual([]);
 	});
 
-	test("adding `color: #f00` to a tsx file fails", () => {
-		const edited = file(base_file.path, `${base_file.content}\n<span style={{ color: "#f00" }} />`);
-		const failures = report_failures(
-			check_style_literals([edited], { ...baseline, style_attrs: { "apps/x/src/a.tsx": 3 } }),
-		);
-		expect(failures).toEqual(["  NEW colour literal apps/x/src/a.tsx:#f00 (x1) — use a token"]);
-	});
-
-	test("a repeated literal above its baselined count fails", () => {
-		const edited = file(base_file.path, `${base_file.content}\nconst D = "#6fcf97";`);
-		expect(report_failures(check_style_literals([edited], baseline))).toEqual([
-			"  MORE colour literal apps/x/src/a.tsx:#6fcf97: 2 > baseline 1 — use a token",
+	test("any colour literal fails — there is no literal baseline", () => {
+		const edited = file(base_file.path, `${base_file.content}\nconst C = "#6fcf97"; const D = "#6fcf97";`);
+		expect(report_failures(check_style_literals([edited], ceiling))).toEqual([
+			"  colour literal apps/x/src/a.tsx:#6fcf97 (x2) — use a token (literals are zero-tolerance)",
 		]);
 	});
 
-	test("a literal that no longer occurs fails as stale", () => {
-		const edited = file(base_file.path, base_file.content.replace(`"#6fcf97"`, `"var(--success-fg)"`));
-		expect(report_failures(check_style_literals([edited], baseline))).toEqual([
-			"  STALE baseline entry apps/x/src/a.tsx:#6fcf97 no longer occurs — remove it",
+	test("a relative oklch(from var(--x) …) fails like any literal", () => {
+		const css = file("apps/x/src/a.css", ".code { background: oklch(from var(--border) 23% 0.017 h); }");
+		expect(report_failures(check_style_literals([base_file, css], ceiling))).toEqual([
+			"  colour literal apps/x/src/a.css:oklch(from var(--border) 23% 0.017 h) (x1) — use a token (literals are zero-tolerance)",
 		]);
 	});
 
-	test("a new style= fails; a lower style= count fails until the baseline is lowered", () => {
+	test("a new style= fails; a lower style= count fails until the ceiling is lowered", () => {
 		const more = file(base_file.path, `${base_file.content} <i style={{ top: 0 }} />`);
-		expect(report_failures(check_style_literals([more], baseline))).toEqual([
-			"  MORE style= in apps/x/src/a.tsx: 3 > baseline 2 — use a class or component",
+		expect(report_failures(check_style_literals([more], ceiling))).toEqual([
+			"  MORE style= in apps/x/src/a.tsx: 3 > ceiling 2 — use a class or component",
 		]);
 		const fewer = file(
 			base_file.path,
 			base_file.content.replace(`<p style={{ width: "2px" }} />`, `<p class="w-2" />`),
 		);
-		expect(report_failures(check_style_literals([fewer], baseline))).toEqual([
-			"  FEWER style= in apps/x/src/a.tsx: lower the baseline to 1",
+		expect(report_failures(check_style_literals([fewer], ceiling))).toEqual([
+			"  FEWER style= in apps/x/src/a.tsx: lower the ceiling to 1",
 		]);
-		expect(
-			report_failures(check_style_literals([fewer], { ...baseline, style_attrs: { "apps/x/src/a.tsx": 1 } })),
-		).toEqual([]);
 	});
 
-	test("style= in a file with no baseline fails", () => {
+	test("style= in a file with no ceiling entry fails; a stale entry fails", () => {
 		const other = file("apps/x/src/new.astro", `<div style="gap: 1rem"></div>`);
-		expect(report_failures(check_style_literals([base_file, other], baseline))).toEqual([
-			"  MORE style= in apps/x/src/new.astro: 1 > baseline 0 — use a class or component",
+		expect(report_failures(check_style_literals([base_file, other], ceiling))).toEqual([
+			"  MORE style= in apps/x/src/new.astro: 1 > ceiling 0 — use a class or component",
 		]);
+		expect(report_failures(check_style_literals([], ceiling))).toEqual([
+			"  STALE style= ceiling for apps/x/src/a.tsx — remove it",
+		]);
+	});
+
+	test("a ceiling entry without a why fails", () => {
+		const unjustified = { style_attrs: { "apps/x/src/a.tsx": { count: 2, why: " " } } };
+		expect(report_failures(check_style_literals([base_file], unjustified))).toEqual([
+			"  style= ceiling for apps/x/src/a.tsx has no `why` — say why the style is dynamic",
+		]);
+	});
+
+	test("--seed keeps existing reasons and leaves new entries unjustified", () => {
+		const found = { literals: {}, style_attrs: { "apps/x/src/a.tsx": 1, "apps/x/src/b.tsx": 3 } };
+		expect(seed_ceiling(found, ceiling)).toEqual({
+			style_attrs: {
+				"apps/x/src/a.tsx": { count: 1, why: "data-driven widths" },
+				"apps/x/src/b.tsx": { count: 3, why: "" },
+			},
+		});
 	});
 });

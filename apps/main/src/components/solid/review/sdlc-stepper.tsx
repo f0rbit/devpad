@@ -1,4 +1,3 @@
-import { bind_value } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { SdlcStage, Task } from "@devpad/schema";
 import { SDLC_STAGES } from "@devpad/schema/database";
@@ -186,9 +185,10 @@ export default function SdlcStepper(props: SdlcStepperProps) {
 					<Textarea
 						data-testid="sdlc-override-reason"
 						placeholder="reason for overriding (required)"
-						ref={bind_value(overrideReason, (el) => {
+						value={overrideReason()}
+						ref={(el) => {
 							overrideReasonRef = el;
-						})}
+						}}
 						onInput={(e) => {
 							setOverrideReason(e.currentTarget.value);
 						}}

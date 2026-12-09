@@ -190,9 +190,7 @@ function TaskSorterContent({
 				onChange={(e) => setSelectedOption(e.currentTarget.value as SortOption)}
 			>
 				{options.map((option) => (
-					<option value={option} selected={option === selectedOption()}>
-						{option}
-					</option>
+					<option value={option}>{option}</option>
 				))}
 			</Select>
 			{show_projects && (

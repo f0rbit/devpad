@@ -20,13 +20,11 @@
  * `main__project-pipeline-awaiting`, `main__project-canvas-staging`).
  *
  * `--check` additionally asserts (exit 1 on any problem): no mobile page is
- * wider than the viewport (`scrollWidth > 391`) unless it is listed in
- * `overflow-allowlist.json`; no allowlist entry is stale; no
+ * wider than the viewport (`scrollWidth > 391`) — there is no allowlist; no
  * `island-error` / `render-error` testid; no console error; the crawl's
  * expected status; every state reached; no document more than 400px taller
  * than its last visible element (`height_excess`). `--check` always shoots
- * mobile in both themes. State shots get every check except the overflow
- * allowlist.
+ * mobile in both themes. State shots get every check except the overflow one.
  *
  * Hermetic: bun's fetch is wrapped by the network guard, and the browser's
  * requests to anything but loopback / `*.localhost` / `*.invalid` are
@@ -41,7 +39,6 @@ import {
 	existsSync,
 	mkdirSync,
 	readdirSync,
-	readFileSync,
 	readlinkSync,
 	rmSync,
 	statSync,
@@ -71,7 +68,18 @@ import {
 import { dispose_runtime_cache, ROOT, type WorkerdHandle } from "../runtime/workerd";
 import { blocked_host, install_network_guard } from "../shared/network-guard";
 import { set_test_db } from "../shared/test-db";
-import { height_excess, HEIGHT_EXCESS_LIMIT_PX, LATEST_LINKS, latest_link_for, runs_to_prune, too_tall } from "./runs";
+import {
+	height_excess,
+	HEIGHT_EXCESS_LIMIT_PX,
+	LATEST_LINKS,
+	latest_link_for,
+	MOBILE_MAX_SCROLL_WIDTH,
+	type OverflowCulprit,
+	overflow_problem,
+	overflows,
+	runs_to_prune,
+	too_tall,
+} from "./runs";
 import { CENSUS_STATES, type CensusState, state_matches } from "./states";
 
 const RENDER_TIMEOUT_MS = 20_000;
@@ -79,11 +87,8 @@ const NAVIGATION_TIMEOUT_MS = 30_000;
 const SETTLE_TIMEOUT_MS = 5_000;
 const MAX_REDIRECT_HOPS = 3;
 const CONCURRENCY = 4;
-/** iPhone 12–15 CSS width + 1px of rounding slack. */
-const MOBILE_MAX_SCROLL_WIDTH = 391;
 const DESKTOP_VIEWPORT = { width: 1280, height: 800 };
 const ERROR_TESTIDS = ["island-error", "render-error"] as const;
-const ALLOWLIST_PATH = join(import.meta.dir, "overflow-allowlist.json");
 const ASSETS_DIR = join(ROOT, "dist");
 const CENSUS_DIR = join(ROOT, ".census");
 const DEFAULT_KEEP = 4;
@@ -153,7 +158,7 @@ type Target = {
 	path: string;
 	/** The page actually shot (after same-origin `Astro.redirect` hops). */
 	url: string;
-	/** `<app>:<pathname+search>` of `url` — the allowlist key. */
+	/** `<app>:<pathname+search>` of `url` — names the page in `census.json`. */
 	key: string;
 	/** `<app>__<route-slug>` — the shot key (file-name prefix, `--only` subject). */
 	shot_key: string;
@@ -353,8 +358,6 @@ const asset_file = (url: string): string | null => {
  * overflowing its own parent outside any clipping scroller, else simply the
  * rightmost element past the device width.
  */
-type OverflowCulprit = { selector: string; right: number };
-
 type Shot = {
 	app: AppName;
 	template: string;
@@ -639,23 +642,7 @@ const pool = async <T, R>(items: readonly T[], limit: number, task: (item: T) =>
 
 // ─── check ───────────────────────────────────────────────────────────
 
-/** `<app>:<pathname+search>` → why it overflows on mobile (reason is documentation, not logic). */
-const allowlist_schema = z.record(z.string(), z.string().min(1));
-
-const read_allowlist = (): Result<Record<string, string>, string> => {
-	const parsed = allowlist_schema.safeParse(JSON.parse(readFileSync(ALLOWLIST_PATH, "utf-8")));
-	return parsed.success ? ok(parsed.data) : err(`overflow-allowlist.json: ${parsed.error.message}`);
-};
-
-/** Page shots only: a state (an open modal, a zoomed canvas) is not a layout the allowlist describes. */
-const overflows = (shot: Shot): boolean =>
-	shot.state === null && shot.mobile && shot.scroll_width > MOBILE_MAX_SCROLL_WIDTH;
-
-const check_problems = (
-	shots: readonly Shot[],
-	allowlist: Readonly<Record<string, string>>,
-	full_run: boolean,
-): string[] => {
+const check_problems = (shots: readonly Shot[]): string[] => {
 	const problems: string[] = [];
 	for (const shot of shots) {
 		const label = `${shot.file} (${shot.url})`;
@@ -668,17 +655,9 @@ const check_problems = (
 			problems.push(
 				`${label}: document is ${String(shot.height_excess)}px taller than its last visible element (limit ${String(HEIGHT_EXCESS_LIMIT_PX)}px) — something invisible is stretching the page`,
 			);
-		if (overflows(shot) && !Object.hasOwn(allowlist, shot.key))
-			problems.push(
-				`${label}: mobile scrollWidth ${String(shot.scroll_width)} > ${String(MOBILE_MAX_SCROLL_WIDTH)} (not in overflow-allowlist.json as "${shot.key}")${shot.overflow_culprit === null ? "" : ` — widest: ${shot.overflow_culprit.selector} (right ${String(shot.overflow_culprit.right)})`}`,
-			);
+		const overflow = overflow_problem(shot, label);
+		if (overflow !== null) problems.push(overflow);
 	}
-	// Staleness is only knowable when every page was shot.
-	if (!full_run) return problems;
-	const overflowing = new Set(shots.filter(overflows).map((shot) => shot.key));
-	for (const key of Object.keys(allowlist))
-		if (!overflowing.has(key))
-			problems.push(`overflow-allowlist.json: stale entry "${key}" — no longer overflows on mobile (remove it)`);
 	return problems;
 };
 
@@ -708,12 +687,6 @@ const prune_runs = (keep: number): string[] => {
 
 const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> => {
 	const started = performance.now();
-	const allowlist = args.check ? read_allowlist() : ok({});
-	if (!allowlist.ok) {
-		process.stderr.write(`${allowlist.error}\n`);
-		return 1;
-	}
-
 	const env = await boot_render_env((handle) => {
 		booted.push(handle);
 	});
@@ -771,7 +744,7 @@ const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> =
 	});
 	await browser.close();
 
-	const problems = args.check ? check_problems(shots, allowlist.value, args.only === null) : [];
+	const problems = args.check ? check_problems(shots) : [];
 	const overflowing = [...new Set(shots.filter(overflows).map((shot) => shot.key))];
 	const too_tall_shots = shots.filter((shot) => too_tall(shot.height_excess)).map((shot) => shot.file);
 	const failed = shots.filter((shot) => shot.failure !== null);

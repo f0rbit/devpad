@@ -1,24 +1,28 @@
 {
-	"literals": {
-		"apps/main/src/main.css:oklch(from var(--border) 23% 0.017 h)": 1
-	},
 	"style_attrs": {
-		"apps/main/src/components/LinkedCode.astro": 1,
-		"apps/main/src/components/solid/canvas/canvas-node.tsx": 2,
-		"apps/main/src/components/solid/canvas/canvas-surface.tsx": 1,
-		"apps/main/src/components/solid/loading-indicator.tsx": 2,
-		"apps/main/src/components/solid/milestones-manager.tsx": 11,
-		"apps/main/src/components/solid/pipelines/pipeline-dashboard.tsx": 1,
-		"apps/main/src/components/solid/review/checkpoints.tsx": 2,
-		"apps/main/src/components/solid/tag-editor.tsx": 1,
-		"apps/main/src/components/solid/task-quick-add.tsx": 6,
-		"apps/main/src/components/solid/update-diff.tsx": 12,
-		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id].astro": 2,
-		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id]/goal/[goal_id].astro": 6,
-		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id]/goal/new.astro": 3,
-		"apps/main/src/pages/project/[project_id]/milestone/new.astro": 2,
-		"apps/main/src/pages/todo/index.astro": 17,
-		"packages/core/src/ui/devpad-logo.tsx": 2,
-		"packages/core/src/ui/island-boundary.tsx": 2
+		"apps/main/src/components/solid/canvas/canvas-node.tsx": {
+			"count": 2,
+			"why": "per-node world position and size from the dagre layout (left/top/width/height) plus culling (display), for the card and its detail overlay"
+		},
+		"apps/main/src/components/solid/canvas/canvas-surface.tsx": {
+			"count": 1,
+			"why": "the camera transform (translate/scale) and the --canvas-scale custom property, recomputed every frame"
+		},
+		"apps/main/src/components/solid/pipelines/pipeline-dashboard.tsx": {
+			"count": 1,
+			"why": "verdict bar segment width: flex-grow is the segment's run count"
+		},
+		"apps/main/src/components/solid/tag-editor.tsx": {
+			"count": 1,
+			"why": "data-driven tag colour: the user picks each tag's colour, and tag_style() sets --tag-bg/--tag-fg/--tag-border from the TAG_COLOURS palette"
+		},
+		"apps/main/src/pages/project/[project_id]/milestone/[milestone_id]/goal/[goal_id].astro": {
+			"count": 1,
+			"why": "goal progress bar fill width is the completion percentage"
+		},
+		"packages/core/src/ui/devpad-logo.tsx": {
+			"count": 1,
+			"why": "logo box width/height come from the size prop"
+		}
 	}
 }

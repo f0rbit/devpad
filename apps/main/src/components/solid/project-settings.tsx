@@ -301,13 +301,7 @@ function ProjectSettingsContent({
 								setFields("status", e.currentTarget.value as ProjectStatus);
 							}}
 						>
-							<For each={STATUS_OPTIONS}>
-								{(option) => (
-									<option value={option.value} selected={option.value === fields.status}>
-										{option.label}
-									</option>
-								)}
-							</For>
+							<For each={STATUS_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
 						</Select>
 					</FormField>
 					<FormField label="visibility" id="visibility">
@@ -318,13 +312,7 @@ function ProjectSettingsContent({
 								setFields("visibility", e.currentTarget.value as ProjectVisibility);
 							}}
 						>
-							<For each={VISIBILITY_OPTIONS}>
-								{(option) => (
-									<option value={option.value} selected={option.value === fields.visibility}>
-										{option.label}
-									</option>
-								)}
-							</For>
+							<For each={VISIBILITY_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
 						</Select>
 					</FormField>
 					<FormField label="description" id="description" class="form-grid-wide">

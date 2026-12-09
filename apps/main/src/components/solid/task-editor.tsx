@@ -1,5 +1,5 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
-import { bind_value, EditorShell, type EditorField } from "@devpad/core/ui";
+import { EditorShell, type EditorField } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { HistoryAction, Project, TagWithTypedColor, TaskWithDetails, UpsertTag } from "@devpad/schema";
 import { Banner, Button, CodeBlock, Collapsible, Input, Section, Select, Textarea } from "@f0rbit/ui";
@@ -131,13 +131,7 @@ const TaskEditorContent = ({
 						setState({ progress: e.currentTarget.value as Progress });
 					}}
 				>
-					<For each={PROGRESS_OPTIONS}>
-						{(option) => (
-							<option value={option.value} selected={state.progress === option.value}>
-								{option.label}
-							</option>
-						)}
-					</For>
+					<For each={PROGRESS_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
 				</Select>
 			),
 		},
@@ -152,13 +146,7 @@ const TaskEditorContent = ({
 						setState({ priority: e.currentTarget.value as Priority });
 					}}
 				>
-					<For each={PRIORITY_OPTIONS}>
-						{(option) => (
-							<option value={option.value} selected={state.priority === option.value}>
-								{option.label}
-							</option>
-						)}
-					</For>
+					<For each={PRIORITY_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
 				</Select>
 			),
 		},
@@ -224,13 +212,7 @@ const TaskEditorContent = ({
 						setState({ visibility: e.currentTarget.value as Visibility });
 					}}
 				>
-					<For each={VISIBILITY_OPTIONS}>
-						{(option) => (
-							<option value={option.value} selected={state.visibility === option.value}>
-								{option.label}
-							</option>
-						)}
-					</For>
+					<For each={VISIBILITY_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
 				</Select>
 			),
 		},
@@ -257,7 +239,7 @@ const TaskEditorContent = ({
 				<Textarea
 					id="description"
 					rows={4}
-					ref={bind_value(() => state.description ?? "")}
+					value={state.description ?? ""}
 					onInput={(e) => {
 						setState({ description: e.currentTarget.value });
 					}}

@@ -15,7 +15,7 @@
 		"@devpad/api": "workspace:*",
 		"@devpad/core": "workspace:*",
 		"@devpad/schema": "workspace:*",
-		"@f0rbit/ui": "0.2.2",
+		"@f0rbit/ui": "0.2.4",
 		"astro": "^5.1.1",
 		"lucide-astro": "^0.556.0",
 		"rehype-highlight": "^7.0.2",

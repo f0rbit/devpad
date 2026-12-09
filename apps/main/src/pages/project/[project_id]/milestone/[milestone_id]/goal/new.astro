@@ -18,7 +18,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 
 <PageLayout title={`new goal - ${project_id}`}>
 	<ProjectLayout project_id={project_id}>
-		<h4 class="font-medium" style="margin: 0;">{milestone.name} <span class="text-muted" style="font-weight: normal;">→ new goal</span></h4>
+		<h4 class="font-medium form-page-title">{milestone.name} <span class="text-muted form-page-title-aside">→ new goal</span></h4>
 		<section class="stack" id="goal-form" data-milestone-id={milestone.id}>
 			<fieldset class="fieldset">
 				<legend class="fieldset-legend">goal</legend>
@@ -40,7 +40,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 				</div>
 			</fieldset>
 
-			<p id="error" class="form-field-error" style="display: none;"></p>
+			<p id="error" class="form-field-error" hidden></p>
 
 			<div class="row row-end form-actions">
 				<button type="button" id="cancel-goal" class="btn btn-ghost">cancel</button>
@@ -55,7 +55,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 
 	async function createGoal() {
 		const errorEl = document.getElementById("error") as HTMLParagraphElement;
-		errorEl.style.display = "none";
+		errorEl.hidden = true;
 		errorEl.innerText = "";
 
 		const getValue = (id: string) => {
@@ -68,14 +68,14 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 		
 		if (!name) {
 			errorEl.innerText = "Goal name is required";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 			return;
 		}
 
 		const milestoneId = document.getElementById("goal-form")?.dataset.milestoneId;
 		if (!milestoneId) {
 			errorEl.innerText = "Milestone ID not found";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 			return;
 		}
 
@@ -91,7 +91,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 			if (!result.ok) {
 				console.error("Failed to create goal:", result.error);
 				errorEl.innerText = result.error.message || "Failed to create goal";
-				errorEl.style.display = "block";
+				errorEl.hidden = false;
 				return;
 			}
 
@@ -100,7 +100,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 		} catch (error) {
 			console.error("Failed to create goal:", error);
 			errorEl.innerText = "Failed to create goal";
-			errorEl.style.display = "block";
+			errorEl.hidden = false;
 		}
 	}
 
