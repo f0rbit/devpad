@@ -1926,21 +1926,18 @@ button.outline-row {
 
 /* ── canvas home ─────────────────────────────────────────────────────── */
 
-/* The project description/status strip above the surface. */
-.canvas-home-hud {
-	margin-bottom: 0.75rem;
-}
-
-.canvas-home-description {
-	margin: 0 0 0.375rem;
-	color: var(--fg-muted);
-}
-
-.canvas-home-meta {
+/* Description + repo link above the view toggle; status/visibility sit beside the title (ProjectLayout). */
+.project-home-lede {
 	display: flex;
-	align-items: center;
-	gap: 0.4rem;
-	margin: 0;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 0.75rem;
+	margin: 0 0 0.75rem;
+	color: var(--fg-muted);
+	overflow-wrap: anywhere;
+}
+
+.project-home-repo {
 	color: var(--fg-subtle);
 	font-size: 0.85rem;
 }
@@ -1952,6 +1949,10 @@ button.outline-row {
 
 .canvas-view-toggle {
 	margin: 0 0 0.75rem;
+}
+
+.project-title {
+	flex-wrap: wrap;
 }
 
 .project-home-link {

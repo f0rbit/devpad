@@ -2,17 +2,12 @@ import IslandBoundary from "@/lib/island-boundary";
 import { ErrorDisplay, format_short_date, ResourceState, StatusBadge } from "@devpad/core/ui";
 import { Badge, Button, Clamp, Empty, Timeline, type TimelineItem as EventItem } from "@f0rbit/ui";
 import ArrowBigUp from "lucide-solid/icons/arrow-big-up";
-import Circle from "lucide-solid/icons/circle";
-import GitCommit from "lucide-solid/icons/git-commit-horizontal";
-import GitPullRequest from "lucide-solid/icons/git-pull-request";
-import MessageSquareText from "lucide-solid/icons/message-square-text";
-import Reply from "lucide-solid/icons/reply";
 import { createResource, createSignal, For, type JSX, Show } from "solid-js";
 import { isServer } from "solid-js/web";
 import { run_task } from "@/lib/run-task";
 import { getClient } from "@/utils/client";
 import { format } from "@/utils/formatters";
-import PlatformIcon from "./platform-icon";
+import { EntryIcon } from "./entry-icon";
 import type { CommitGroup, ProfileTimelineResponse, TimelineGroup, TimelineItem } from "@/utils/types";
 
 /** One fetched slice of the profile timeline: whole date groups plus the cursor for the next (older) slice. */
@@ -240,7 +235,7 @@ const event_item = (entry: TimelineItem | CommitGroup): EventItem => {
 		const latest = entry.commits[0]?.timestamp ?? entry.date;
 		return {
 			id: `${entry.repo}:${entry.branch}:${latest}`,
-			icon: <GitCommit aria-hidden />,
+			icon: <EntryIcon entry={entry} />,
 			title: (
 				<span>
 					{entry.repo}
@@ -264,7 +259,7 @@ const event_item = (entry: TimelineItem | CommitGroup): EventItem => {
 		const commits = payload.commits;
 		return {
 			id: entry.id,
-			icon: <GitPullRequest aria-hidden />,
+			icon: <EntryIcon entry={entry} />,
 			title: (
 				<span class="media-timeline-title">
 					<span>{entry.title}</span>
@@ -288,7 +283,7 @@ const event_item = (entry: TimelineItem | CommitGroup): EventItem => {
 	if (payload.type === "commit") {
 		return {
 			id: entry.id,
-			icon: <GitCommit aria-hidden />,
+			icon: <EntryIcon entry={entry} />,
 			title: external(entry.url, entry.title),
 			meta: at(entry.timestamp),
 			description: (
@@ -303,7 +298,7 @@ const event_item = (entry: TimelineItem | CommitGroup): EventItem => {
 	if (payload.type === "comment") {
 		return {
 			id: entry.id,
-			icon: <Reply class="media-icon-reddit" aria-hidden />,
+			icon: <EntryIcon entry={entry} />,
 			title: <span>comment on {external(payload.parent_url, `“${payload.parent_title}”`)}</span>,
 			meta: at(entry.timestamp),
 			description: (
@@ -332,7 +327,7 @@ const event_item = (entry: TimelineItem | CommitGroup): EventItem => {
 	if (payload.type === "post" && entry.platform === "reddit") {
 		return {
 			id: entry.id,
-			icon: <MessageSquareText class="media-icon-reddit" aria-hidden />,
+			icon: <EntryIcon entry={entry} />,
 			title: external(entry.url, entry.title),
 			meta: at(entry.timestamp),
 			description: (
@@ -357,7 +352,7 @@ const event_item = (entry: TimelineItem | CommitGroup): EventItem => {
 
 	return {
 		id: entry.id,
-		icon: <Circle aria-hidden />,
+		icon: <EntryIcon entry={entry} />,
 		title: external(entry.url, entry.title),
 		meta: at(entry.timestamp),
 		description: <Badge size="sm">{entry.type.replace("_", " ")}</Badge>,
@@ -372,16 +367,11 @@ const summary_title = (entry: TimelineItem | CommitGroup): string =>
 const summary_time = (entry: TimelineItem | CommitGroup): string =>
 	entry.type === "commit_group" ? (entry.commits[0]?.timestamp ?? entry.date) : entry.timestamp;
 
-/** A one-line entry for the dashboard's lists: platform icon, title, relative time. */
+/** A one-line entry for the dashboard's lists: the timeline's icon for the entry, title, relative time. */
 export const summary_item = (entry: TimelineItem | CommitGroup, index: number): EventItem => {
-	const platform = entry.type === "commit_group" ? "github" : entry.platform;
 	return {
 		id: `${String(index)}:${summary_time(entry)}`,
-		icon: (
-			<span class={`media-platform-tint platform-${platform}`}>
-				<PlatformIcon platform={platform} size={12} />
-			</span>
-		),
+		icon: <EntryIcon entry={entry} />,
 		title: <span class="truncate">{summary_title(entry)}</span>,
 		meta: when(summary_time(entry)),
 	};

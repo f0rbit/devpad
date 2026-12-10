@@ -10,11 +10,14 @@ import {
 	type ProfileFilter,
 	profileFilters,
 	profiles,
+	PROFILE_STATS_ACTIVITY_DAYS,
+	type ProfileStats,
 	type ProfileTimelineMeta,
 	type ProfileTimelineResponse,
 	type StoreError,
 	type TimelineDate,
 	type TimelineItem,
+	type TimelineType,
 } from "@devpad/schema/media";
 import type { Backend } from "@f0rbit/corpus";
 import { ok, type Result } from "@f0rbit/corpus";
@@ -387,13 +390,14 @@ const meta_for = (profile: Profile, page: Pick<DateGroupPage, "has_more" | "next
 	next_before: page.next_before,
 });
 
-export async function generateProfileTimeline(
-	options: ProfileTimelineOptions,
-): Promise<Result<ProfileTimelineResult, ProfileTimelineError>> {
-	const { db, backend, profileId, limit, before, since } = options;
+type VisibleTimeline = { profile: Profile; groups: DateGroup[] };
 
-	log.info("Generating profile timeline", { profile_id: profileId, limit, before, since });
-
+/** The profile's whole visible timeline, newest date group first: the one source for pages and stats. */
+const load_visible_timeline = async (
+	db: Database,
+	backend: Backend,
+	profileId: string,
+): Promise<Result<VisibleTimeline, ProfileTimelineError>> => {
 	const settings = await loadProfileSettings(db, profileId);
 	if (!settings) {
 		log.warn("Profile not found", { profile_id: profileId });
@@ -404,7 +408,7 @@ export async function generateProfileTimeline(
 
 	if (accountIds.length === 0) {
 		log.info("No accounts for profile", { profile_id: profileId });
-		return ok({ meta: meta_for(profile, { has_more: false, next_before: null }), data: { groups: [] } });
+		return ok({ profile, groups: [] });
 	}
 
 	const accountList = await loadAccountsForIds(db, accountIds);
@@ -422,16 +426,95 @@ export async function generateProfileTimeline(
 
 	const entries = drop_hidden_commit_stream(groupCommits(items), repo_rules, account_ids);
 	const filteredEntries = filterTimelineEntries(entries, other_filters, account_ids);
-	const page = paginate_date_groups(groupByDate(filteredEntries), { limit, before, since });
+	return ok({ profile, groups: groupByDate(filteredEntries) });
+};
+
+export async function generateProfileTimeline(
+	options: ProfileTimelineOptions,
+): Promise<Result<ProfileTimelineResult, ProfileTimelineError>> {
+	const { db, backend, profileId, limit, before, since } = options;
+
+	log.info("Generating profile timeline", { profile_id: profileId, limit, before, since });
+
+	const visible = await load_visible_timeline(db, backend, profileId);
+	if (!visible.ok) return visible;
+
+	const page = paginate_date_groups(visible.value.groups, { limit, before, since });
 
 	log.info("Profile timeline generated", {
 		profile_id: profileId,
 		date_groups: page.groups.length,
-		total_entries: filteredEntries.length,
 		has_more: page.has_more,
 	});
 
-	return ok({ meta: meta_for(profile, page), data: { groups: page.groups } });
+	return ok({ meta: meta_for(visible.value.profile, page), data: { groups: page.groups } });
+}
+
+// === Stats ===
+
+type StatsEntry = { platform: Platform; type: TimelineType; timestamp: string; date: TimelineDate };
+
+/** A commit group contributes one entry per commit, dated by its group, as the timeline shows them. */
+const stats_entries = (groups: readonly DateGroup[]): StatsEntry[] =>
+	groups.flatMap((group) =>
+		group.items.flatMap((entry): StatsEntry[] =>
+			isCommitGroup(entry)
+				? entry.commits.map((commit) => ({
+						platform: commit.platform,
+						type: commit.type,
+						timestamp: commit.timestamp,
+						date: group.date,
+					}))
+				: [{ platform: entry.platform, type: entry.type, timestamp: entry.timestamp, date: group.date }],
+		),
+	);
+
+const count_by = <K extends string>(entries: readonly StatsEntry[], key: (entry: StatsEntry) => K): [K, number][] => {
+	const counts = new Map<K, number>();
+	for (const entry of entries) counts.set(key(entry), (counts.get(key(entry)) ?? 0) + 1);
+	return [...counts.entries()].toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+};
+
+const shift_days = (day: TimelineDate, days: number): TimelineDate => {
+	const at = new Date(`${day}T00:00:00.000Z`);
+	at.setUTCDate(at.getUTCDate() + days);
+	return at.toISOString().slice(0, 10);
+};
+
+/** Pure: exact totals over every visible date group, with per-day counts inside the heatmap window ending `today`. */
+export const profile_stats = (groups: readonly DateGroup[], today: TimelineDate): ProfileStats["data"] => {
+	const entries = stats_entries(groups);
+	const since = shift_days(today, -(PROFILE_STATS_ACTIVITY_DAYS - 1));
+	const in_window = entries.filter((entry) => entry.date >= since && entry.date <= today);
+	const last_activity = entries.reduce<string | null>(
+		(latest, entry) => (latest === null || entry.timestamp > latest ? entry.timestamp : latest),
+		null,
+	);
+
+	return {
+		total_entries: entries.length,
+		active_days: new Set(entries.map((entry) => entry.date)).size,
+		last_activity,
+		platforms: count_by(entries, (entry) => entry.platform).map(([platform, count]) => ({ platform, count })),
+		content_types: count_by(entries, (entry) => entry.type).map(([type, count]) => ({ type, count })),
+		activity: { since, until: today, days: Object.fromEntries(count_by(in_window, (entry) => entry.date)) },
+	};
+};
+
+export async function generateProfileStats(
+	options: Pick<ProfileTimelineOptions, "db" | "backend" | "profileId">,
+): Promise<Result<ProfileStats, ProfileTimelineError>> {
+	const { db, backend, profileId } = options;
+
+	const visible = await load_visible_timeline(db, backend, profileId);
+	if (!visible.ok) return visible;
+
+	const generated_at = new Date().toISOString();
+	const { profile } = visible.value;
+	return ok({
+		meta: { profile_id: profile.id, profile_slug: profile.slug, profile_name: profile.name, generated_at },
+		data: profile_stats(visible.value.groups, generated_at.slice(0, 10)),
+	});
 }
 
 export type { ProfileTimelineOptions, ProfileTimelineResult, ProfileSettings, ProfileTimelineError, ProfileMeta };

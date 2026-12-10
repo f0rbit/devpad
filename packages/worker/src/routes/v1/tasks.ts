@@ -285,8 +285,9 @@ app.get("/:id/near", requireAuth, async (c) => {
 	const scope = project_scope_of(c);
 	const tasks_in_scope = filter_to_scope(scope, result.value.tasks, (t) => t.project_id);
 	const kept_ids = new Set(tasks_in_scope.map((t) => t.id));
+	// External-ref links (`tracks_metric`, `references`) have no dst task — they stay when their src is in scope.
 	const links_in_scope = result.value.links.filter(
-		(l) => l.dst_id !== null && kept_ids.has(l.src_id) && kept_ids.has(l.dst_id),
+		(l) => kept_ids.has(l.src_id) && (l.dst_id === null || kept_ids.has(l.dst_id)),
 	);
 
 	const rollups_result = await graph.rollups_for(

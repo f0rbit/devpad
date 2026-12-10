@@ -302,6 +302,9 @@ function RepoRow(props: RepoRowProps) {
 	const prs = () => props.repo.pull_requests;
 	const pushed = () => (props.repo.pushed_at ? `pushed ${short_push_date(props.repo.pushed_at)}` : null);
 	const totals = () => `${plural(commits().total, "commit", "commits")} · ${plural(prs().total, "PR", "PRs")}`;
+	// Checkbox derives its id from the label ("3 of 5 commits"), which repeats across rows — key it by repo instead.
+	const type_id = (type: "commits" | "prs") =>
+		`media-repo-${props.repo.full_name.replace(/[^a-zA-Z0-9-]/g, "-")}-${type}`;
 
 	return (
 		<div
@@ -332,6 +335,7 @@ function RepoRow(props: RepoRowProps) {
 				<Show when={props.repo.visible}>
 					<span class="row row-sm media-wrap media-repo-types">
 						<Checkbox
+							id={type_id("commits")}
 							checked={commits().enabled}
 							disabled={props.pending}
 							label={`${String(commits().visible)} of ${plural(commits().total, "commit", "commits")}`}
@@ -340,6 +344,7 @@ function RepoRow(props: RepoRowProps) {
 							}}
 						/>
 						<Checkbox
+							id={type_id("prs")}
 							checked={prs().enabled}
 							disabled={props.pending}
 							label={`${String(prs().visible)} of ${plural(prs().total, "PR", "PRs")}`}

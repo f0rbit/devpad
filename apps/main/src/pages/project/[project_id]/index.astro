@@ -79,6 +79,14 @@ if (pulse_result.ok) {
 	<ProjectLayout project_id={project_id}>
 		<ProjectContextSetter client:load id={project.id} name={project.project_id} />
 		{
+			(project.description || project.repo_url) && (
+				<p class="project-home-lede" data-testid="project-home-lede">
+					{project.description && <span>{project.description}</span>}
+					{project.repo_url && <a href={project.repo_url} class="project-home-repo">{project.repo_url.replace(/^https?:\/\//, "")}</a>}
+				</p>
+			)
+		}
+		{
 			!is_mobile && (
 				<SegmentedControl
 					class="canvas-view-toggle"
@@ -97,20 +105,6 @@ if (pulse_result.ok) {
 				<Outline client:load project={{ id: project.id, name: project.project_id }} ownerId={user.id} initial={outline_data!} />
 			) : (
 				<>
-					<div class="canvas-home-hud">
-						{project.description && <p class="canvas-home-description">{project.description}</p>}
-						<p class="canvas-home-meta">
-							<span>{project.status?.toLowerCase()}</span>
-							<span>·</span>
-							<span>{project.visibility?.toLowerCase()}</span>
-							{project.repo_url && (
-								<>
-									<span>·</span>
-									<a href={project.repo_url}>{project.repo_url}</a>
-								</>
-							)}
-						</p>
-					</div>
 					<div class="stack">
 						<div class="canvas-home-surface">
 							{canvas_error && (

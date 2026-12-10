@@ -24,6 +24,8 @@ import {
 } from "@devpad/schema/media/profiles";
 import type { PlatformSettings } from "@devpad/schema/media/settings";
 import {
+	type ProfileStats,
+	ProfileStatsSchema,
 	type ProfileTimelineResponse,
 	ProfileTimelineResponseSchema,
 	type Timeline,
@@ -1255,6 +1257,10 @@ export class ApiClient {
 					);
 					return ProfileTimelineResponseSchema.parse(raw);
 				}),
+
+			/** Exact totals over the profile's whole visible timeline, plus the heatmap's per-day counts. */
+			stats: (slug: string): Promise<ApiResult<ProfileStats>> =>
+				wrap(async () => ProfileStatsSchema.parse(await this.clients.media.get<unknown>(`/profiles/${slug}/stats`))),
 
 			visibility: {
 				get: (profile_id: string): Promise<ApiResult<ProfileVisibility>> =>

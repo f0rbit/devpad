@@ -14,7 +14,11 @@ type ActivityChartProps = {
 
 type ActivityPreviewProps = {
 	date: string;
-	items: (TimelineItem | CommitGroup)[];
+	/** The day's entry count from the stats endpoint. */
+	count: number;
+	/** The day's timeline entries; `null` while they load or when the read failed. */
+	items: (TimelineItem | CommitGroup)[] | null;
+	failed: boolean;
 };
 
 const PREVIEW_LIMIT = 10;
@@ -105,12 +109,22 @@ export function ActivityPreview(props: ActivityPreviewProps) {
 		<div class="activity-preview">
 			<div class="row row-between">
 				<span class="font-medium text-sm">{formatFullDate(props.date)}</span>
-				<span class="text-faint text-xs">{props.items.length} entries</span>
+				<span class="text-faint text-xs">
+					{props.count} {props.count === 1 ? "entry" : "entries"}
+				</span>
 			</div>
-			<Show when={props.items.length > 0} fallback={<p class="text-faint text-sm">No activity on this day.</p>}>
-				<Timeline items={props.items.slice(0, PREVIEW_LIMIT).map(summary_item)} />
-				<Show when={props.items.length > PREVIEW_LIMIT}>
-					<p class="text-faint text-sm">and {props.items.length - PREVIEW_LIMIT} more…</p>
+			<Show when={props.count > 0} fallback={<p class="text-faint text-sm">No activity on this day.</p>}>
+				<Show when={!props.failed} fallback={<p class="text-faint text-sm">Couldn't load this day's entries.</p>}>
+					<Show when={props.items} fallback={<p class="text-faint text-sm">loading…</p>}>
+						{(items) => (
+							<>
+								<Timeline items={items().slice(0, PREVIEW_LIMIT).map(summary_item)} />
+								<Show when={items().length > PREVIEW_LIMIT}>
+									<p class="text-faint text-sm">and {items().length - PREVIEW_LIMIT} more…</p>
+								</Show>
+							</>
+						)}
+					</Show>
 				</Show>
 			</Show>
 		</div>

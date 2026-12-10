@@ -17,7 +17,6 @@ const { title = "media timeline", description, ogImage, noindex } = Astro.props;
 
 const pathname = Astro.url.pathname;
 const profileSlug = Astro.url.searchParams.get("profile");
-const isLanding = pathname === "/";
 
 const buildUrl = (path: string) => {
 	if (!profileSlug) return path;
@@ -51,18 +50,12 @@ if (isAuthenticated) {
 						<a href={buildUrl("/connections")} class="unified-header__app" aria-current={pathname.startsWith("/connections") ? "page" : undefined}>connections</a>
 					</nav>
 					<div class="unified-header__controls">
-						{isLanding && isAuthenticated ? (
-							<a href={buildUrl("/dashboard")} class="btn btn-primary btn-sm" data-testid="media-header-dashboard">
-								go to dashboard →
-							</a>
-						) : (
-							<ProfileSelector
-								client:load
-								currentSlug={profileSlug}
-								initialProfiles={initialProfiles}
-								isAuthenticated={isAuthenticated}
-							/>
-						)}
+						<ProfileSelector
+							client:load
+							currentSlug={profileSlug}
+							initialProfiles={initialProfiles}
+							isAuthenticated={isAuthenticated}
+						/>
 					</div>
 				</div>
 			</header>

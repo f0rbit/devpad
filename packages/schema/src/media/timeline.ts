@@ -140,6 +140,36 @@ export const ProfileTimelineResponseSchema = z.object({
 	data: z.object({ groups: z.array(DateGroupSchema) }),
 });
 
+/** Days of activity the stats endpoint returns for the year heatmap: 53 weeks, ending today (UTC). */
+export const PROFILE_STATS_ACTIVITY_DAYS = 371;
+
+/**
+ * Exact totals over a profile's whole visible timeline. Every count is in entries, where a
+ * commit group counts each of its commits — so per-platform and per-type counts sum to `total_entries`.
+ */
+export const ProfileStatsSchema = z.object({
+	meta: ProfileTimelineMetaSchema.pick({
+		profile_id: true,
+		profile_slug: true,
+		profile_name: true,
+		generated_at: true,
+	}),
+	data: z.object({
+		total_entries: z.number().int().nonnegative(),
+		active_days: z.number().int().nonnegative(),
+		last_activity: z.string().nullable(),
+		platforms: z.array(z.object({ platform: PlatformSchema, count: z.number().int().nonnegative() })),
+		content_types: z.array(z.object({ type: TimelineTypeSchema, count: z.number().int().nonnegative() })),
+		/** Entries per day over `[since, until]` (inclusive); days with no entries are omitted. */
+		activity: z.object({
+			since: TimelineDateSchema,
+			until: TimelineDateSchema,
+			days: z.record(TimelineDateSchema, z.number().int().positive()),
+		}),
+	}),
+});
+
+export type ProfileStats = z.infer<typeof ProfileStatsSchema>;
 export type TimelineType = z.infer<typeof TimelineTypeSchema>;
 export type CommitPayload = z.infer<typeof CommitPayloadSchema>;
 export type PostPayload = z.infer<typeof PostPayloadSchema>;
