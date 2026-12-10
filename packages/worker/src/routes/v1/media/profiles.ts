@@ -160,3 +160,11 @@ profileRoutes.get("/:slug/timeline", async (c) => {
 	const result = await profile.timeline(ctx, userId(auth.user_id), slug, queryResult.data);
 	return handle_media_result(c, result);
 });
+
+profileRoutes.get("/:slug/stats", async (c) => {
+	const auth = getAuth(c);
+	const ctx = getContext(c);
+
+	const result = await profile.stats(ctx, userId(auth.user_id), c.req.param("slug"));
+	return handle_media_result(c, result);
+});

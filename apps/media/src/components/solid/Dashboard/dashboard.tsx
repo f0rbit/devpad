@@ -1,18 +1,18 @@
 import IslandBoundary from "@/lib/island-boundary";
+import { type ApiClient, type ApiResult, ok } from "@devpad/api";
 import { Empty, Section } from "@f0rbit/ui";
 import { createResource, createSignal, Show } from "solid-js";
+import { run_task } from "@/lib/run-task";
 import {
-	calculateActivityByWeek,
-	calculateContentTypes,
-	calculateDashboardStats,
-	calculatePlatformDistribution,
+	activityByWeek,
+	dayAfter,
 	getItemsForDate,
 	getRecentItems,
-	type DashboardStats as Stats,
+	maxDailyCount,
+	platformDistribution,
 } from "@/utils/analytics";
 import { getClient } from "@/utils/client";
-import { fetch_timeline_pages } from "@/utils/timeline-pages";
-import type { ProfileTimelineResponse } from "@/utils/types";
+import type { ProfileStats, TimelineEntry, TimelineGroup } from "@/utils/types";
 import { ResourceState } from "@devpad/core/ui";
 import ActivityChart, { ActivityPreview } from "./activity-chart";
 import ContentTypeList from "./content-type-list";
@@ -20,9 +20,29 @@ import DashboardStats from "./dashboard-stats";
 import PlatformDistribution from "./platform-distribution";
 import RecentActivity from "./recent-activity";
 
+/** Recent activity shows this many entries; the first timeline page only needs to hold them. */
+export const RECENT_LIMIT = 5;
+
+/** Totals from the stats endpoint, recent entries from the timeline's first page. */
+export type DashboardData = {
+	stats: ProfileStats["data"];
+	recent: TimelineGroup[];
+};
+
 type DashboardProps = {
 	profileSlug?: string | null;
-	initialTimeline?: ProfileTimelineResponse | null;
+	/** SSR data; `null` means the server fetch failed and the island fetches itself. */
+	initialData?: DashboardData | null;
+};
+
+export const fetch_dashboard = async (client: ApiClient, slug: string): Promise<ApiResult<DashboardData>> => {
+	const [stats, timeline] = await Promise.all([
+		client.media.profiles.stats(slug),
+		client.media.profiles.timeline(slug, { limit: RECENT_LIMIT }),
+	]);
+	if (!stats.ok) return stats;
+	if (!timeline.ok) return timeline;
+	return ok({ stats: stats.value.data, recent: timeline.value.data.groups });
 };
 
 export default function Dashboard(props: DashboardProps) {
@@ -34,35 +54,17 @@ export default function Dashboard(props: DashboardProps) {
 }
 
 function DashboardRoot(props: DashboardProps) {
-	// Check if SSR provided data (even if empty - that's valid SSR data)
-	const hasSSRData = props.initialTimeline !== undefined;
-
-	const [fetchTrigger] = createSignal(0);
+	const hasSSRData = props.initialData !== undefined && props.initialData !== null;
 
 	const [data] = createResource(
-		() => {
-			const trigger = fetchTrigger();
-			const slug = props.profileSlug;
-
-			// Skip initial fetch if we have SSR data (even empty means SSR succeeded)
-			if (trigger === 0 && hasSSRData) {
-				return null;
-			}
-
-			return slug;
-		},
-		async (slug): Promise<ProfileTimelineResponse | null> => {
+		() => (hasSSRData ? null : props.profileSlug),
+		async (slug): Promise<DashboardData | null> => {
 			if (!slug) return null;
-			const client = getClient();
-			const result = await fetch_timeline_pages((before) =>
-				client.media.profiles.timeline(slug, before ? { before } : undefined),
-			);
+			const result = await fetch_dashboard(getClient(), slug);
 			if (!result.ok) throw new Error(result.error.message);
 			return result.value;
 		},
-		{
-			initialValue: props.initialTimeline ?? undefined,
-		},
+		{ initialValue: props.initialData ?? undefined },
 	);
 
 	return (
@@ -75,55 +77,45 @@ function DashboardRoot(props: DashboardProps) {
 				</Empty>
 			</Show>
 
-			<Show when={props.profileSlug}>
-				<ResourceState resource={data} loadingMessage="loading dashboard…" errorPrefix="couldn't load the dashboard">
-					{(response) => <DashboardContent response={response} />}
-				</ResourceState>
+			<Show when={props.profileSlug} keyed>
+				{(slug) => (
+					<ResourceState resource={data} loadingMessage="loading dashboard…" errorPrefix="couldn't load the dashboard">
+						{(loaded) => <DashboardContent slug={slug} data={loaded} />}
+					</ResourceState>
+				)}
 			</Show>
 		</div>
 	);
 }
 
-type DashboardContentProps = {
-	response: ProfileTimelineResponse;
-};
+type DayState = { date: string; items: TimelineEntry[] | null; failed: boolean };
 
-function DashboardContent(props: DashboardContentProps) {
-	const [selectedDate, setSelectedDate] = createSignal<string | null>(null);
+function DashboardContent(props: { slug: string; data: DashboardData }) {
+	const [day, setDay] = createSignal<DayState | null>(null);
 
-	const groups = () => props.response.data.groups;
-	const stats = (): Stats => calculateDashboardStats(groups());
-	const platforms = () => calculatePlatformDistribution(groups());
-	const activity = () => calculateActivityByWeek(groups(), 52);
-	const maxActivityCount = () => {
-		let max = 0;
-		for (const week of activity()) {
-			for (const day of week.days) {
-				if (day.count > max) max = day.count;
-			}
-		}
-		return max;
-	};
-	const contentTypes = () => calculateContentTypes(groups());
-	const recentItems = () => getRecentItems(groups(), 5);
-	const selectedDateItems = () => {
-		const date = selectedDate();
-		if (!date) return [];
-		return getItemsForDate(groups(), date);
+	const stats = () => props.data.stats;
+	const activity = () => activityByWeek(stats().activity, 52);
+	const recentItems = () => getRecentItems(props.data.recent, RECENT_LIMIT);
+
+	/** A picked day reads just that day from the timeline: `since` the day, `before` the next. */
+	const load_day = async (date: string): Promise<void> => {
+		const result = await getClient().media.profiles.timeline(props.slug, { since: date, before: dayAfter(date) });
+		if (day()?.date !== date) return;
+		setDay({ date, items: result.ok ? getItemsForDate(result.value.data.groups, date) : null, failed: !result.ok });
 	};
 
 	const handleDateSelect = (date: string) => {
-		// Toggle selection
-		if (selectedDate() === date) {
-			setSelectedDate(null);
-		} else {
-			setSelectedDate(date);
+		if (day()?.date === date) {
+			setDay(null);
+			return;
 		}
+		setDay({ date, items: null, failed: false });
+		run_task(load_day(date), { component: "Dashboard", action: "load_day" });
 	};
 
 	return (
 		<>
-			<Show when={stats().totalEntries === 0}>
+			<Show when={stats().total_entries === 0}>
 				<Empty
 					title="no activity yet"
 					description="The dashboard fills in once a platform is connected; data syncs automatically every few minutes."
@@ -134,8 +126,8 @@ function DashboardContent(props: DashboardContentProps) {
 				</Empty>
 			</Show>
 
-			<Show when={stats().totalEntries > 0}>
-				<DashboardStats stats={stats()} partial={props.response.meta.has_more} />
+			<Show when={stats().total_entries > 0}>
+				<DashboardStats stats={stats()} />
 
 				<Show when={activity().length > 0}>
 					<Section
@@ -145,36 +137,39 @@ function DashboardContent(props: DashboardContentProps) {
 						<ActivityChart
 							activity={activity()}
 							onSelectDate={handleDateSelect}
-							selectedDate={selectedDate()}
-							maxCount={maxActivityCount()}
+							selectedDate={day()?.date ?? null}
+							maxCount={maxDailyCount(stats().activity)}
 						/>
-						<Show when={selectedDate()} keyed>
-							{(date) => <ActivityPreview date={date} items={selectedDateItems()} />}
+						<Show when={day()} keyed>
+							{(picked) => (
+								<ActivityPreview
+									date={picked.date}
+									count={stats().activity.days[picked.date] ?? 0}
+									items={picked.items}
+									failed={picked.failed}
+								/>
+							)}
 						</Show>
 					</Section>
 				</Show>
 
-				<Show when={platforms().length > 0}>
+				<Show when={stats().platforms.length > 0}>
 					<Section title="platforms">
-						<PlatformDistribution platforms={platforms()} />
+						<PlatformDistribution platforms={platformDistribution(stats())} />
 					</Section>
 				</Show>
 
-				<Show when={contentTypes().length > 0 || recentItems().length > 0}>
-					<div class="dashboard-two-column">
-						<Show when={contentTypes().length > 0}>
-							<Section title="content types">
-								<ContentTypeList types={contentTypes()} />
-							</Section>
-						</Show>
+				<div class="dashboard-two-column">
+					<Section title="content types">
+						<ContentTypeList types={stats().content_types} />
+					</Section>
 
-						<Show when={recentItems().length > 0}>
-							<Section title="recent activity">
-								<RecentActivity items={recentItems()} />
-							</Section>
-						</Show>
-					</div>
-				</Show>
+					<Show when={recentItems().length > 0}>
+						<Section title="recent activity">
+							<RecentActivity items={recentItems()} />
+						</Section>
+					</Show>
+				</div>
 			</Show>
 		</>
 	);

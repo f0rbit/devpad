@@ -26,6 +26,7 @@ export type {
 export type {
 	CommitGroup,
 	DateGroup,
+	ProfileStats,
 	ProfileTimelineMeta,
 	ProfileTimelineResponse,
 	Timeline,

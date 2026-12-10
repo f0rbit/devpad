@@ -11,6 +11,7 @@ export type {
 	PostPayload,
 	PRCommit,
 	ProfileRepoVisibility,
+	ProfileStats,
 	ProfileTimelineResponse,
 	ProfileVisibility,
 	PullRequestPayload,

@@ -658,24 +658,25 @@
 	border-color: var(--fg-subtle);
 }
 
+/* Violet ramp: the first chart colour mixed into the page, so every level stays legible in both themes. */
 .activity-cell[data-level="0"] {
 	border-color: var(--border);
 }
 
 .activity-cell[data-level="1"] {
-	background: color-mix(in oklch, var(--accent) 25%, transparent);
+	background: color-mix(in oklch, var(--chart-1) 12%, var(--bg));
 }
 
 .activity-cell[data-level="2"] {
-	background: color-mix(in oklch, var(--accent) 50%, transparent);
+	background: color-mix(in oklch, var(--chart-1) 30%, var(--bg));
 }
 
 .activity-cell[data-level="3"] {
-	background: color-mix(in oklch, var(--accent) 75%, transparent);
+	background: color-mix(in oklch, var(--chart-1) 55%, var(--bg));
 }
 
 .activity-cell[data-level="4"] {
-	background: var(--accent);
+	background: color-mix(in oklch, var(--chart-1) 85%, var(--bg));
 }
 
 .activity-cell[data-selected="true"] {

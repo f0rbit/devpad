@@ -1,31 +1,14 @@
 import { ListRow } from "@f0rbit/ui";
-import CheckSquare from "lucide-solid/icons/check-square";
-import GitCommit from "lucide-solid/icons/git-commit-horizontal";
-import GitPullRequest from "lucide-solid/icons/git-pull-request";
-import MessageSquare from "lucide-solid/icons/message-square";
-import Play from "lucide-solid/icons/play";
-import Reply from "lucide-solid/icons/reply";
 import { For } from "solid-js";
-import { Dynamic } from "solid-js/web";
-import type { ContentTypeCount } from "@/utils/analytics";
+import type { ProfileStats, TimelineType } from "@/utils/types";
+import { TypeIcon } from "../entry-icon";
 
 type ContentTypeListProps = {
-	types: ContentTypeCount[];
+	types: ProfileStats["data"]["content_types"];
 };
 
-const typeIcons: Partial<Record<string, typeof GitCommit>> = {
-	commit: GitCommit,
-	commits: GitCommit,
-	pull_request: GitPullRequest,
-	post: MessageSquare,
-	comment: Reply,
-	video: Play,
-	task: CheckSquare,
-};
-
-const typeLabels: Partial<Record<string, string>> = {
+const typeLabels: Record<TimelineType, string> = {
 	commit: "commits",
-	commits: "commits",
 	pull_request: "pull requests",
 	post: "posts",
 	comment: "comments",
@@ -39,8 +22,8 @@ export default function ContentTypeList(props: ContentTypeListProps) {
 			<For each={props.types}>
 				{(type) => (
 					<ListRow
-						leading={<Dynamic component={typeIcons[type.type] ?? MessageSquare} size={16} aria-hidden />}
-						title={typeLabels[type.type] ?? type.type.replace("_", " ")}
+						leading={<TypeIcon type={type.type} size={16} />}
+						title={typeLabels[type.type]}
 						trailing={<span class="distribution-count">{type.count}</span>}
 					/>
 				)}

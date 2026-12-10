@@ -6,6 +6,7 @@ import {
 	type NewProfileFilter,
 	type ProfileId,
 	type ProfileRepoVisibility,
+	type ProfileStats,
 	type ProfileVisibility,
 	profileFilters,
 	profiles,
@@ -20,9 +21,11 @@ import type { AppContext } from "../context";
 import type { Database } from "../db";
 import type { ServiceError } from "../route-helpers";
 import {
+	generateProfileStats,
 	generateProfileTimeline,
 	type GitHubRepoSummary,
 	loadGitHubRepoSummaries,
+	type ProfileTimelineError,
 	type ProfileTimelineResult,
 } from "../timeline";
 import { include_rows_for, type RepoRule, repo_visibility, same_repo } from "../timeline/visibility";
@@ -248,6 +251,22 @@ type TimelineQueryOptions = {
 	since?: TimelineDate;
 };
 
+/** The caller's own profile by slug — another user's slug reads as not found. */
+const owned_profile_id = async (ctx: AppContext, uid: UserId, slug: string): Promise<string | null> => {
+	const row = await ctx.db
+		.select({ id: profiles.id })
+		.from(profiles)
+		.where(and(eq(profiles.slug, slug), eq(profiles.user_id, uid)))
+		.get();
+	return row?.id ?? null;
+};
+
+const as_service_result = <T>(result: Result<T, ProfileTimelineError>): Result<T, ServiceError> => {
+	if (result.ok) return ok(result.value);
+	if (result.error.kind === "not_found") return errors.notFound("profile");
+	return errors.storeError("timeline_generation", result.error.message);
+};
+
 const timeline = async (
 	ctx: AppContext,
 	uid: UserId,
@@ -256,34 +275,19 @@ const timeline = async (
 ): Promise<Result<ProfileTimelineResult, ServiceError>> => {
 	const { limit = 100, before, since } = options;
 
-	const profileData = await ctx.db
-		.select({ id: profiles.id, slug: profiles.slug, name: profiles.name, user_id: profiles.user_id })
-		.from(profiles)
-		.where(and(eq(profiles.slug, slug), eq(profiles.user_id, uid)))
-		.get();
+	const profile_id = await owned_profile_id(ctx, uid, slug);
+	if (!profile_id) return errors.notFound("profile");
 
-	if (!profileData) {
-		return errors.notFound("profile");
-	}
+	return as_service_result(
+		await generateProfileTimeline({ db: ctx.db, backend: ctx.backend, profileId: profile_id, limit, before, since }),
+	);
+};
 
-	const result = await generateProfileTimeline({
-		db: ctx.db,
-		backend: ctx.backend,
-		profileId: profileData.id,
-		limit,
-		before,
-		since,
-	});
+const stats = async (ctx: AppContext, uid: UserId, slug: string): Promise<Result<ProfileStats, ServiceError>> => {
+	const profile_id = await owned_profile_id(ctx, uid, slug);
+	if (!profile_id) return errors.notFound("profile");
 
-	if (!result.ok) {
-		const error = result.error;
-		if (error.kind === "not_found") {
-			return errors.notFound("profile");
-		}
-		return errors.storeError("timeline_generation", error.message);
-	}
-
-	return ok(result.value);
+	return as_service_result(await generateProfileStats({ db: ctx.db, backend: ctx.backend, profileId: profile_id }));
 };
 
 const filtersList = async (
@@ -541,6 +545,7 @@ export const profile = {
 	update,
 	delete: remove,
 	timeline,
+	stats,
 	filters: {
 		list: filtersList,
 		add: filtersAdd,

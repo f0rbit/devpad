@@ -267,6 +267,7 @@ describe("media routes (task 1.5)", () => {
 		test("any other slug or media route is 404", async () => {
 			const paths = [
 				`/profiles/${other_slug}/timeline`,
+				`/profiles/${ALLOWLISTED_SLUG}/stats`,
 				"/profiles",
 				`/profiles/${state.allowlisted_profile_id}`,
 				`/profiles/${state.allowlisted_profile_id}/visibility`,
