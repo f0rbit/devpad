@@ -215,7 +215,7 @@ const PROJECTS_CURL = `$ curl -s https://api.devpad.tools/v1/projects \\
 					<a href="/account" class="row" title="account">
 						<Avatar name={user.name} size="sm" />
 					</a>
-					<a href="/project" class="btn btn-primary btn-sm">projects →</a>
+					<a href="/project" class="btn btn-secondary btn-sm">projects</a>
 				</span>
 			) : (
 				<GithubLogin client:load />
@@ -223,7 +223,6 @@ const PROJECTS_CURL = `$ curl -s https://api.devpad.tools/v1/projects \\
 		</nav>
 
 		<section class="landing-hero">
-			<div class="dot-grid"></div>
 			<div class="row row-sm landing-chips">
 				<Badge size="sm">TypeScript</Badge>
 				<Badge size="sm">open source</Badge>
@@ -502,7 +501,6 @@ const PROJECTS_CURL = `$ curl -s https://api.devpad.tools/v1/projects \\
 	}
 
 	.landing-hero {
-		position: relative;
 		text-align: center;
 		max-width: 800px;
 		margin: 0 auto;
@@ -523,32 +521,6 @@ const PROJECTS_CURL = `$ curl -s https://api.devpad.tools/v1/projects \\
 	.landing-actions {
 		justify-content: center;
 		flex-wrap: wrap;
-	}
-
-	.dot-grid {
-		position: absolute;
-		inset: 0;
-		overflow: hidden;
-		pointer-events: none;
-		mask-image: radial-gradient(ellipse 70% 50% at 50% 50%, black 20%, transparent 70%);
-		-webkit-mask-image: radial-gradient(ellipse 70% 50% at 50% 50%, black 20%, transparent 70%);
-	}
-
-	.dot-grid::before {
-		content: "";
-		position: absolute;
-		inset: -50%;
-		width: 200%;
-		height: 200%;
-		background-image: radial-gradient(circle at center, var(--border) 1.5px, transparent 1.5px);
-		background-size: 32px 32px;
-		opacity: 0.5;
-		animation: dot-wave 25s linear infinite;
-	}
-
-	@keyframes dot-wave {
-		0% { transform: translate(0, 0); }
-		100% { transform: translate(32px, 32px); }
 	}
 
 	.landing-section {

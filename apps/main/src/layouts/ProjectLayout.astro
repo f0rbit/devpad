@@ -1,4 +1,6 @@
 ---
+import type { Project } from "@devpad/api";
+import { StatusBadge } from "@devpad/core/ui";
 import { getServerApiClient } from "@devpad/core/ui/api-client";
 import { Badge } from "@f0rbit/ui";
 import { needs_human_count } from "@/utils/pipeline-needs-human";
@@ -13,10 +15,12 @@ const { project_id } = Astro.props;
 // approval, unconfirmed) for the badge on the Pipeline tab, via the helper the project card shares.
 // Failures degrade gracefully: no badge, tab still renders.
 let needs_human = 0;
+let project: Project | null = null;
 if (Astro.locals.user) {
 	const client = getServerApiClient(Astro.locals);
 	const project_result = await client.projects.getByName(project_id);
 	if (project_result.ok && project_result.value) {
+		project = project_result.value;
 		const pkg_result = await client.pipelines.packages.list({ project_id: project_result.value.id });
 		const pkg_id = pkg_result.ok ? pkg_result.value[0]?.id : undefined;
 		if (pkg_id) needs_human = await needs_human_count(client, pkg_id);
@@ -45,7 +49,17 @@ const active = pages.find(p => Astro.url.pathname.startsWith(p.href))?.name ?? "
 ---
 
 <main>
-	<h1><a href={`/project/${project_id}`} class="project-home-link">{project_id}</a></h1>
+	<div class="row project-title" data-testid="project-title">
+		<h1><a href={`/project/${project_id}`} class="project-home-link">{project_id}</a></h1>
+		{
+			project && (
+				<span class="row row-sm" data-testid="project-title-badges">
+					<StatusBadge kind="project" value={project.status} size="sm" />
+					<Badge size="sm">{project.visibility.toLowerCase()}</Badge>
+				</span>
+			)
+		}
+	</div>
 	<nav class="project-tabs" aria-label="project">
 		{
 			pages.map((p) => (

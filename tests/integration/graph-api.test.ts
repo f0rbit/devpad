@@ -97,6 +97,26 @@ describe("graph API — ownership, pagination, guarded writes", () => {
 		expect(near_after.value.links.some((l) => l.id === link.id)).toBe(false);
 	});
 
+	test("GET /tasks/:id/near keeps external-ref links (no dst task) — the types checkpoint's tracked metric", async () => {
+		const a = await create_task({ title: `near-metric-${String(Date.now())}` });
+
+		const link_result = await t.client.tasks.link({
+			src_id: a.id,
+			dst_id: null,
+			kind: "tracks_metric",
+			ref: { type: "metric", name: "error_rate" },
+		});
+		if (!link_result.ok) throw new Error(`link failed: ${link_result.error.message}`);
+
+		const near_result = await t.client.tasks.near(a.id, 1);
+		if (!near_result.ok) throw new Error(`near failed: ${near_result.error.message}`);
+		const metric = near_result.value.links.find((l) => l.id === link_result.value.id);
+		expect(metric?.kind).toBe("tracks_metric");
+		expect(metric?.ref).toEqual({ type: "metric", name: "error_rate" });
+
+		expect((await t.client.tasks.unlink(link_result.value.id)).ok).toBe(true);
+	});
+
 	test("GET /tasks/:id/tree works for a kind='milestone' root — the milestone lens' rollup fetch", async () => {
 		const project_result = await t.client.projects.create(TestDataFactory.createRealisticProject());
 		if (!project_result.ok) throw new Error(`project create failed: ${project_result.error.message}`);

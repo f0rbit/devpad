@@ -21,19 +21,19 @@ function HowItWorksContent() {
 					title="connect"
 					description="Link your accounts with secure OAuth or API tokens."
 					icon={<Link size={16} />}
-					status="completed"
+					status="current"
 				/>
 				<Step
 					title="sync"
 					description="Background sync runs every 5 minutes. Always up to date."
 					icon={<RefreshCw size={16} />}
-					status="completed"
+					status="current"
 				/>
 				<Step
 					title="browse"
 					description="Your unified timeline, organized and searchable."
 					icon={<LayoutList size={16} />}
-					status="completed"
+					status="current"
 				/>
 			</Stepper>
 		</section>

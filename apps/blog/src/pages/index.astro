@@ -1,4 +1,5 @@
 ---
+import { DevpadHeader } from "@devpad/core/ui";
 import { getServerApiClient } from "@devpad/core/ui/api-client";
 import { Avatar } from "@f0rbit/ui";
 import CalendarCheck from "lucide-astro/CalendarCheck";
@@ -56,14 +57,9 @@ const samples = [
 >
 	<script type="application/ld+json" set:html={JSON.stringify(structuredData)} />
 	<div class="landing">
-		<nav class="landing-nav row row-between">
-			<a href="/" class="landing-brand">blog</a>
-			{user ? (
-				<a href="/posts" class="btn btn-primary btn-sm" data-testid="blog-header-posts">your posts →</a>
-			) : (
-				<a href="/api/auth/login" class="btn btn-secondary btn-sm">login</a>
-			)}
-		</nav>
+		<header class="unified-header landing-header">
+			<DevpadHeader client:load currentApp="blog" user={user} />
+		</header>
 
 		<section class="landing-hero">
 			{user && (
@@ -182,19 +178,13 @@ const samples = [
 		overflow-x: clip;
 	}
 
-	.landing-nav {
-		max-width: 1000px;
+	/* The shared devpad header where app pages put it: the body's 1em inset (zeroed here) and #container's 1000px. */
+	.landing-header {
+		max-width: calc(1000px + 2em);
 		margin: 0 auto;
-		padding: var(--space-md);
+		padding: 1em 1em 0;
 		width: 100%;
 		box-sizing: border-box;
-	}
-
-	.landing-brand {
-		font-size: var(--text-xl);
-		font-weight: 500;
-		color: var(--fg);
-		text-decoration: none;
 	}
 
 	.landing-hero {

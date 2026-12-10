@@ -23,7 +23,10 @@
  * wider than the viewport (`scrollWidth > 391`) — there is no allowlist; no
  * `island-error` / `render-error` testid; no console error; the crawl's
  * expected status; every state reached; no document more than 400px taller
- * than its last visible element (`height_excess`). `--check` always shoots
+ * than its last visible element (`height_excess`); at most one primary
+ * decision (`.btn-primary`) in the first viewport per view — the page, and
+ * each open modal on its own; a row/card action repeated down a list counts
+ * once (`primaries`, `primary_count`). `--check` always shoots desktop and
  * mobile in both themes. State shots get every check except the overflow one.
  *
  * Hermetic: bun's fetch is wrapped by the network guard, and the browser's
@@ -77,6 +80,8 @@ import {
 	type OverflowCulprit,
 	overflow_problem,
 	overflows,
+	type PrimaryButton,
+	primary_problem,
 	runs_to_prune,
 	too_tall,
 } from "./runs";
@@ -377,6 +382,9 @@ type Shot = {
 	overflow_culprit: OverflowCulprit | null;
 	/** px the document runs below its last visible element (or the viewport, when shorter). */
 	height_excess: number;
+	/** Visible `.btn-primary` elements in the first viewport, and what they are. */
+	primary_count: number;
+	primaries: PrimaryButton[];
 	console_errors: string[];
 	error_testids: string[];
 	blocked_requests: string[];
@@ -507,6 +515,65 @@ const visible_content_bottom = (): number => {
 	return bottom;
 };
 
+/**
+ * Runs in the page: every visible `.btn-primary` inside the current (first)
+ * viewport, with the view it belongs to (an open modal/dialog, else the page)
+ * and a key shared by the same action repeated in sibling rows/cards — two
+ * primaries whose branches off their common ancestor have the same tag and
+ * classes and reach the button by the same path.
+ */
+const find_primaries = (): PrimaryButton[] => {
+	// oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate serialises find_primaries alone, so its helpers must live inside it
+	const signature = (element: Element): string =>
+		`${element.tagName.toLowerCase()}${Array.from(element.classList)
+			.toSorted()
+			.map((name) => `.${name}`)
+			.join("")}`;
+	// oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate serialises find_primaries alone, so its helpers must live inside it
+	const chain = (element: Element): Element[] => {
+		const nodes: Element[] = [];
+		for (let node: Element | null = element; node !== null; node = node.parentElement) nodes.unshift(node);
+		return nodes;
+	};
+	// oxlint-disable-next-line unicorn/consistent-function-scoping -- page.evaluate serialises find_primaries alone, so its helpers must live inside it
+	const path_below = (ancestor_chain: Element[], from: number): string =>
+		ancestor_chain.slice(from).map(signature).join(">");
+	const visible = Array.from(document.querySelectorAll(".btn-primary")).filter((element) => {
+		const rect = element.getBoundingClientRect();
+		if (rect.width < 2 || rect.height < 2) return false;
+		if (rect.bottom <= 0 || rect.top >= window.innerHeight || rect.right <= 0 || rect.left >= window.innerWidth)
+			return false;
+		const style = getComputedStyle(element);
+		return style.visibility !== "hidden" && style.opacity !== "0";
+	});
+	const chains = visible.map(chain);
+	const repeat_keys: (string | null)[] = visible.map(() => null);
+	for (let a = 0; a < chains.length; a++) {
+		for (let b = a + 1; b < chains.length; b++) {
+			const [left, right] = [chains[a], chains[b]];
+			let split = 0;
+			while (split < left.length && split < right.length && left[split] === right[split]) split++;
+			if (split === 0 || split >= left.length || split >= right.length) continue;
+			const [branch, other] = [left[split], right[split]];
+			const same_branch = signature(branch) === signature(other);
+			const same_path = path_below(left, split + 1) === path_below(right, split + 1);
+			if (!same_branch || !same_path) continue;
+			const key = `${path_below(left.slice(0, split), 0)}|${signature(branch)}|${path_below(left, split + 1)}`;
+			repeat_keys[a] = key;
+			repeat_keys[b] = key;
+		}
+	}
+	return visible.map((element, index) => {
+		const dialog = element.closest('dialog[open], [role="dialog"], [aria-modal="true"]');
+		const text = element.textContent.replace(/\s+/g, " ").trim();
+		return {
+			label: text === "" ? (element.getAttribute("aria-label") ?? signature(element)) : text,
+			view: dialog === null ? "page" : `dialog ${signature(dialog)}`,
+			repeat_key: repeat_keys[index],
+		};
+	});
+};
+
 type ShootOptions = { theme: Theme; mobile: boolean; crop: boolean; out_dir: string };
 
 const shoot = async (context: BrowserContext, entry: Planned, options: ShootOptions): Promise<Shot> => {
@@ -540,7 +607,15 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 
 	const base: Omit<
 		Shot,
-		"status" | "scroll_width" | "viewport_width" | "overflow_culprit" | "height_excess" | "network_idle" | "failure"
+		| "status"
+		| "scroll_width"
+		| "viewport_width"
+		| "overflow_culprit"
+		| "height_excess"
+		| "primary_count"
+		| "primaries"
+		| "network_idle"
+		| "failure"
 	> = {
 		app: target.app,
 		template: target.template,
@@ -567,6 +642,8 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 			viewport_width: 0,
 			overflow_culprit: null,
 			height_excess: 0,
+			primary_count: 0,
+			primaries: [],
 			network_idle: false,
 			failure: response.error,
 		};
@@ -592,6 +669,7 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 			? await page.evaluate(find_overflow_culprit, MOBILE_MAX_SCROLL_WIDTH)
 			: null;
 	const content_bottom = await page.evaluate(visible_content_bottom);
+	const primaries = await page.evaluate(find_primaries);
 	const shot = await settle(
 		page.screenshot({ path: join(options.out_dir, file), fullPage: !(options.crop || state?.viewport === true) }),
 	);
@@ -621,6 +699,8 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 			content_bottom,
 			viewport_height: measured.viewport_height,
 		}),
+		primary_count: primaries.length,
+		primaries,
 		error_testids: measured.error_testids,
 		failure,
 	};
@@ -657,6 +737,8 @@ const check_problems = (shots: readonly Shot[]): string[] => {
 			);
 		const overflow = overflow_problem(shot, label);
 		if (overflow !== null) problems.push(overflow);
+		const crowded = primary_problem(shot.primaries, label);
+		if (crowded !== null) problems.push(crowded);
 	}
 	return problems;
 };

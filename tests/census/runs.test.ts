@@ -8,6 +8,9 @@ import {
 	MOBILE_MAX_SCROLL_WIDTH,
 	overflow_problem,
 	overflows,
+	type PrimaryButton,
+	primary_decisions,
+	primary_problem,
 	runs_to_prune,
 	too_tall,
 } from "./runs";
@@ -91,5 +94,61 @@ describe("overflow check (no allowlist)", () => {
 
 	test("the allowlist file is gone", () => {
 		expect(existsSync(join(import.meta.dir, "overflow-allowlist.json"))).toBe(false);
+	});
+});
+
+const primary = (label: string, view = "page", repeat_key: string | null = null): PrimaryButton => ({
+	label,
+	view,
+	repeat_key,
+});
+
+describe("primary_problem", () => {
+	test("one primary on the page passes", () => {
+		expect(primary_problem([primary("save")], "x")).toBeNull();
+		expect(primary_problem([], "x")).toBeNull();
+	});
+
+	test("two different primaries on the page fail and name both", () => {
+		const problem = primary_problem([primary("projects →"), primary("go to projects →")], "main__index");
+		expect(problem).toContain("main__index");
+		expect(problem).toContain('"projects →", "go to projects →"');
+	});
+
+	test("an open modal is its own view: the page primary plus the modal's primary passes", () => {
+		expect(primary_problem([primary("start run"), primary("roll back", "dialog dialog.modal")], "x")).toBeNull();
+	});
+
+	test("two primaries inside one modal still fail", () => {
+		const problem = primary_problem(
+			[primary("confirm", "dialog dialog.modal"), primary("also confirm", "dialog dialog.modal")],
+			"x",
+		);
+		expect(problem).toContain("dialog dialog.modal");
+	});
+
+	test("a row action repeated down a list counts as one decision", () => {
+		const rows = [
+			primary("approve", "page", "list"),
+			primary("approve", "page", "list"),
+			primary("approve", "page", "list"),
+		];
+		expect(primary_decisions(rows).get("page")).toEqual(["approve"]);
+		expect(primary_problem(rows, "x")).toBeNull();
+	});
+
+	test("a repeated row action next to a separate page primary fails", () => {
+		const shots = [primary("new post"), primary("approve", "page", "list"), primary("approve", "page", "list")];
+		expect(primary_problem(shots, "x")).toContain('"new post", "approve"');
+	});
+
+	test("two different repeated groups are two decisions", () => {
+		const shots = [
+			primary("approve", "page", "runs"),
+			primary("approve", "page", "runs"),
+			primary("grant", "page", "grants"),
+		];
+		expect(primary_decisions(shots).get("page")).toEqual(["approve", "grant"]);
+		expect(primary_problem(shots, "x")).not.toBeNull();
 	});
 });

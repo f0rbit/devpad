@@ -66,3 +66,38 @@ export const overflow_problem = (
 			: ` — widest: ${shot.overflow_culprit.selector} (right ${String(shot.overflow_culprit.right)})`;
 	return `${label}: mobile scrollWidth ${String(shot.scroll_width)} > ${String(MOBILE_MAX_SCROLL_WIDTH)}${culprit}`;
 };
+
+/** A visible primary button inside the first viewport, as `find_primaries` reports it from the page. */
+export type PrimaryButton = {
+	/** Visible text (or aria-label), for the problem message. */
+	label: string;
+	/** `page`, or the open modal/dialog it sits in — a modal is its own view with its own primary. */
+	view: string;
+	/** Shared by primaries that are the same action repeated in sibling rows/cards; null when the button is one of a kind. */
+	repeat_key: string | null;
+};
+
+/**
+ * The distinct primary decisions per view: a row/card action repeated down a
+ * list (one `repeat_key`) is one decision however many rows show it.
+ */
+export const primary_decisions = (primaries: readonly PrimaryButton[]): Map<string, string[]> => {
+	const views = new Map<string, Map<string, string>>();
+	for (const [index, primary] of primaries.entries()) {
+		const decisions = views.get(primary.view) ?? new Map<string, string>();
+		const key = primary.repeat_key ?? `single:${String(index)}`;
+		if (!decisions.has(key)) decisions.set(key, primary.label);
+		views.set(primary.view, decisions);
+	}
+	return new Map([...views].map(([view, decisions]) => [view, [...decisions.values()]]));
+};
+
+/** One primary per view (the page, and each open modal on its own). */
+export const primary_problem = (primaries: readonly PrimaryButton[], label: string): string | null => {
+	const crowded = [...primary_decisions(primaries)].filter(([, decisions]) => decisions.length > 1);
+	if (crowded.length === 0) return null;
+	const detail = crowded
+		.map(([view, decisions]) => `${view}: ${decisions.map((text) => `"${text}"`).join(", ")}`)
+		.join("; ");
+	return `${label}: more than one primary button in the first viewport — ${detail}`;
+};
