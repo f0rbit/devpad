@@ -521,6 +521,16 @@ export type TaskIssueState = (typeof TASK_ISSUE_STATES)[number];
 export const TASK_ISSUE_COMPLETE_ON = ["closed", "released"] as const;
 export type TaskIssueCompleteOn = (typeof TASK_ISSUE_COMPLETE_ON)[number];
 
+// AD-6 — the task fields a GitHub mirror OWNS while it is attached: the App
+// webhook writes them from upstream state, so a user/agent edit of a
+// locked field is rejected with 409 `github_owned` (see
+// `services/graph/ownership.ts`'s `owned_field_violations`). `locked_fields`
+// on every task read is exactly this list while the mirror is active, and
+// empty once `detached_at` is set. Lives next to the mirror binding it
+// governs; the write-side service imports it from here.
+export const GITHUB_OWNED_TASK_FIELDS = ["title", "description"] as const;
+export type GithubOwnedTaskField = (typeof GITHUB_OWNED_TASK_FIELDS)[number];
+
 export const task_issue = sqliteTable(
 	"task_issue",
 	{

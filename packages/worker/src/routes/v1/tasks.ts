@@ -225,10 +225,12 @@ app.get("/ready", requireAuth, async (c) => {
 		cursor: query.cursor,
 	});
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
-	return c.json({
-		...result.value,
-		items: filter_to_scope(project_scope_of(c), result.value.items, (t) => t.project_id),
-	});
+
+	// devpad inbox (AD-19, task 1.7) — ownership rides every read.
+	const in_scope = filter_to_scope(project_scope_of(c), result.value.items, (t) => t.project_id);
+	const with_meta = await graph.attach_ownership(db, in_scope);
+	if (!with_meta.ok) return c.json({ error: with_meta.error.kind }, 500);
+	return c.json({ items: with_meta.value, next_cursor: result.value.next_cursor });
 });
 
 app.get("/:id/tree", requireAuth, async (c) => {
@@ -261,9 +263,15 @@ app.get("/:id/tree", requireAuth, async (c) => {
 	const edge_summary_result = await graph.edge_summary_for(db, all_ids);
 	if (!edge_summary_result.ok) return c.json({ error: edge_summary_result.error.kind }, 500);
 
+	// devpad inbox (AD-19, task 1.7) — ownership rides every read (root +
+	// descendants in ONE batched read; [0] is the root, the rest the subtree).
+	const with_meta = await graph.attach_ownership(db, [root, ...result.value]);
+	if (!with_meta.ok) return c.json({ error: with_meta.error.kind }, 500);
+	const [root_meta] = with_meta.value;
+
 	return c.json({
-		task: root,
-		descendants: result.value,
+		task: root_meta,
+		descendants: with_meta.value.slice(1),
 		rollups: rollups_result.value,
 		edge_summary: edge_summary_result.value,
 	});
@@ -317,7 +325,11 @@ app.get("/:id/near", requireAuth, async (c) => {
 	);
 	if (!rollups_result.ok) return c.json({ error: rollups_result.error.kind }, 500);
 
-	return c.json({ ...result.value, tasks: tasks_in_scope, links: links_in_scope, rollups: rollups_result.value });
+	// devpad inbox (AD-19, task 1.7) — ownership rides every read.
+	const with_meta = await graph.attach_ownership(db, tasks_in_scope);
+	if (!with_meta.ok) return c.json({ error: with_meta.error.kind }, 500);
+
+	return c.json({ ...result.value, tasks: with_meta.value, links: links_in_scope, rollups: rollups_result.value });
 });
 
 app.post("/:id/claim", requireAuth, zValidator("json", claim_request), async (c) => {

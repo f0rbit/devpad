@@ -1,4 +1,4 @@
-import type { Task, TaskLink } from "@devpad/schema";
+import type { TaskLink, TaskRead } from "@devpad/schema";
 import { task, task_link } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
@@ -6,6 +6,7 @@ import { and, eq } from "drizzle-orm";
 import { batchedQuery } from "../batch.js";
 import { errors, type ServiceError } from "../errors.js";
 import { getProjectById } from "../projects.js";
+import { attach_ownership } from "./task-issues.js";
 import { type RollupCounts, rollups_for } from "./rollup.js";
 
 /**
@@ -31,7 +32,7 @@ export type ProjectGraphCappedError = {
 export type ProjectGraphError = ServiceError | ProjectGraphCappedError;
 
 export type ProjectGraph = {
-	tasks: Task[];
+	tasks: TaskRead[];
 	links: TaskLink[];
 	rollups: Record<string, RollupCounts>;
 };
@@ -93,5 +94,11 @@ export async function project_graph(
 	const rollups_result = await rollups_for(db, task_ids);
 	if (!rollups_result.ok) return rollups_result;
 
-	return ok({ tasks: task_rows, links, rollups: rollups_result.value });
+	// devpad inbox (AD-19, task 1.7) — the canvas draws ownership on every
+	// node: the mirror binding + lock ride the SAME read, via the batched
+	// `issues_for` reader (one chunked IN query, never N+1).
+	const tasks_result = await attach_ownership(db, task_rows);
+	if (!tasks_result.ok) return tasks_result;
+
+	return ok({ tasks: tasks_result.value, links, rollups: rollups_result.value });
 }

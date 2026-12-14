@@ -98,6 +98,7 @@ import type {
 	TagWithTypedColor,
 	Task,
 	TaskLink,
+	TaskRead,
 	TaskWithDetails,
 	TodoUpdate,
 	UpsertProject,
@@ -125,6 +126,7 @@ import type {
 	ThreadMarker,
 	UpsertHook,
 } from "@devpad/schema/validation";
+import { project_graph_response } from "@devpad/schema/validation";
 
 /** Wire shape returned by every hooks route — `secret_encrypted` never round-trips (see `packages/core/src/services/hooks/registry.ts`'s `PublicHook`). */
 export type PublicHook = Omit<Hook, "action" | "trigger"> & { trigger: HookTrigger; action: HookActionPublic };
@@ -184,18 +186,18 @@ type FoldDiff =
 type FoldVerifyReport = { milestone_count: number; goal_count: number; diffs: FoldDiff[]; clean: boolean };
 type ReconcileCssReport = { scanned: number; reconciled: string[] };
 
-type ReadyResponse = { items: Task[]; next_cursor: string | null };
+type ReadyResponse = { items: TaskRead[]; next_cursor: string | null };
 /** `rollups` is keyed by task id — see `packages/core/src/services/graph/rollup.ts`'s `RollupCounts`; a childless task is simply absent. */
 export type RollupCounts = { direct_done: number; direct_total: number; subtree_done: number; subtree_total: number };
 /** Keyed by task id — see `packages/core/src/services/graph/edge-summary.ts`'s `EdgeSummary`; single source of truth for the outline's row-level ⛓/ready/⚡/stale chips. */
 export type EdgeSummary = { blocked_count: number; ready: boolean; hook: boolean; stale: boolean };
 type TreeResponse = {
-	task: Task;
-	descendants: Task[];
+	task: TaskRead;
+	descendants: TaskRead[];
 	rollups: Partial<Record<string, RollupCounts>>;
 	edge_summary: Partial<Record<string, EdgeSummary>>;
 };
-type NearResponse = { links: TaskLink[]; tasks: Task[]; rollups: Partial<Record<string, RollupCounts>> };
+type NearResponse = { links: TaskLink[]; tasks: TaskRead[]; rollups: Partial<Record<string, RollupCounts>> };
 /** v2.4 (B2 critic carry-over) — the milestone lens's one batched read; see `packages/core/src/services/milestones.ts`'s `MilestoneLens`. */
 export type MilestoneLensRow = {
 	milestone: Milestone;
@@ -566,9 +568,16 @@ export class ApiClient {
 		 * Whole-project graph read (v2.5, canvas home task P2.2) — every task
 		 * in the project (fold kinds included), every in-project task_link,
 		 * and batched rollups. Backs the canvas' spatial view of the project.
+		 * devpad inbox (AD-19, task 1.7) — Zod-parsed: every task carries
+		 * `issue` + `locked_fields` (`project_graph_task`), mirroring the
+		 * route's own server-side validation of the same schema.
 		 */
 		graph: (project_id: string): Promise<ApiResult<ProjectGraphResponse>> =>
-			wrap(() => this.clients.projects.get<ProjectGraphResponse>(`/projects/${project_id}/graph`)),
+			wrap(async () =>
+				project_graph_response.parse(
+					await this.clients.projects.get<unknown>(`/projects/${project_id}/graph`),
+				),
+			),
 
 		/**
 		 * Canvas view-state (v2.5, task P3.1) — pinned node positions.

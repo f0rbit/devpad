@@ -13,6 +13,7 @@ import { legacy_goal_id } from "./graph/legacy-goal.js";
 import { type EmitEventInput, write_with_event } from "./graph/outbox.js";
 import { check_owned_fields, GITHUB_OWNED_TASK_FIELDS } from "./graph/ownership.js";
 import { refresh_rollup_chain } from "./graph/rollup.js";
+import { issues_for } from "./graph/task-issues.js";
 import { getTaskTags, upsertTag } from "./tags.js";
 
 export type Task = TaskWithDetails;
@@ -40,7 +41,7 @@ async function fetchTasksWithDetails(
 	const tasks: Task[] = [];
 	for (const t of fetched_tasks) {
 		if (t.codebase_tasks === null) {
-			tasks.push({ task: t.task, codebase_tasks: null, tags: [] });
+			tasks.push({ task: t.task, codebase_tasks: null, tags: [], issue: null, locked_fields: [] });
 			continue;
 		}
 		const context = scan_context_stored.safeParse(t.codebase_tasks.context);
@@ -51,7 +52,13 @@ async function fetchTasksWithDetails(
 				message: `codebase_tasks.context (${t.codebase_tasks.id}): ${context.error.message}`,
 			});
 		}
-		tasks.push({ task: t.task, codebase_tasks: { ...t.codebase_tasks, context: context.data }, tags: [] });
+		tasks.push({
+			task: t.task,
+			codebase_tasks: { ...t.codebase_tasks, context: context.data },
+			tags: [],
+			issue: null,
+			locked_fields: [],
+		});
 	}
 
 	const task_ids = tasks.map((t) => t.task.id);
@@ -72,6 +79,17 @@ async function fetchTasksWithDetails(
 		for (const t of tasks) {
 			t.tags = mapped_tags.get(t.task.id) ?? [];
 		}
+	}
+
+	// devpad inbox (AD-19, task 1.7) — the mirror binding + GitHub-owned lock
+	// ride every read; `issues_for` is the batched reader (one indexed IN
+	// query, never N+1).
+	const metas_result = await issues_for(db, task_ids);
+	if (!metas_result.ok) return err(metas_result.error);
+	for (const t of tasks) {
+		const meta = metas_result.value[t.task.id];
+		t.issue = meta.issue;
+		t.locked_fields = meta.locked_fields;
 	}
 
 	await derive_goal_ids(db, tasks);

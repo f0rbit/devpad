@@ -5,6 +5,7 @@ import {
 	COMPLETED_VIA_VALUES,
 	COMPLETION_POLICIES,
 	DOCUMENT_KINDS,
+	GITHUB_OWNED_TASK_FIELDS,
 	SDLC_STAGES,
 	SIGNOFF_CHECKPOINTS,
 	SIGNOFF_DECISIONS,
@@ -14,6 +15,8 @@ import {
 	task_link,
 	TASK_EVENT_ACTORS,
 	TASK_EVENT_KINDS,
+	TASK_ISSUE_COMPLETE_ON,
+	TASK_ISSUE_STATES,
 	TASK_KINDS,
 	TASK_LINK_KINDS,
 	THREAD_STATUSES,
@@ -777,7 +780,39 @@ export type ToggleHookEnabled = z.infer<typeof toggle_hook_enabled>;
 // `task_link` Drizzle tables (single source of truth: the DB schema, not a
 // hand-duplicated shape that could drift from it) rather than re-declaring
 // every column by hand like `upsert_task_link` does for its narrower input.
-export const project_graph_task = createSelectSchema(task);
+//
+// devpad inbox (AD-19, task 1.7) — every task row the graph read returns
+// ALSO carries the mirror binding (`issue`) and the GitHub-owned lock
+// (`locked_fields`); `issues_for` is the batched reader that fills them.
+
+/** `task_issue.labels` — GitHub label names, as reported by the App webhook. */
+export const issue_labels = z.array(z.string());
+export type IssueLabels = z.infer<typeof issue_labels>;
+
+export const task_issue_read = z.object({
+	repo: z.string().min(1),
+	number: z.number().int().positive(),
+	url: z.string().min(1),
+	state: z.enum(TASK_ISSUE_STATES),
+	state_reason: z.string().nullable(),
+	labels: issue_labels,
+	comments: z.number().int().nonnegative(),
+	author_login: z.string().nullable(),
+	complete_on: z.enum(TASK_ISSUE_COMPLETE_ON),
+	detached: z.boolean(),
+});
+export type TaskIssueRead = z.infer<typeof task_issue_read>;
+
+export const task_ownership_meta = z.object({
+	issue: task_issue_read.nullable(),
+	locked_fields: z.array(z.enum(GITHUB_OWNED_TASK_FIELDS)),
+});
+export type TaskOwnershipMeta = z.infer<typeof task_ownership_meta>;
+
+export const project_graph_task = createSelectSchema(task).extend({
+	issue: task_issue_read.nullable(),
+	locked_fields: z.array(z.enum(GITHUB_OWNED_TASK_FIELDS)),
+});
 export const project_graph_link = createSelectSchema(task_link);
 export const project_graph_rollup_counts = z.object({
 	direct_done: z.number().int(),
@@ -908,10 +943,6 @@ export const analysis_threshold_dsl = z.string();
 /** `pipeline_package.script_name_overrides` — stage → script-name map. */
 export const script_name_overrides = z.record(z.string(), z.string());
 export type ScriptNameOverrides = z.infer<typeof script_name_overrides>;
-
-/** `task_issue.labels` — GitHub label names, as reported by the App webhook. */
-export const issue_labels = z.array(z.string());
-export type IssueLabels = z.infer<typeof issue_labels>;
 
 /** `github_installation.permissions` — the installation's permission set (e.g. `{ issues: "write" }`), as reported by GitHub. */
 export const installation_permissions = z.record(z.string(), z.string());

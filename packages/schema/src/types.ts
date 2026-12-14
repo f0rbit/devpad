@@ -38,6 +38,7 @@ import type {
 	user,
 	github_installation,
 	github_repo_sync,
+	GithubOwnedTaskField,
 } from "./database/schema.js";
 import type {
 	config_schema,
@@ -46,6 +47,8 @@ import type {
 	scan_diff_proposal,
 	ScanDiffResult,
 	save_config_request,
+	TaskIssueRead,
+	TaskOwnershipMeta,
 	update_action,
 	update_user,
 	upsert_goal,
@@ -90,6 +93,7 @@ export type {
 	ThreadStatus,
 } from "./database/schema.js";
 export { GRAPH_CHILDREN_CAP, GRAPH_DEPTH_CAP } from "./database/schema.js";
+export { GITHUB_OWNED_TASK_FIELDS, type GithubOwnedTaskField } from "./database/schema.js";
 
 // Database table select types (inferred from Drizzle schema)
 export type User = InferSelectModel<typeof user>;
@@ -168,7 +172,23 @@ export type TaskWithDetails = {
 	task: Task;
 	codebase_tasks: CodebaseTask | null;
 	tags: string[];
+	// devpad inbox (AD-19, task 1.7) — the mirror binding (`issue`) and the
+	// GitHub-owned lock (`locked_fields`) every task read carries. `issue`
+	// is null when the task isn't mirrored; `locked_fields` is the constant
+	// list while the mirror is attached and empty once detached (or absent).
+	issue: TaskIssueRead | null;
+	locked_fields: GithubOwnedTaskField[];
 };
+
+/**
+ * A plain task row enriched with the ownership facts (AD-19) — the wire
+ * shape of the task objects inside the graph read payloads (tree, near,
+ * ready, `projects.graph`). `Task & meta` rather than the DB row alone so
+ * the graph primitives' `Task[]` rows can be enriched in place.
+ */
+export type TaskRead = Task & TaskOwnershipMeta;
+
+export type { TaskIssueRead, TaskOwnershipMeta } from "./validation.js";
 
 export type ProjectWithTasks = {
 	project: Project;

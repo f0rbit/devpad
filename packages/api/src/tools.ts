@@ -188,14 +188,16 @@ export const tools: Record<string, ToolDefinition> = {
 	// Tasks
 	devpad_tasks_list: define_tool({
 		name: "devpad_tasks_list",
-		description: "List tasks, optionally filtered by project or tag",
+		description:
+			"List tasks, optionally filtered by project or tag. Each task carries `issue` (GitHub mirror, null when unmirrored) and `locked_fields` — when non-empty, title/description are owned by GitHub and edits return 409 github_owned.",
 		inputSchema: task_filters,
 		execute: async (client, input) => unwrap(await client.tasks.list(input)),
 	}),
 
 	devpad_tasks_get: define_tool({
 		name: "devpad_tasks_get",
-		description: "Get task by ID",
+		description:
+			"Get task by ID. Carries `issue` and `locked_fields` — when non-empty, title/description are owned by GitHub and edits return 409 github_owned.",
 		inputSchema: task_by_id,
 		execute: async (client, input) => unwrap(await client.tasks.find(input.id)),
 	}),
@@ -203,7 +205,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_upsert: define_tool({
 		name: "devpad_tasks_upsert",
 		description:
-			"Create or update a task (set deleted=true to delete). Returns 409 if entity is protected by user - pass force=true to override.",
+			"Create or update a task (set deleted=true to delete). Returns 409 if entity is protected by user - pass force=true to override. If the task's `locked_fields` is non-empty it is mirrored from a GitHub issue: title/description are owned by upstream and every edit (with or without force) returns 409 github_owned — change them on GitHub instead.",
 		inputSchema: upsert_todo,
 		execute: async (client, input) => unwrap(await client.tasks.upsert(input)),
 	}),
@@ -471,7 +473,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_ready: define_tool({
 		name: "devpad_tasks_ready",
 		description:
-			"List tasks ready to work: not completed, not blocked by an incomplete 'blocks' edge, no incomplete children, start_time null-or-passed",
+			"List tasks ready to work: not completed, not blocked by an incomplete 'blocks' edge, no incomplete children, start_time null-or-passed. Each item carries `locked_fields` — never edit a non-empty task's title/description (GitHub owns them).",
 		inputSchema: z.object({
 			project_id: z.string().optional().describe("Filter by project ID"),
 			limit: z.number().int().positive().optional().describe("Page size (default 20, max 100)"),
@@ -482,7 +484,8 @@ export const tools: Record<string, ToolDefinition> = {
 
 	devpad_tasks_tree: define_tool({
 		name: "devpad_tasks_tree",
-		description: "Get a task and its bounded descendant subtree",
+		description:
+			"Get a task and its bounded descendant subtree. Each task carries `issue` and `locked_fields` — never edit a non-empty task's title/description (GitHub owns them).",
 		inputSchema: z.object({
 			id: z.string().describe("Task ID"),
 			depth: z.number().int().positive().optional().describe("Max hops down (default/cap: GRAPH_DEPTH_CAP)"),
@@ -492,7 +495,8 @@ export const tools: Record<string, ToolDefinition> = {
 
 	devpad_tasks_near: define_tool({
 		name: "devpad_tasks_near",
-		description: "Get the depth-2 link neighborhood around a task, including backlinks",
+		description:
+			"Get the depth-2 link neighborhood around a task, including backlinks. Each task carries `issue` and `locked_fields` — never edit a non-empty task's title/description (GitHub owns them).",
 		inputSchema: z.object({
 			id: z.string().describe("Task ID"),
 		}),
@@ -515,7 +519,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_done: define_tool({
 		name: "devpad_tasks_done",
 		description:
-			"Complete a task through the single completion entrypoint (CompletionEngine). Returns { completed, bubbled, hooks_fired } — bubbled is the ordered chain of ancestors an auto_children cascade also completed. 409 on stale base_rev or if already completed.",
+			"Complete a task through the single completion entrypoint (CompletionEngine). Returns { completed, bubbled, hooks_fired } — bubbled is the ordered chain of ancestors an auto_children cascade also completed. 409 on stale base_rev or if already completed. A task mirrored from a GitHub issue completes only when GitHub closes the issue — done returns 409 github_owned until then.",
 		inputSchema: z.object({
 			id: z.string().describe("Task ID"),
 			base_rev: z.number().int().describe("Expected current rev — optimistic concurrency guard"),
@@ -554,7 +558,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_apply: define_tool({
 		name: "devpad_tasks_apply",
 		description:
-			"Batch apply create/update/reparent/link/unlink/claim/complete ops atomically, with $0/$1… temp handles for subtree creation. Replaying the same idempotency_key returns the prior response verbatim.",
+			"Batch apply create/update/reparent/link/unlink/claim/complete ops atomically, with $0/$1… temp handles for subtree creation. Replaying the same idempotency_key returns the prior response verbatim. An update op touching `locked_fields` of a GitHub-mirrored task returns 409 github_owned — mirror changes come from the webhook, never edits.",
 		inputSchema: apply_request,
 		execute: async (client, input) => unwrap(await client.tasks.apply(input)),
 	}),

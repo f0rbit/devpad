@@ -59,11 +59,16 @@ export type {
 	SaveConfigRequest,
 	Signoff,
 	Task,
+	TaskIssueRead,
+	TaskOwnershipMeta,
+	TaskRead,
 	TaskWithDetails,
 	UpsertProject,
 	UpsertTag,
 	UpsertTodo,
 } from "@devpad/schema/types";
+export { GITHUB_OWNED_TASK_FIELDS } from "@devpad/schema/types";
+export type { GithubOwnedTaskField } from "@devpad/schema/types";
 export type { DecideCheckpointRequest, ReviewItem, ReviewItemKind } from "@devpad/schema/validation";
 export type {
 	ApplyResponse,
