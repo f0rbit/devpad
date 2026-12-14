@@ -13,12 +13,12 @@ async function parseWebhookResponse(response: Response) {
 	return webhook_response.parse(await response.json());
 }
 
-// Matches `dev.ts`'s stable dev-only fallback for GITHUB_WEBHOOK_SECRET —
+// Matches `dev.ts`'s stable dev-only fallback for GITHUB_APP_WEBHOOK_SECRET —
 // deterministic regardless of which integration test file happens to
 // trigger the shared server's one-time startup first (bun runs test files
 // sequentially, not "load all, then run all", so per-file env mutation
 // isn't reliable here).
-const WEBHOOK_SECRET = process.env.GITHUB_WEBHOOK_SECRET ?? "dev-github-webhook-secret";
+const WEBHOOK_SECRET = process.env.GITHUB_APP_WEBHOOK_SECRET ?? "dev-github-webhook-secret";
 
 const t = setupIntegration();
 

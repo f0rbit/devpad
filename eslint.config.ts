@@ -657,8 +657,12 @@ export default define_lint_config({
 			// `packages/core/src/ui/**` (Solid components, Astro middleware, styles) sits ON
 			// TOP of the services; a service importing it drags browser/JSX code into the
 			// worker and the orchestrator bundles. Relative `../ui` hops and the
-			// `@devpad/core/ui*` self-reference are both banned. Only override that sets
-			// `no-restricted-imports`, so its options can't be replaced by a later object.
+			// `@devpad/core/ui*` self-reference are both banned. PLUS (devpad-inbox 1.2,
+			// AD-2): `services/github/app-token.ts` is the ONLY module touching the App
+			// private key — inside services it is importable only from `app-provider.ts`
+			// and its own tests (the allow block right below). A later object replaces
+			// this rule's options per file, so the outside-services companion block
+			// further down re-states the app-token ban for the rest of the tree.
 			files: ["packages/core/src/services/**"],
 			rules: {
 				"no-restricted-imports": [
@@ -669,6 +673,58 @@ export default define_lint_config({
 								regex: "^(\\.\\./)+ui(/|$)|^@devpad/core/ui(/|$)",
 								message:
 									"packages/core/src/services must not import packages/core/src/ui — move the shared code into services (or schema) and import it from the UI instead.",
+							},
+							{
+								regex: "(^|/)app-token(\\.js|\\.ts)?$",
+								message:
+									"services/github/app-token is the only module that touches GITHUB_APP_PRIVATE_KEY — import it only from app-provider.ts (or its tests).",
+							},
+						],
+					},
+				],
+			},
+		},
+		{
+			// devpad-inbox (task 1.2, AD-2) — the app-token ALLOW block: the
+			// provider (its only consumer), the module itself, and its tests. The
+			// no-restricted-imports options are restated WITHOUT the app-token
+			// pattern, keeping the ui-layering ban for app-provider.
+			files: [
+				"packages/core/src/services/github/app-provider.ts",
+				"packages/core/src/services/github/app-token.ts",
+				"packages/core/src/services/github/__tests__/**",
+			],
+			rules: {
+				"no-restricted-imports": [
+					"error",
+					{
+						patterns: [
+							{
+								regex: "^(\\.\\./)+ui(/|$)|^@devpad/core/ui(/|$)",
+								message:
+									"packages/core/src/services must not import packages/core/src/ui — move the shared code into services (or schema) and import it from the UI instead.",
+							},
+						],
+					},
+				],
+			},
+		},
+		{
+			// devpad-inbox (task 1.2, AD-2) — companion to the services blocks
+			// above: OUTSIDE packages/core/src/services, nothing may import
+			// app-token at all (the private-key module). app-provider.ts
+			// re-exports the public types; import those instead.
+			files: ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
+			ignores: [...TEST_GLOBS, "packages/core/src/services/**"],
+			rules: {
+				"no-restricted-imports": [
+					"error",
+					{
+						patterns: [
+							{
+								regex: "(^|/)app-token(\\.js|\\.ts)?$|@devpad/core/services/github/app-token$",
+								message:
+									"services/github/app-token is the only module that touches GITHUB_APP_PRIVATE_KEY — import it only from app-provider.ts (or its tests).",
 							},
 						],
 					},

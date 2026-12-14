@@ -1,4 +1,5 @@
 import { Database } from "bun:sqlite";
+import type { GitHubAppProvider } from "@devpad/core/services/github/app-provider";
 import { createContext as createBlogContext } from "@devpad/core/services/blog";
 import { InMemoryDispatcher, NoopActionExecutor, process_task_event } from "@devpad/core/services/hooks";
 import { createMediaContext, defaultProviderFactory } from "@devpad/core/services/media";
@@ -16,6 +17,8 @@ export type BunServerOptions = {
 	migration_paths?: string[];
 	/** Tests inject the in-memory media OAuth fake here (see `ApiOptions.media_oauth`). */
 	media_oauth?: MediaOAuthProvider;
+	/** Tests inject the in-memory GitHub App provider fake here (see `ApiOptions.github_app_provider`). */
+	github_app_provider?: GitHubAppProvider;
 	/** Tests inject a fake GitHub REST `fetch` for media sync (the provider's octokit `request.fetch`). */
 	github_fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 };
@@ -69,7 +72,14 @@ export function createBunApp(options: BunServerOptions) {
 		// above) rather than leaving it unset — deterministic regardless of
 		// which integration test file happens to trigger the shared server's
 		// one-time startup first.
-		github_webhook_secret: process.env.GITHUB_WEBHOOK_SECRET ?? "dev-github-webhook-secret",
+		github_app: {
+			app_id: process.env.GITHUB_APP_ID ?? "dev-app",
+			slug: process.env.GITHUB_APP_SLUG ?? "devpad-dev",
+			client_id: process.env.GITHUB_APP_CLIENT_ID ?? "dev-client-id",
+			private_key: process.env.GITHUB_APP_PRIVATE_KEY ?? "dev-not-a-real-key",
+			webhook_secret: process.env.GITHUB_APP_WEBHOOK_SECRET ?? "dev-github-webhook-secret",
+			client_secret: process.env.GITHUB_APP_CLIENT_SECRET ?? "dev-client-secret",
+		},
 	};
 
 	const oauth_secrets: OAuthSecrets = {
@@ -121,6 +131,7 @@ export function createBunApp(options: BunServerOptions) {
 		// register sessions via the same `dev_session_introspector()` singleton.
 		session_introspector: dev_session_introspector(),
 		media_oauth: options.media_oauth,
+		github_app_provider: options.github_app_provider,
 	});
 
 	const fetch = (request: Request) => app.fetch(request);

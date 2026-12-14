@@ -1,6 +1,6 @@
 import { createMiddleware } from "hono/factory";
 import type { AppConfig, AppContext, OAuthSecrets } from "../bindings.js";
-import { validate_env } from "../env-schema.js";
+import { github_app_setting, validate_env } from "../env-schema.js";
 
 export const configMiddleware = createMiddleware<AppContext>(async (c, next) => {
 	const env = c.env;
@@ -25,7 +25,10 @@ export const configMiddleware = createMiddleware<AppContext>(async (c, next) => 
 		git_sha: env.GIT_SHA,
 		pipelines_api_base: env.PIPELINES_API_BASE,
 		pipelines_token: env.PIPELINES_TOKEN,
-		github_webhook_secret: env.GITHUB_WEBHOOK_SECRET,
+		// devpad-inbox (task 1.2, AD-2) — `not_configured` when the App
+		// credential set is absent; a production partial set already failed
+		// `validate_env` above, so this degrades visibly either way.
+		github_app: github_app_setting(env),
 	};
 
 	const oauth_secrets: OAuthSecrets = {

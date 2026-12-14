@@ -554,7 +554,15 @@ async function start_workerd_server(): Promise<TestDb> {
 			PULSE_API_BASE: WORKERD_PULSE_ORIGIN,
 			PIPELINES_API_BASE: PIPELINES_STUB_ORIGIN,
 			PIPELINES_TOKEN: PIPELINES_STUB_TOKEN,
-			GITHUB_WEBHOOK_SECRET: "dev-github-webhook-secret",
+			// devpad-inbox (task 1.2, AD-20) — the App webhook secret now lives
+			// in the `github_app` config; the whole dev set keeps the inbound
+			// webhook route (route reads `github_app.webhook_secret`) green.
+			GITHUB_APP_ID: "dev-app",
+			GITHUB_APP_SLUG: "devpad-dev",
+			GITHUB_APP_CLIENT_ID: "dev-client-id",
+			GITHUB_APP_PRIVATE_KEY: "dev-not-a-real-key",
+			GITHUB_APP_WEBHOOK_SECRET: "dev-github-webhook-secret",
+			GITHUB_APP_CLIENT_SECRET: "dev-client-secret",
 			...MEDIA_OAUTH_TEST_SECRETS,
 		},
 		outbound: workerd_outbound,

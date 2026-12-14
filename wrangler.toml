@@ -29,6 +29,18 @@ DEVPAD_PROJECT_ID = "project_3f0035e0-8530-4542-a087-75a11a419ac3"
 # Orchestrator singleton the /v1 pipelines proxy forwards to (pair with the PIPELINES_TOKEN secret)
 PIPELINES_API_BASE = "https://devpad-pipelines.dev-818.workers.dev"
 
+# devpad-inbox (AD-2/AD-21) — the GitHub App credential set. Production ONLY
+# (preview forbids every GITHUB_APP_* field; env-schema enforces all-or-none).
+# Vars (uncomment with real values at App-creation time, task 1.0):
+# GITHUB_APP_ID = "..."
+# GITHUB_APP_SLUG = "..."
+# GITHUB_APP_CLIENT_ID = "..."
+# Secrets (set via `wrangler secret put <NAME>`; NEVER in this file):
+# GITHUB_APP_PRIVATE_KEY      (PKCS#8 PEM — convert GitHub's PKCS#1 download:
+#                              openssl pkcs8 -topk8 -nocrypt -in key.pem -out key-pkcs8.pem)
+# GITHUB_APP_WEBHOOK_SECRET
+# GITHUB_APP_CLIENT_SECRET
+
 [[d1_databases]]
 binding = "DB"
 database_name = "devpad-unified-db"
@@ -157,6 +169,9 @@ invocation_logs = true
 # REDDIT_CLIENT_SECRET
 # TWITTER_CLIENT_ID
 # TWITTER_CLIENT_SECRET
+#
+# devpad-inbox (AD-21): GITHUB_APP_* is FORBIDDEN on preview — the App is
+# production-only; a preview Worker answers 501 github_app_not_configured.
 
 # Pulse self-instrumentation (set once devpad is registered as a project on pulse):
 # PULSE_INTERNAL_KEY            (devpad bearer with scope=pulse, server-to-server proxy)

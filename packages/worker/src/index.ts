@@ -23,6 +23,7 @@ import { create_cloudflare_backend } from "@f0rbit/corpus/cloudflare";
 import { createPulse } from "@f0rbit/pulse-client";
 import { pulseTracing } from "@f0rbit/pulse-client/hono";
 import { make_log, noop_log } from "./lib/log.js";
+import type { GitHubAppProvider } from "@devpad/core/services/github/app-provider";
 import { strip_internal_auth_headers } from "./lib/strip-internal-headers.js";
 import { cached_introspect, rpc_session_introspector, type SessionIntrospector } from "./lib/session-introspector.js";
 import { corpus_r2 } from "./corpus-r2.js";
@@ -73,6 +74,13 @@ export type ApiOptions = {
 	 * Undefined in the real Workers runtime → the HTTP implementation.
 	 */
 	media_oauth?: MediaOAuthProvider;
+	/**
+	 * devpad-inbox (task 1.2) — the GitHub App provider, injected the same
+	 * way `media_oauth` is (the in-memory fake in tests). Undefined in the
+	 * real Workers runtime → the HTTP implementation built from
+	 * `config.github_app`.
+	 */
+	github_app_provider?: GitHubAppProvider;
 };
 
 type AstroHandler = {
@@ -239,6 +247,18 @@ export const createApi = (options?: ApiOptions) => {
 		const injected_media_oauth = options.media_oauth;
 		app.use("*", async (c, next) => {
 			c.set("media_oauth", injected_media_oauth);
+			await next();
+		});
+	}
+
+	// devpad-inbox (task 1.2) — the GitHub App provider seam, injected the
+	// same way `media_oauth` is for the bun dev/test path. Undefined in the
+	// real Workers runtime; routes fall back to building the HTTP provider
+	// from `config.github_app` (or 501 `github_app_not_configured`).
+	if (options?.github_app_provider) {
+		const injected_github_app_provider = options.github_app_provider;
+		app.use("*", async (c, next) => {
+			c.set("github_app_provider", injected_github_app_provider);
 			await next();
 		});
 	}

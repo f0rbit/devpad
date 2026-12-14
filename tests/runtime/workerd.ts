@@ -506,7 +506,7 @@ const resolve_bindings = (specs: Spec[], profile: Profile): ResolvedBindings => 
 
 /**
  * Overrides for OPTIONAL var/secret bindings the profile leaves unset (e.g.
- * `GITHUB_WEBHOOK_SECRET`) become bindings; any other unknown override is
+ * `GITHUB_APP_WEBHOOK_SECRET`) become bindings; any other unknown override is
  * a typed error rather than silently ignored.
  */
 const unprofiled_overrides = (

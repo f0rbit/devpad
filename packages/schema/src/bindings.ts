@@ -71,10 +71,15 @@ export type Bindings = {
 	PIPELINES_SESSIONS?: PipelinesSessionsBinding;
 	PIPELINES_API_BASE?: string;
 	PIPELINES_TOKEN?: string;
-	// v2.4 (task A3.6) — GitHub App webhook signing secret. Absent means the
-	// inbound receiver rejects every request with a clean 501, not a crash
-	// (the App itself is a user ops prerequisite, documented in AGENTS.md).
-	GITHUB_WEBHOOK_SECRET?: string;
+	// devpad-inbox (task 1.2, AD-2) — the GitHub App credential set, read
+	// only through middleware/config.ts into a typed `github_app` setting.
+	// All-or-none in production (`validate_env`); absent on preview by design.
+	GITHUB_APP_ID?: string;
+	GITHUB_APP_SLUG?: string;
+	GITHUB_APP_CLIENT_ID?: string;
+	GITHUB_APP_PRIVATE_KEY?: string;
+	GITHUB_APP_WEBHOOK_SECRET?: string;
+	GITHUB_APP_CLIENT_SECRET?: string;
 	ENVIRONMENT: string;
 	API_URL: string;
 	FRONTEND_URL: string;

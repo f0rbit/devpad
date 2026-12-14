@@ -35,6 +35,10 @@
 		"./services/media/cron": "./src/services/media/cron/index.ts",
 		"./services/media/storage": "./src/services/media/storage.ts",
 		"./services/media/sync": "./src/services/media/sync.ts",
+		// devpad-inbox (task 1.2) — the GitHub App provider seam. app-token is
+		// deliberately NOT exported: an eslint no-restricted-imports rule
+		// keeps the private-key module importable only from app-provider.ts.
+		"./services/github/app-provider": "./src/services/github/app-provider.ts",
 		"./services/scanner": "./src/services/scanner/index.ts",
 		"./services/pipelines": "./src/services/pipelines/index.ts",
 		"./services/pipelines/analysis-templates": "./src/services/pipelines/analysis-templates.ts",
