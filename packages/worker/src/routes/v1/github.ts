@@ -1,16 +1,17 @@
 import { hooks } from "@devpad/core/services";
+import { http_github_app_provider } from "@devpad/core/services/github/app-provider";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
 
 const app = new Hono<AppContext>();
 
 /**
- * v2.4 (task A3.6) — GitHub App inbound webhook. Unauthenticated by
- * design (GitHub can't send devpad session/API-key auth) — the HMAC
- * signature IS the auth. Verified before any DB read, per the phase's
- * adversary checklist. Degrades to a clean 501 when the App isn't
- * configured (AD-20: `GITHUB_APP_WEBHOOK_SECRET`, one secret, one
- * endpoint). Task 1.6 rewrites this route onto the App's event routing.
+ * devpad-inbox (task 1.6, AD-20) — the ONE public GitHub App webhook.
+ * Unauthenticated by design (GitHub can't send devpad session/API-key
+ * auth) — the HMAC signature IS the auth, verified before any DB read.
+ * Degrades to a clean 501 when the App isn't configured.
+ * `github_app_provider` is injected by tests (`ApiOptions`); the real
+ * runtime builds the HTTP implementation from `config.github_app`.
  */
 app.post("/webhook", async (c) => {
 	const github_app = c.get("config").github_app;
@@ -29,11 +30,20 @@ app.post("/webhook", async (c) => {
 	const event_type = c.req.header("x-github-event");
 	if (!delivery_guid || !event_type) return c.json({ error: "Missing delivery headers" }, 400);
 
-	const db = c.get("db");
-	const result = await hooks.process_github_webhook(db, { delivery_guid, event_type, raw_body });
+	const provider = c.get("github_app_provider") ?? http_github_app_provider({ credentials: github_app });
+	const result = await hooks.process_github_webhook(c.get("db"), provider, { delivery_guid, event_type, raw_body });
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
 
-	return c.json({ status: result.value.status, completed: result.value.task_ids });
+	switch (result.value.status) {
+		case "duplicate":
+			return c.json({ status: "duplicate" });
+		case "ignored":
+			return c.json({ status: "ignored", reason: result.value.reason }, 202);
+		case "completed":
+			return c.json({ status: "completed", completed: result.value.task_ids });
+		case "applied":
+			return c.json({ status: "applied", detail: result.value.detail });
+	}
 });
 
 export default app;

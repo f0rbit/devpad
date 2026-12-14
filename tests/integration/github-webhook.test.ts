@@ -1,12 +1,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import type { Project } from "@devpad/schema";
-import { project } from "@devpad/schema/database/schema";
-import { with_test_db } from "../shared/test-db";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { setupIntegration } from "../shared/base-integration-test";
 import { TestDataFactory } from "./factories";
-import { TEST_BASE_URL, TEST_USER_ID } from "./setup";
+import { TEST_BASE_URL } from "./setup";
 
 const webhook_response = z.object({ status: z.string(), completed: z.array(z.string()).optional() });
 async function parseWebhookResponse(response: Response) {
@@ -49,22 +45,15 @@ async function postWebhook(
 	return fetch(`${TEST_BASE_URL}/github/webhook`, { method: "POST", headers, body });
 }
 
-async function setGithubAutoclose(project_id: string, enabled: boolean): Promise<void> {
-	await with_test_db((db) => db.update(project).set({ github_autoclose: enabled }).where(eq(project.id, project_id)));
-}
-
 function mergedPrPayload(html_url: string) {
 	return JSON.stringify({ action: "closed", pull_request: { html_url, merged: true } });
 }
 
 describe("GitHub App inbound webhook (task A3.6)", () => {
-	let test_project: Project;
-
 	beforeAll(async () => {
 		const created = await t.client.projects.create(TestDataFactory.createRealisticProject());
 		if (!created.ok) throw new Error(`Failed to create project: ${created.error.message}`);
 		t.cleanup.registerProject(created.value);
-		test_project = created.value;
 	});
 
 	test("a bad signature is rejected with 401 before any DB read", async () => {
@@ -78,7 +67,7 @@ describe("GitHub App inbound webhook (task A3.6)", () => {
 		const body = mergedPrPayload("https://github.com/acme/widgets/pull/2");
 
 		const first = await postWebhook(body, { delivery_guid });
-		expect(first.status).toBe(200);
+		expect(first.status).toBe(202);
 		const first_json = await parseWebhookResponse(first);
 		expect(first_json.status).not.toBe("duplicate");
 
@@ -88,56 +77,16 @@ describe("GitHub App inbound webhook (task A3.6)", () => {
 		expect(second_json.status).toBe("duplicate");
 	});
 
-	test("an unlinked merged PR no-ops", async () => {
+	test("an unlinked merged PR is ignored (no installation on the payload)", async () => {
 		const body = mergedPrPayload("https://github.com/acme/widgets/pull/999999");
 		const response = await postWebhook(body);
-		expect(response.status).toBe(200);
+		expect(response.status).toBe(202);
 		const json = await parseWebhookResponse(response);
 		expect(json.status).toBe("ignored");
-		expect(json.completed).toEqual([]);
 	});
 
-	test("a merged PR completes the linked task only when the project opted in via github_autoclose", async () => {
-		await setGithubAutoclose(test_project.id, false);
-
-		const created = await t.client.tasks.create({
-			title: "task linked to a PR, autoclose OFF",
-			project_id: test_project.id,
-			owner_id: TEST_USER_ID,
-			progress: "UNSTARTED",
-			priority: "MEDIUM",
-		});
-		expect(created.ok).toBe(true);
-		if (!created.ok) return;
-		t.cleanup.registerTask(created.value);
-
-		const pr_url = `https://github.com/acme/widgets/pull/${String(Date.now())}`;
-		const link = await t.client.tasks.link({
-			src_id: created.value.task.id,
-			dst_id: null,
-			kind: "references",
-			ref: { type: "pr", url: pr_url },
-		});
-		expect(link.ok).toBe(true);
-
-		const response = await postWebhook(mergedPrPayload(pr_url));
-		expect(response.status).toBe(200);
-		const json = await parseWebhookResponse(response);
-		expect(json.completed).toEqual([]); // autoclose is off — no-op
-
-		const still_open = await t.client.tasks.find(created.value.task.id);
-		expect(still_open.ok).toBe(true);
-		if (still_open.ok) expect(still_open.value?.task.progress).toBe("UNSTARTED");
-
-		// Now opt in and replay with a fresh delivery GUID for the same PR.
-		await setGithubAutoclose(test_project.id, true);
-		const response2 = await postWebhook(mergedPrPayload(pr_url));
-		expect(response2.status).toBe(200);
-		const json2 = await parseWebhookResponse(response2);
-		expect(json2.completed).toEqual([created.value.task.id]);
-
-		const now_completed = await t.client.tasks.find(created.value.task.id);
-		expect(now_completed.ok).toBe(true);
-		if (now_completed.ok) expect(now_completed.value?.task.progress).toBe("COMPLETED");
-	});
+	// The merged-PR autoclose handler moved onto the App webhook and became
+	// TENANT-SCOPED in devpad-inbox task 1.6 (AD-20) — its coverage lives in
+	// `github-mirror.test.ts` (two-tenant isolation, unclaimed/suspended
+	// gates, lifecycle).
 });

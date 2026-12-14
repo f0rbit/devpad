@@ -36,6 +36,8 @@
 		"./services/media/storage": "./src/services/media/storage.ts",
 		"./services/media/sync": "./src/services/media/sync.ts",
 		"./services/github/app-provider": "./src/services/github/app-provider.ts",
+		"./services/github/installations": "./src/services/github/installations.ts",
+		"./services/github/reconcile": "./src/services/github/reconcile.ts",
 		"./services/scanner": "./src/services/scanner/index.ts",
 		"./services/pipelines": "./src/services/pipelines/index.ts",
 		"./services/pipelines/analysis-templates": "./src/services/pipelines/analysis-templates.ts",
