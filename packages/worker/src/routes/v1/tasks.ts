@@ -38,7 +38,10 @@ function scope_denied_response(c: Context<AppContext>) {
 }
 
 /** Maps a GraphError to the right HTTP status + body shape — shared across every graph-mutating route. */
-function graph_error_response(c: Context<AppContext>, error: { kind: string; message?: string; [k: string]: unknown }) {
+function graph_error_response(
+	c: Context<AppContext>,
+	error: { kind: string; message?: string; fields?: string[]; url?: string; [k: string]: unknown },
+) {
 	if (error.kind === "graph_conflict") return c.json({ error: error.message, current: error.current }, 409);
 	if (error.kind === "cycle_detected" || error.kind === "depth_exceeded" || error.kind === "children_cap_exceeded") {
 		return c.json({ error: error.message }, 422);
@@ -47,6 +50,11 @@ function graph_error_response(c: Context<AppContext>, error: { kind: string; mes
 	if (error.kind === "forbidden") return c.json({ error: error.message }, 401);
 	// v2.4 (task A4.3) — approval-kind tasks are human-only completable.
 	if (error.kind === "approval_channel") return c.json({ error: error.message, task_id: error.task_id }, 403);
+	// devpad-inbox (task 1.4, AD-6) — a write/complete on an ACTIVE GitHub
+	// mirror is rejected 409 with the guidance to fix it on GitHub; `force`
+	// never overrides this, so /done (through the engine) lands here too.
+	if (error.kind === "github_owned")
+		return c.json({ error: "github_owned", fields: error.fields, url: error.url, message: error.message }, 409);
 	return c.json({ error: error.kind }, 500);
 }
 
@@ -158,6 +166,19 @@ app.patch("/", requireAuth, zValidator("json", upsert_todo), async (c) => {
 		// through the same engine as `/done`; approval_channel is 403 here too.
 		if (result.error.kind === "approval_channel") {
 			return c.json({ error: result.error.message, task_id: result.error.task_id }, 403);
+		}
+		// devpad-inbox (task 1.4, AD-6) — mirrored task's title/description are
+		// github-owned; `force` does not override.
+		if (result.error.kind === "github_owned") {
+			return c.json(
+				{
+					error: "github_owned",
+					fields: result.error.fields,
+					url: result.error.url,
+					message: result.error.message,
+				},
+				409,
+			);
 		}
 		return c.json({ error: result.error.kind }, 500);
 	}
@@ -484,6 +505,21 @@ app.post("/apply", requireAuth, zValidator("json", apply_request), async (c) => 
 			// batch is a 403 (human-only), not a generic 409 op conflict.
 			if (result.error.error.kind === "approval_channel") {
 				return c.json({ error: result.error.error.message, task_id: result.error.error.task_id }, 403);
+			}
+			// devpad-inbox (task 1.4, AD-6) — a github-owned field write failing
+			// inside a batch surfaces the full 409 shape, not a generic op
+			// conflict.
+			if (result.error.error.kind === "github_owned") {
+				return c.json(
+					{
+						error: "github_owned",
+						fields: result.error.error.fields,
+						url: result.error.error.url,
+						message: result.error.error.message,
+						op_index: result.error.op_index,
+					},
+					409,
+				);
 			}
 			return c.json(
 				{ error: result.error.error.kind, op_index: result.error.op_index, details: result.error.error },

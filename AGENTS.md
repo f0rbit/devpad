@@ -1028,3 +1028,9 @@ canvas/
 When running integration tests, logs will get piped to `packages/worker/server.log`, only read the logs if you're looking for errors.
 
 In the case where you want logs in stdout, specify the exact test suite you want to run in the command using bun specifically rather than `make integration` & pass `DEBUG_LOGGING="true"` as an env variable to the function.
+
+## devpad-inbox (GitHub mirror, AD-6)
+
+- **`@devpad/schema` runtime resolves `dist/`, not `src/` — even when the brief says "dists are built".** Any edit to `packages/schema/src` (e.g. a new error kind in `errors.ts`) is invisible to the integration server and every `bun test` run until `bun run build:api` (root script: schema then api) is re-run. Symptom: a service calling a freshly-added constructor (`errors.githubOwned is not a function`) surfaces as a generic 500 `db_error` while typecheck passes — typecheck resolves the `"source"` export condition, the runtime does not.
+- **GitHub-owned mirrored tasks** (`packages/core/src/services/graph/ownership.ts`): an ACTIVE mirror (`task_issue.detached_at IS NULL`) owns `title`/`description` + the COMPLETED transition; `force` never overrides (`github_owned`, 409). Guard lives IN the SQL at the three chokepoints (`upsertTask`/apply-update pre-write check, `complete_leaf`'s WHERE clause) — a new write path to task fields must call `owned_field_violations` or route through the completion engine. `via_for` stamps `github` for the mirror writer; `completed_via='github'` rows reopen only with actor `github`.
+- **CleanupManager's `deleteTask` PATCHes the whole task row**, so cleaning up an ACTIVE mirrored task logs a `github_owned` 409 warning (title+description in the spread body) — harmless noise, the soft delete is skipped for that task only.

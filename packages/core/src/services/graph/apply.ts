@@ -10,6 +10,7 @@ import { legacy_goal_id } from "./legacy-goal.js";
 import { SqlCompletionEngine } from "./completion.js";
 import { add_link, claim, type GraphError, get_task_row, remove_link, set_parent } from "./graph.js";
 import { type EmitEventInput, write_with_event } from "./outbox.js";
+import { check_owned_fields, GITHUB_OWNED_TASK_FIELDS } from "./ownership.js";
 import { refresh_rollup_chain } from "./rollup.js";
 
 export type ApplyOpResult = ApplyLogResponse["results"][number];
@@ -108,6 +109,17 @@ async function update_task_row(
 	if (current.rev !== base_rev) {
 		return err({ kind: "graph_conflict", message: `Task ${id} was modified concurrently`, current });
 	}
+
+	// devpad-inbox (task 1.4, AD-6) — apply is api-channel (its events carry
+	// actor "api"), and `force` does not exist on apply ops: an ACTIVE
+	// GitHub mirror's title/description simply cannot be written here.
+	const owned_check = await check_owned_fields(
+		db,
+		id,
+		GITHUB_OWNED_TASK_FIELDS.filter((field) => data[field] !== undefined),
+		"api",
+	);
+	if (!owned_check.ok) return owned_check;
 
 	const attempt = await write_with_event(
 		db,

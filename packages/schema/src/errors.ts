@@ -35,6 +35,14 @@ export type ValidationFieldError = BaseError & { kind: "validation_error"; field
 // api-channel attempt to complete/mutate one is rejected with this, mapped
 // to HTTP 403 at the route boundary (`graph_error_response`).
 export type ApprovalChannelError = BaseError & { kind: "approval_channel"; task_id: string };
+// devpad-inbox (task 1.4, AD-6) — an ACTIVE GitHub issue mirror
+// (`task_issue.detached_at IS NULL`) owns the task's title/description and
+// its COMPLETED transition; any other writer is rejected with this, mapped
+// to HTTP 409 at the route boundary. Unlike `protected`, `force` does NOT
+// override it — only the mirror writer (`writer:"github"`) passes the guard.
+// `fields` lists the violating writes (`title`/`description`, or
+// `["completed"]` for a completion attempt); `url` is the issue's GitHub URL.
+export type GithubOwnedError = BaseError & { kind: "github_owned"; fields: string[]; url: string };
 
 export type ServiceError =
 	| NotFoundError
@@ -55,7 +63,8 @@ export type ServiceError =
 	| UnauthorizedError
 	| ScanError
 	| GithubError
-	| ApprovalChannelError;
+	| ApprovalChannelError
+	| GithubOwnedError;
 
 export type ProviderError = RateLimitedError | AuthExpiredError | NetworkError | ApiError | ParseError;
 export type CronError = StoreError | NetworkError | AuthExpiredError | EncryptionError;
@@ -123,6 +132,7 @@ export const isScanError = (e: unknown): e is ScanError => hasKind(e, "scan_erro
 export const isGithubError = (e: unknown): e is GithubError => hasKind(e, "github_error");
 export const isValidationFieldError = (e: unknown): e is ValidationFieldError => hasKind(e, "validation_error");
 export const isApprovalChannelError = (e: unknown): e is ApprovalChannelError => hasKind(e, "approval_channel");
+export const isGithubOwnedError = (e: unknown): e is GithubOwnedError => hasKind(e, "github_owned");
 export const isServiceError = (e: unknown): e is ServiceError =>
 	isNotFoundError(e) ||
 	isForbiddenError(e) ||
@@ -142,7 +152,8 @@ export const isServiceError = (e: unknown): e is ServiceError =>
 	isUnauthorizedError(e) ||
 	isScanError(e) ||
 	isGithubError(e) ||
-	isApprovalChannelError(e);
+	isApprovalChannelError(e) ||
+	isGithubOwnedError(e);
 export const isRetryableError = (e: unknown): boolean => isRateLimitedError(e) || isNetworkError(e);
 
 export const notFound = (resource: string, id?: string, ctx?: Record<string, unknown>): Result<never, NotFoundError> =>
@@ -234,6 +245,21 @@ export const approvalChannel = (
 		},
 		ctx,
 	);
+export const githubOwned = (
+	fields: string[],
+	url: string,
+	message?: string,
+	ctx?: Record<string, unknown>,
+): Result<never, GithubOwnedError> =>
+	logAndReturn(
+		{
+			kind: "github_owned",
+			fields,
+			url,
+			message: message ?? `Task fields ${fields.join(", ")} are owned by the GitHub issue at ${url}`,
+		},
+		ctx,
+	);
 
 export const errors = {
 	notFound,
@@ -255,6 +281,7 @@ export const errors = {
 	githubError,
 	validationFieldError,
 	approvalChannel,
+	githubOwned,
 	is: {
 		notFound: isNotFoundError,
 		forbidden: isForbiddenError,
@@ -275,6 +302,7 @@ export const errors = {
 		scanError: isScanError,
 		githubError: isGithubError,
 		approvalChannel: isApprovalChannelError,
+		githubOwned: isGithubOwnedError,
 		serviceError: isServiceError,
 		retryable: isRetryableError,
 	},

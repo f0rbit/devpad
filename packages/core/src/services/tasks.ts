@@ -11,6 +11,7 @@ import { SqlCompletionEngine } from "./graph/completion.js";
 import { get_task_row, type GraphConflictError } from "./graph/graph.js";
 import { legacy_goal_id } from "./graph/legacy-goal.js";
 import { type EmitEventInput, write_with_event } from "./graph/outbox.js";
+import { check_owned_fields, GITHUB_OWNED_TASK_FIELDS } from "./graph/ownership.js";
 import { refresh_rollup_chain } from "./graph/rollup.js";
 import { getTaskTags, upsertTag } from "./tags.js";
 
@@ -240,6 +241,23 @@ export async function upsertTask(
 			modified_by: previous.modified_by,
 			modified_at: previous.updated_at,
 		});
+	}
+
+	// devpad-inbox (task 1.4, AD-6) — an ACTIVE GitHub mirror owns title and
+	// description. Unlike `protected` above, `force` does NOT override this:
+	// the guard is per-field ownership, not edit protection, and only the
+	// mirror writer (`writer:"github"`, unreachable from HTTP) passes it.
+	// Note the fresh-complete path (progress:"COMPLETED") is NOT guarded here —
+	// its completion routes through SqlCompletionEngine below, whose own SQL
+	// guard rejects mirrored tasks.
+	if (previous) {
+		const owned_check = await check_owned_fields(
+			db,
+			previous.id,
+			GITHUB_OWNED_TASK_FIELDS.filter((field) => data[field] !== undefined),
+			auth_channel,
+		);
+		if (!owned_check.ok) return owned_check;
 	}
 
 	if (data.goal_id) {

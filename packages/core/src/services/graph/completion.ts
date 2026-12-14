@@ -7,6 +7,7 @@ import { errors, type ServiceError } from "../errors.js";
 import { run_atomic } from "./atomic.js";
 import { get_task_row, type GraphConflictError } from "./graph.js";
 import { children_all_done, emit_event } from "./outbox.js";
+import { check_owned_completion } from "./ownership.js";
 import { refresh_rollup_chain } from "./rollup.js";
 
 /**
@@ -34,13 +35,21 @@ export type CompletionEngine = {
 	reopen: (id: string, actor: CompletionActor) => Promise<Result<ReopenResult, ReopenError>>;
 };
 
-const via_for = (actor: CompletionActor): CompletedVia => (actor === "user" ? "user" : "api");
+/**
+ * devpad-inbox (task 1.4) — the mirror writer stamps `completed_via:'github'`
+ * (AD-7: GitHub close → complete), user/api stay `user`/`api`.
+ */
+const via_for = (actor: CompletionActor): CompletedVia =>
+	actor === "github" ? "github" : actor === "user" ? "user" : "api";
 
 /**
  * `AND (kind != 'approval' OR ${actor} = 'user')` (task A4.3) — approval-kind
- * tasks are human-only completable. Lives in the WHERE clause, not a
+ * tasks are human-only completable. devpad-inbox (task 1.4, AD-6) adds the
+ * same-style mirror guard: `NOT EXISTS (active task_issue) OR actor =
+ * 'github'` — a task with an ACTIVE mirror (`detached_at IS NULL`) can only
+ * be completed by the github writer. Both live in the WHERE clause, not a
  * pre-check, per the graph invariant rule (one SQL statement carries the
- * full invariant); the diagnostic branch below distinguishes THIS guard
+ * full invariant); the diagnostic branch below distinguishes THESE guards
  * from an ordinary conflict/not-found on a 0-row result.
  */
 async function complete_leaf(
@@ -55,6 +64,7 @@ async function complete_leaf(
 		SET progress = 'COMPLETED', completed_via = ${via}, rev = rev + 1, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ${id} AND rev = ${base_rev} AND deleted = 0 AND progress != 'COMPLETED'
 			AND (kind != 'approval' OR ${actor} = 'user')
+			AND (NOT EXISTS (SELECT 1 FROM task_issue ti WHERE ti.task_id = task.id AND ti.detached_at IS NULL) OR ${actor} = 'github')
 		RETURNING *
 	`);
 	return rows.length === 1 ? rows[0] : null;
@@ -170,6 +180,11 @@ export class SqlCompletionEngine implements CompletionEngine {
 				const current = await get_task_row(db, id);
 				if (!current || current.deleted) return errors.notFound("task", id);
 				if (current.kind === "approval" && actor !== "user") return errors.approvalChannel(id);
+				// devpad-inbox (task 1.4, AD-6) — a 0-row result on a mirrored task is
+				// the mirror guard firing, not an ordinary conflict (read-only
+				// follow-up pattern, same as the approval check above).
+				const owned_completion = await check_owned_completion(db, id, actor);
+				if (!owned_completion.ok) return owned_completion;
 				if (current.progress === "COMPLETED") {
 					return err({ kind: "graph_conflict", message: `Task ${id} is already completed`, current });
 				}
@@ -207,30 +222,40 @@ export class SqlCompletionEngine implements CompletionEngine {
 		return run_atomic(db, async (): Promise<Result<ReopenResult, ReopenError>> => {
 			const current = await get_task_row(db, id);
 			if (!current || current.deleted) return errors.notFound("task", id);
-			if (current.completed_via !== "policy") {
+			// devpad-inbox (task 1.4, AD-7) — a `completed_via='github'` row is
+			// the mirror writer's stamp (GitHub close → complete); only the
+			// github actor may reopen it. Policy completions stay
+			// any-actor-reopenable; user/api completions stay not-reopenable.
+			const github_completed = current.completed_via === "github";
+			if (current.completed_via !== "policy" && !(github_completed && actor === "github")) {
 				return err({
 					kind: "reopen_rejected",
-					message: `Task ${id} was not policy-completed (completed_via=${String(current.completed_via)}); only policy completions can be reopened`,
+					message: github_completed
+						? `Task ${id} was completed by the GitHub mirror; only the mirror writer (actor 'github') can reopen it`
+						: `Task ${id} was not policy-completed (completed_via=${String(current.completed_via)}); only policy completions can be reopened`,
 				});
 			}
 
 			const rows = await db.all<Task>(sql`
 				UPDATE task
 				SET progress = 'IN_PROGRESS', completed_via = NULL, rev = rev + 1, updated_at = CURRENT_TIMESTAMP
-				WHERE id = ${id} AND deleted = 0 AND progress = 'COMPLETED' AND completed_via = 'policy'
+				WHERE id = ${id} AND deleted = 0 AND progress = 'COMPLETED'
+					AND (completed_via = 'policy' OR (completed_via = 'github' AND ${actor} = 'github'))
 				RETURNING *
 			`);
 			if (rows.length !== 1) {
 				return err({ kind: "graph_conflict", message: `Task ${id} was modified concurrently`, current });
 			}
 			const reopened = rows[0];
+			// Guard narrowed `completed_via` to 'policy' or ('github' + github actor); TS can't see it through the row object.
+			const reopened_via: CompletedVia = current.completed_via === "github" ? "github" : "policy";
 
 			const event = await emit_event(db, {
 				kind: "task.reopened",
 				subject_id: reopened.id,
 				project_id: reopened.project_id,
 				actor,
-				payload: { kind: "task.reopened", via: "policy" },
+				payload: { kind: "task.reopened", via: reopened_via },
 			});
 			if (!event.ok) return event;
 
