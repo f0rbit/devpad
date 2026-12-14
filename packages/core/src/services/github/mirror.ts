@@ -295,10 +295,7 @@ const find_mirror = async (db: Database, repo_id: number, number: number): Promi
 	return rows[0] ?? null;
 };
 
-const get_task_or_fail = async (
-	db: Database,
-	task_id: string,
-): Promise<Result<Task, MirrorError>> => {
+const get_task_or_fail = async (db: Database, task_id: string): Promise<Result<Task, MirrorError>> => {
 	const current = await get_task_row(db, task_id);
 	if (!current) return errors.notFound("task", task_id);
 	return ok(current);

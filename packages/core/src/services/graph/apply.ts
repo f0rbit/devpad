@@ -10,7 +10,8 @@ import { legacy_goal_id } from "./legacy-goal.js";
 import { SqlCompletionEngine } from "./completion.js";
 import { add_link, claim, type GraphError, get_task_row, remove_link, set_parent } from "./graph.js";
 import { type EmitEventInput, write_with_event } from "./outbox.js";
-import { check_owned_fields, GITHUB_OWNED_TASK_FIELDS } from "./ownership.js";
+import { GITHUB_OWNED_TASK_FIELDS } from "@devpad/schema";
+import { check_owned_fields } from "./ownership.js";
 import { refresh_rollup_chain } from "./rollup.js";
 
 export type ApplyOpResult = ApplyLogResponse["results"][number];

@@ -193,10 +193,7 @@ describe("upsert_mirror", () => {
 		// completion). The github-completion → github-reopen chain itself needs
 		// task 1.4's via_for/reopen change and is covered there; this test pins
 		// the mirror's reopen path to the engine either way.
-		await db
-			.update(task)
-			.set({ progress: "COMPLETED", completed_via: "policy" })
-			.where(eq(task.id, task_id));
+		await db.update(task).set({ progress: "COMPLETED", completed_via: "policy" }).where(eq(task.id, task_id));
 		await db.update(task_issue).set({ state: "closed" }).where(eq(task_issue.task_id, task_id));
 
 		const reopened_issue = make_issue({ ...issue, state: "open", gh_updated_at: "2026-12-14T12:00:00Z" });
@@ -208,6 +205,36 @@ describe("upsert_mirror", () => {
 		expect((await mirror_of(db, task_id))?.state).toBe("open");
 		const events = await events_for(db, task_id);
 		expect(kind_actor(events)).toContain("task.reopened/github");
+	});
+
+	test("close then reopen round-trips through the real engine (completed_via github)", async () => {
+		const db = create_test_db();
+		const { installation, project } = await seed_mapped_project(db, { repo_id: 4201 });
+		const issue = make_issue({ repo_id: 4201, number: 9, gh_updated_at: "2026-12-14T10:00:00Z" });
+		const created = await upsert_mirror(db, installation.installation_id, issue, project);
+		if (!created.ok) throw created.error;
+		const task_id = created.value.task.id;
+
+		const closed = await upsert_mirror(
+			db,
+			installation.installation_id,
+			{ ...issue, state: "closed", gh_updated_at: "2026-12-14T11:00:00Z" },
+			project,
+		);
+		if (!closed.ok) throw closed.error;
+		expect(closed.value.task.progress).toBe("COMPLETED");
+		expect(closed.value.task.completed_via).toBe("github");
+
+		const reopened = await upsert_mirror(
+			db,
+			installation.installation_id,
+			{ ...issue, state: "open", gh_updated_at: "2026-12-14T12:00:00Z" },
+			project,
+		);
+		if (!reopened.ok) throw reopened.error;
+		expect(reopened.value.task.id).toBe(task_id);
+		expect(reopened.value.task.progress).not.toBe("COMPLETED");
+		expect(reopened.value.task.completed_via).toBeNull();
 	});
 
 	test("delete_mirror on an unknown issue writes nothing", async () => {

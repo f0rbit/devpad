@@ -23,7 +23,8 @@ export type RepositoryRef = {
 export type RepoResolution =
 	| { kind: "mapped"; project: Project; backfilled_repo_id: boolean }
 	| { kind: "unmapped" }
-	| { kind: "not_claimed" };
+	| { kind: "not_claimed" }
+	| { kind: "suspended" };
 
 export const resolve = async (
 	db: Database,
@@ -31,6 +32,7 @@ export const resolve = async (
 	repository: RepositoryRef,
 ): Promise<RepoResolution> => {
 	if (installation.user_id == null || installation.deleted_at != null) return { kind: "not_claimed" };
+	if (installation.suspended_at != null) return { kind: "suspended" };
 	const owner_id = installation.user_id;
 
 	const by_repo_id = await db

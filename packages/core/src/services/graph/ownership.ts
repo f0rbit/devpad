@@ -1,4 +1,4 @@
-import type { TaskIssue } from "@devpad/schema";
+import { GITHUB_OWNED_TASK_FIELDS, type GithubOwnedTaskField, type TaskIssue } from "@devpad/schema";
 import { task_issue } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { ok, type Result } from "@f0rbit/corpus";
@@ -14,9 +14,6 @@ import { errors, type GithubOwnedError } from "../errors.js";
  * the sync (`writer:"github"`) is the only writer allowed past the guard,
  * and `force` does NOT override it (unlike `protected`).
  */
-
-export const GITHUB_OWNED_TASK_FIELDS = ["title", "description"] as const;
-export type GithubOwnedTaskField = (typeof GITHUB_OWNED_TASK_FIELDS)[number];
 
 /**
  * A writer of task fields. Routes can only produce the two auth channels

@@ -574,9 +574,7 @@ export class ApiClient {
 		 */
 		graph: (project_id: string): Promise<ApiResult<ProjectGraphResponse>> =>
 			wrap(async () =>
-				project_graph_response.parse(
-					await this.clients.projects.get<unknown>(`/projects/${project_id}/graph`),
-				),
+				project_graph_response.parse(await this.clients.projects.get<unknown>(`/projects/${project_id}/graph`)),
 			),
 
 		/**

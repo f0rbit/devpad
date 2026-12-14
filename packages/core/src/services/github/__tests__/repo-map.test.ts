@@ -152,4 +152,15 @@ describe("repo_map.resolve", () => {
 
 		expect(await db.select().from(github_repo_sync).where(eq(github_repo_sync.repo_id, 6006))).toHaveLength(0);
 	});
+
+	test("suspended installations resolve to suspended and write nothing", async () => {
+		const db = create_test_db();
+		const owner = await seed_user(db);
+		const suspended = await seed_installation(db, { user_id: owner.id, suspended_at: new Date().toISOString() });
+
+		const resolution = await resolve(db, suspended, { id: 6007, name: "widgets", full_name: "acme/widgets" });
+
+		expect(resolution.kind).toBe("suspended");
+		expect(await db.select().from(github_repo_sync).where(eq(github_repo_sync.repo_id, 6007))).toHaveLength(0);
+	});
 });

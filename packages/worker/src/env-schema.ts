@@ -222,7 +222,8 @@ const worker_binding_kinds = {
 	FRONTEND_URL: "var",
 	PULSE_API_BASE: "var",
 	DEVPAD_PROJECT_ID: "var",
-	PIPELINES_API_BASE: "var",	GIT_SHA: "var",
+	PIPELINES_API_BASE: "var",
+	GIT_SHA: "var",
 	GITHUB_APP_ID: "var",
 	GITHUB_APP_SLUG: "var",
 	GITHUB_APP_CLIENT_ID: "var",
@@ -313,7 +314,10 @@ export type GitHubAppConfig = z.infer<typeof github_app_config_schema>;
 
 export type GitHubAppSetting = GitHubAppConfig | { kind: "not_configured" };
 
-export const github_app_setting_schema = z.union([github_app_config_schema, z.object({ kind: z.literal("not_configured") })]);
+export const github_app_setting_schema = z.union([
+	github_app_config_schema,
+	z.object({ kind: z.literal("not_configured") }),
+]);
 
 /**
  * Build the setting from the worker env (all six fields optional here —

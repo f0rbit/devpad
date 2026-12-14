@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { GITHUB_OWNED_TASK_FIELDS, owned_field_violations } from "../../ownership.js";
+import { GITHUB_OWNED_TASK_FIELDS } from "@devpad/schema";
+import { owned_field_violations } from "../../ownership.js";
 
 describe("owned_field_violations", () => {
 	test("an active mirror locks title/description from user and api writers", () => {

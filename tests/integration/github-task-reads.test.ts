@@ -244,21 +244,49 @@ describe("issue + ownership metadata on task reads (task 1.7)", () => {
 	});
 
 	test("GET /tasks/ready carries issue + locked_fields", async () => {
-		const ready = await t.client.tasks.ready({ project_id: mirror_project.id });
-		expect(ready.ok).toBe(true);
-		if (!ready.ok) return;
-		const mirror = ready.value.items.find((item) => item.id === mirror_task_id);
-		const detached = ready.value.items.find((item) => item.id === detached_task_id);
-		const plain = ready.value.items.find((item) => item.id === plain_task_id);
-		expect(mirror).toBeDefined();
-		expect(detached).toBeDefined();
-		expect(plain).toBeDefined();
-		expect(mirror?.issue).toEqual(MIRROR_ISSUE);
-		expect(mirror?.locked_fields).toEqual(["title", "description"]);
-		expect(detached?.issue).toEqual(DETACHED_ISSUE);
-		expect(detached?.locked_fields).toEqual([]);
-		expect(plain?.issue).toBeNull();
-		expect(plain?.locked_fields).toEqual([]);
+		// `ready` is leaf-only: the mirrored parent has an open child, so the
+		// active-mirror case rides a mirror bound to the (leaf) child instead.
+		await with_test_db(async (db) => {
+			await db.insert(task_issue).values({
+				task_id: child_task_id,
+				installation_id,
+				repo_id,
+				repo: MIRROR_ISSUE.repo,
+				number: 43,
+				url: "https://github.com/octo-lab/widgets/issues/43",
+				node_id: "I_kwDOABC789",
+				state: "open",
+				state_reason: null,
+				labels: [],
+				author_login: "octo-author",
+				comments: 0,
+				complete_on: "closed",
+				synced_at: new Date().toISOString(),
+			});
+		});
+		try {
+			const ready = await t.client.tasks.ready({ project_id: mirror_project.id });
+			expect(ready.ok).toBe(true);
+			if (!ready.ok) return;
+			const parent = ready.value.items.find((item) => item.id === mirror_task_id);
+			const mirror = ready.value.items.find((item) => item.id === child_task_id);
+			const detached = ready.value.items.find((item) => item.id === detached_task_id);
+			const plain = ready.value.items.find((item) => item.id === plain_task_id);
+			expect(parent).toBeUndefined();
+			expect(mirror).toBeDefined();
+			expect(detached).toBeDefined();
+			expect(plain).toBeDefined();
+			expect(mirror?.issue?.number).toBe(43);
+			expect(mirror?.locked_fields).toEqual(["title", "description"]);
+			expect(detached?.issue).toEqual(DETACHED_ISSUE);
+			expect(detached?.locked_fields).toEqual([]);
+			expect(plain?.issue).toBeNull();
+			expect(plain?.locked_fields).toEqual([]);
+		} finally {
+			await with_test_db(async (db) => {
+				await db.delete(task_issue).where(eq(task_issue.task_id, child_task_id));
+			});
+		}
 	});
 
 	test("GET /projects/:id/graph carries issue + locked_fields (Zod-validated)", async () => {
