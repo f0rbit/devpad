@@ -443,6 +443,24 @@ export type DashboardResponse = z.infer<typeof dashboard_response>;
 // v2.4 graph primitives — external refs, task_link, batch apply
 // ---------------------------------------------------------------------------
 
+export const task_link_kind = z.enum(TASK_LINK_KINDS);
+
+// devpad inbox — issue refs name ANY GitHub repo the caller has the App
+// installed on: the App is public and multi-tenant, so ownership is checked
+// at use time against the user's installations, never in the schema. The
+// regex still enforces GitHub's name shapes: owner `^[A-Za-z0-9-]{1,39}$`
+// (users + orgs, no underscores), repo name `^[A-Za-z0-9._-]{1,100}$`.
+export const github_repo = z
+	.string()
+	.regex(
+		/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/,
+		"must be <owner>/<name> — owner [A-Za-z0-9-]{1,39}, repo [A-Za-z0-9._-]{1,100}",
+	);
+export type GithubRepo = z.infer<typeof github_repo>;
+
+export const issue_ref = z.object({ type: z.literal("issue"), repo: github_repo, number: z.number().int().positive() });
+export type IssueRef = z.infer<typeof issue_ref>;
+
 export const external_ref = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("pr"), url: z.string().min(1) }),
 	z.object({ type: z.literal("commit"), sha: z.string().min(1) }),
@@ -450,9 +468,11 @@ export const external_ref = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("doc"), doc_id: z.string().min(1) }),
 	z.object({ type: z.literal("metric"), name: z.string().min(1) }),
 	z.object({ type: z.literal("pipeline_run"), run_id: z.string().min(1) }),
+	// devpad inbox (AD-3) — the WIRE identity of a mirrored issue. The mirror
+	// binding itself lives on `task_issue`; this ref is only API/MCP input and
+	// the payload of `references` links to issues.
+	issue_ref,
 ]);
-
-export const task_link_kind = z.enum(TASK_LINK_KINDS);
 
 export const upsert_task_link = z.object({
 	id: z.string().optional().nullable(),
@@ -888,6 +908,14 @@ export const analysis_threshold_dsl = z.string();
 /** `pipeline_package.script_name_overrides` — stage → script-name map. */
 export const script_name_overrides = z.record(z.string(), z.string());
 export type ScriptNameOverrides = z.infer<typeof script_name_overrides>;
+
+/** `task_issue.labels` — GitHub label names, as reported by the App webhook. */
+export const issue_labels = z.array(z.string());
+export type IssueLabels = z.infer<typeof issue_labels>;
+
+/** `github_installation.permissions` — the installation's permission set (e.g. `{ issues: "write" }`), as reported by GitHub. */
+export const installation_permissions = z.record(z.string(), z.string());
+export type InstallationPermissions = z.infer<typeof installation_permissions>;
 
 export type ResolvedRollout = z.infer<typeof resolved_rollout>;
 export type ResolvedGates = z.infer<typeof resolved_gates>;

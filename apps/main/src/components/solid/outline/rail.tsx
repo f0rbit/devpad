@@ -32,6 +32,11 @@ const refLabel = (ref: ExternalRef | null): string | null => {
 			return `metric ${ref.name}`;
 		case "pipeline_run":
 			return `run ${ref.run_id}`;
+		case "issue":
+			// inbox phase 5: presentation TBD — neutral label so the widened
+			// external_ref union typechecks; the real issue chip is the
+			// devpad-inbox plan's phase 5.
+			return `issue ${ref.repo}#${String(ref.number)}`;
 	}
 };
 

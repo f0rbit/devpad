@@ -29,12 +29,15 @@ import type {
 	tag_config,
 	task,
 	task_event,
+	task_issue,
 	task_link,
 	task_rollup,
 	task_tag,
 	todo_updates,
 	tracker_result,
 	user,
+	github_installation,
+	github_repo_sync,
 } from "./database/schema.js";
 import type {
 	config_schema,
@@ -114,6 +117,11 @@ export type GithubWebhookEvent = InferSelectModel<typeof github_webhook_event>;
 export type Document = InferSelectModel<typeof document>;
 export type AnnotationThread = InferSelectModel<typeof annotation_thread>;
 export type Signoff = InferSelectModel<typeof signoff>;
+
+// Inbox (GitHub issue mirror)
+export type GithubInstallation = InferSelectModel<typeof github_installation>;
+export type TaskIssue = InferSelectModel<typeof task_issue>;
+export type GithubRepoSync = InferSelectModel<typeof github_repo_sync>;
 
 // Pipelines
 export type PipelinePackage = InferSelectModel<typeof pipeline_package>;

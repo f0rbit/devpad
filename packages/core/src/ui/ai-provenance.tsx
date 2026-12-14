@@ -4,8 +4,11 @@ import { Show } from "solid-js";
 type ProvenanceState = "created-and-modified" | "created" | "modified";
 
 type AiProvenanceProps = {
-	created_by?: "user" | "api" | null;
-	modified_by?: "user" | "api" | null;
+	// inbox phase 5: presentation TBD — `github` provenance exists in the
+	// schema now; how a GitHub-authored entity is marked is decided in the
+	// devpad-inbox plan's phase 5 (until then it renders nothing).
+	created_by?: "user" | "api" | "github" | null;
+	modified_by?: "user" | "api" | "github" | null;
 };
 
 export function AiProvenance(props: AiProvenanceProps) {

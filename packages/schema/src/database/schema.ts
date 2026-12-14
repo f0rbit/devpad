@@ -7,6 +7,8 @@ import type {
 	ExternalTarget,
 	HookActionStored,
 	HookTrigger,
+	InstallationPermissions,
+	IssueLabels,
 	ResolvedGates,
 	ResolvedRollout,
 	ScanDiffResult,
@@ -25,10 +27,10 @@ export const deleted = () => ({
 });
 
 export const provenance = () => ({
-	created_by: text("created_by", { enum: ["user", "api"] })
+	created_by: text("created_by", { enum: ["user", "api", "github"] })
 		.notNull()
 		.default("user"),
-	modified_by: text("modified_by", { enum: ["user", "api"] })
+	modified_by: text("modified_by", { enum: ["user", "api", "github"] })
 		.notNull()
 		.default("user"),
 	protected: int("protected", { mode: "boolean" }).notNull().default(false),
@@ -260,7 +262,7 @@ export type TaskKind = (typeof TASK_KINDS)[number];
 export const COMPLETION_POLICIES = ["manual", "auto_children"] as const;
 export type CompletionPolicy = (typeof COMPLETION_POLICIES)[number];
 
-export const COMPLETED_VIA_VALUES = ["user", "api", "policy"] as const;
+export const COMPLETED_VIA_VALUES = ["user", "api", "policy", "github"] as const;
 export type CompletedVia = (typeof COMPLETED_VIA_VALUES)[number];
 
 export const TASK_LINK_KINDS = ["blocks", "relates_to", "references", "discovered_from", "tracks_metric"] as const;
@@ -470,6 +472,111 @@ export const github_webhook_event = sqliteTable(
 		processed_at: text("processed_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
 	},
 	(table) => [index("github_webhook_event_delivery_guid_idx").on(table.delivery_guid)],
+);
+
+// ---------------------------------------------------------------------------
+// devpad inbox — GitHub issue mirror (AD-3) + hourly reconcile state (AD-7).
+// Multi-tenant from the start: one public App, installable by any devpad
+// user on their own account or org; `github_installation` is the tenant
+// binding and every mirror/sync row carries the installation id whose token
+// reads it. `task_issue` is the mirror binding: one row per mirrored issue,
+// keyed by the task it binds. `repo_id` (GitHub's numeric id) is the join
+// key because it survives repo renames; `number` is only unique WITHIN a
+// repo. The wire identity of an issue is `issue_ref` (`validation.ts`),
+// never a copy of these columns — the binding is never stored twice.
+// ---------------------------------------------------------------------------
+
+export const GITHUB_ACCOUNT_TYPES = ["User", "Organization"] as const;
+export type GithubAccountType = (typeof GITHUB_ACCOUNT_TYPES)[number];
+
+export const GITHUB_REPOSITORY_SELECTIONS = ["all", "selected"] as const;
+export type GithubRepositorySelection = (typeof GITHUB_REPOSITORY_SELECTIONS)[number];
+
+export const github_installation = sqliteTable(
+	"github_installation",
+	{
+		installation_id: integer("installation_id").primaryKey(),
+		// Nullable: an installation is unclaimed until a devpad user verifies
+		// ownership — `claimed_at` records when that happened.
+		user_id: text("user_id").references(() => user.id),
+		account_id: integer("account_id").notNull(),
+		account_login: text("account_login").notNull(),
+		account_type: text("account_type", { enum: GITHUB_ACCOUNT_TYPES }).notNull(),
+		repository_selection: text("repository_selection", { enum: GITHUB_REPOSITORY_SELECTIONS }).notNull(),
+		permissions: text("permissions", { mode: "json" }).$type<InstallationPermissions>().notNull(),
+		suspended_at: text("suspended_at"),
+		claimed_at: text("claimed_at"),
+		deleted_at: text("deleted_at"),
+		rate_remaining: integer("rate_remaining"),
+		rate_limit: integer("rate_limit"),
+		rate_reset_at: text("rate_reset_at"),
+		...timestamps(),
+	},
+	(table) => [index("github_installation_user_id_idx").on(table.user_id)],
+);
+
+export const TASK_ISSUE_STATES = ["open", "closed"] as const;
+export type TaskIssueState = (typeof TASK_ISSUE_STATES)[number];
+
+export const TASK_ISSUE_COMPLETE_ON = ["closed", "released"] as const;
+export type TaskIssueCompleteOn = (typeof TASK_ISSUE_COMPLETE_ON)[number];
+
+export const task_issue = sqliteTable(
+	"task_issue",
+	{
+		task_id: text("task_id")
+			.primaryKey()
+			.references(() => task.id),
+		installation_id: integer("installation_id")
+			.notNull()
+			.references(() => github_installation.installation_id),
+		repo_id: integer("repo_id").notNull(),
+		repo: text("repo").notNull(),
+		number: integer("number").notNull(),
+		url: text("url").notNull(),
+		node_id: text("node_id").notNull(),
+		state: text("state", { enum: TASK_ISSUE_STATES }).notNull(),
+		state_reason: text("state_reason"),
+		labels: text("labels", { mode: "json" }).$type<IssueLabels>().notNull(),
+		author_login: text("author_login"),
+		author_association: text("author_association"),
+		comments: integer("comments").notNull().default(0),
+		gh_updated_at: text("gh_updated_at"),
+		// Nullable: an App uninstall or repo removal DETACHES the mirror —
+		// the row stays and its GitHub-owned fields unlock, never deleted.
+		detached_at: text("detached_at"),
+		complete_on: text("complete_on", { enum: TASK_ISSUE_COMPLETE_ON }).notNull().default("closed"),
+		synced_at: text("synced_at").notNull(),
+	},
+	(table) => [uniqueIndex("task_issue_repo_number_uniq").on(table.repo_id, table.number)],
+);
+
+// AD-7 — per-repo reconcile cursor for the hourly ETag sweep. One row per
+// mapped repo; the 5-min cron picks repos whose `last_reconciled_at` is
+// stale and issues ONE list call with `If-None-Match`. `project_id` stays
+// nullable: an unmapped repo is still tracked so it can be listed in the
+// digest. Rate state lives on the installation (shared quota pool), not
+// here. `removed_at` marks a repo removed from the installation — the row
+// stays for the digest, like `task_issue.detached_at`.
+export const github_repo_sync = sqliteTable(
+	"github_repo_sync",
+	{
+		repo_id: integer("repo_id").primaryKey(),
+		installation_id: integer("installation_id")
+			.notNull()
+			.references(() => github_installation.installation_id, { onDelete: "cascade" }),
+		repo: text("repo").notNull(),
+		project_id: text("project_id").references(() => project.id),
+		etag: text("etag"),
+		since: text("since"),
+		backfilled_at: text("backfilled_at"),
+		backfill_page: integer("backfill_page"),
+		last_reconciled_at: text("last_reconciled_at"),
+		removed_at: text("removed_at"),
+		open_count: integer("open_count"),
+		created_at: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+	},
+	(table) => [index("github_repo_sync_reconcile_idx").on(table.installation_id, table.last_reconciled_at)],
 );
 
 // ---------------------------------------------------------------------------
@@ -878,6 +985,7 @@ export const task_relations = relations(task, ({ one, many }) => ({
 	outgoing_links: many(task_link, { relationName: "task_link_src" }),
 	incoming_links: many(task_link, { relationName: "task_link_dst" }),
 	rollup: one(task_rollup, { fields: [task.id], references: [task_rollup.task_id] }),
+	issue: one(task_issue, { fields: [task.id], references: [task_issue.task_id] }),
 }));
 
 export const task_link_relations = relations(task_link, ({ one }) => ({
@@ -887,6 +995,26 @@ export const task_link_relations = relations(task_link, ({ one }) => ({
 
 export const task_rollup_relations = relations(task_rollup, ({ one }) => ({
 	task: one(task, { fields: [task_rollup.task_id], references: [task.id] }),
+}));
+
+export const task_issue_relations = relations(task_issue, ({ one }) => ({
+	task: one(task, { fields: [task_issue.task_id], references: [task.id] }),
+	installation: one(github_installation, {
+		fields: [task_issue.installation_id],
+		references: [github_installation.installation_id],
+	}),
+}));
+
+export const github_installation_relations = relations(github_installation, ({ one }) => ({
+	user: one(user, { fields: [github_installation.user_id], references: [user.id] }),
+}));
+
+export const github_repo_sync_relations = relations(github_repo_sync, ({ one }) => ({
+	project: one(project, { fields: [github_repo_sync.project_id], references: [project.id] }),
+	installation: one(github_installation, {
+		fields: [github_repo_sync.installation_id],
+		references: [github_installation.installation_id],
+	}),
 }));
 
 export const task_event_relations = relations(task_event, ({ one }) => ({
