@@ -596,7 +596,14 @@ const rate_pool_for = (state: InMemoryGitHubAppState, installation_id: number, c
 /** Deterministic ETag for an issue list — changes whenever the list does. */
 const etag_for = (issues: GitHubIssue[]): string => `"${String(issues.length)}-${issues.map((i) => i.id).join(",")}"`;
 
-export type InMemoryCall = { method: string; installation_id: number | null; url: string };
+export type InMemoryCall = {
+	method: string;
+	installation_id: number | null;
+	url: string;
+	/** `issues_list` only — the query's `etag`/`page`, so tests can assert per-page caching. */
+	etag?: string;
+	page?: number;
+};
 
 /**
  * In-memory `GitHubAppProvider` for tests. Quota semantics mirror GitHub's:
@@ -622,8 +629,13 @@ export class InMemoryGitHubAppProvider implements GitHubAppProvider {
 		return method === undefined ? this.calls.length : this.calls.filter((c) => c.method === method).length;
 	}
 
-	private record(method: string, installation_id: number | null, url: string): void {
-		this.calls.push({ method, installation_id, url });
+	private record(
+		method: string,
+		installation_id: number | null,
+		url: string,
+		extras: Partial<InMemoryCall> = {},
+	): void {
+		this.calls.push({ method, installation_id, url, ...extras });
 	}
 
 	private report_rate(installation_id: number | null): void {
@@ -680,7 +692,10 @@ export class InMemoryGitHubAppProvider implements GitHubAppProvider {
 		installation_id: string,
 		input: GitHubIssuesListQuery,
 	): Promise<Result<GitHubIssuesListResult, GitHubAppError>> {
-		this.record("issues_list", Number(installation_id), `/repos/${input.repo}/issues`);
+		this.record("issues_list", Number(installation_id), `/repos/${input.repo}/issues`, {
+			...(input.etag !== undefined ? { etag: input.etag } : {}),
+			page: input.page ?? 1,
+		});
 		const guarded = this.guard<GitHubIssuesListResult>();
 		if (guarded !== null) return guarded;
 		if (!/^\d+$/.test(installation_id)) return err({ kind: "not_found", status: 404, message: "Not Found" });
