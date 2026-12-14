@@ -24,6 +24,9 @@ import { createPulse } from "@f0rbit/pulse-client";
 import { pulseTracing } from "@f0rbit/pulse-client/hono";
 import { make_log, noop_log } from "./lib/log.js";
 import type { GitHubAppProvider } from "@devpad/core/services/github/app-provider";
+import { http_github_app_provider } from "@devpad/core/services/github/app-provider";
+import { rate_recorder, reconcile_tick } from "@devpad/core/services/github/reconcile";
+import { github_app_setting } from "./env-schema.js";
 import { strip_internal_auth_headers } from "./lib/strip-internal-headers.js";
 import { cached_introspect, rpc_session_introspector, type SessionIntrospector } from "./lib/session-introspector.js";
 import { corpus_r2 } from "./corpus-r2.js";
@@ -460,6 +463,29 @@ async function runGraphSweep(db: Database): Promise<void> {
 	}
 }
 
+/**
+ * devpad-inbox (task 1.6, AD-9) — per-installation reconcile + backfill on
+ * the existing 5-min cron. A no-op when the App isn't configured (AD-2).
+ * The provider is built per tick from the env (secrets stay out of module
+ * scope); `rate_recorder` collects the provider's `on_rate` notifications
+ * and the tick flushes them onto the installation rows itself.
+ */
+async function runGithubReconcile(db: Database, env: Bindings): Promise<void> {
+	const github_app = github_app_setting(env);
+	if ("kind" in github_app) return;
+
+	const sink = rate_recorder(db);
+	const provider = http_github_app_provider({ credentials: github_app, on_rate: sink.on_rate });
+	const result = await reconcile_tick(db, provider, new Date(), sink);
+	if (!result.ok) {
+		console.error("[worker] github reconcile tick failed:", result.error);
+		return;
+	}
+	if (result.value.repos_reconciled > 0 || result.value.skipped_installations > 0) {
+		console.log("[worker] github reconcile:", result.value);
+	}
+}
+
 export function createUnifiedWorker(
 	handlers: UnifiedHandlers,
 	deps: { open_db?: OpenDb; session_introspector?: SessionIntrospector } = {},
@@ -520,6 +546,7 @@ export function createUnifiedWorker(
 			ctx.waitUntil(runGraphSweep(db));
 			ctx.waitUntil(runHookStaleSweep(db, env));
 			ctx.waitUntil(runHookRetentionSweep(db));
+			ctx.waitUntil(runGithubReconcile(db, env));
 
 			if (!env.MEDIA_CORPUS_BUCKET) {
 				return;
