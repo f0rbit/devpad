@@ -8,7 +8,7 @@
  * `projects.graph`) fills its `issue` + `locked_fields` from it. The write
  * side lives in `graph/ownership.ts` (task 1.4).
  */
-import { GITHUB_OWNED_TASK_FIELDS, type TaskOwnershipMeta, type TaskRead } from "@devpad/schema";
+import { GITHUB_OWNED_TASK_FIELDS, type TaskOwnershipMeta } from "@devpad/schema";
 import { task_issue } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import type { TaskIssue } from "@devpad/schema/types";

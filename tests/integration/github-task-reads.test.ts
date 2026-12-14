@@ -8,17 +8,11 @@
  * plain unmirrored task. Every read route — list, get, tree, near, ready,
  * `projects.graph` — carries the same `issue` + `locked_fields`.
  *
- * The last block is the D1 param-budget proof at 500 tasks, reusing
- * `project-graph.test.ts`'s `create_counting_db` prepare-shadow pattern (the
- * comments there explain why placeholder counting is the only way to prove
- * chunking on bun:sqlite).
+ * The D1 param-budget proof at 500 tasks lives in
+ * `core/services/graph/__tests__/integration/task-issues-budget.test.ts`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { Database as BunSqlite } from "bun:sqlite";
-import { graph } from "@devpad/core/services";
-import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
-import type { Database } from "@devpad/schema/database/types";
-import { github_installation, project, task, task_issue, user } from "@devpad/schema/database/schema";
+import { github_installation, task_issue } from "@devpad/schema/database/schema";
 import type { Project, TaskIssueRead, TaskWithDetails } from "@devpad/schema";
 import { inArray, eq } from "drizzle-orm";
 import { with_test_db } from "../shared/test-db";
@@ -300,108 +294,5 @@ describe("issue + ownership metadata on task reads (task 1.7)", () => {
 		expect(mirror?.locked_fields).toEqual(["title", "description"]);
 		expect(by_id(detached_task_id)?.issue).toEqual(DETACHED_ISSUE);
 		expect(by_id(plain_task_id)?.issue).toBeNull();
-	});
-});
-
-// ---------------------------------------------------------------------------
-// D1 param budget at 500 tasks — the graph read (project_graph, now carrying
-// the ownership join) must stay chunked. Pattern copied from
-// project-graph.test.ts: bun:sqlite's own variable limit is far above D1's
-// 100, so counting `?` placeholders on a prepare-shadow is the only proof.
-// ---------------------------------------------------------------------------
-
-const count_placeholders = (sql: string): number => sql.split("?").length - 1;
-
-function create_counting_db(): { counting_db: Database; counts: number[]; max_params: () => number } {
-	const sqlite = new BunSqlite(":memory:");
-	migrateBunDatabase(sqlite);
-	const counts: number[] = [];
-	const raw_prepare = sqlite.prepare;
-	Object.defineProperty(sqlite, "prepare", {
-		value: (sql: string) => {
-			counts.push(count_placeholders(sql));
-			return raw_prepare.call(sqlite, sql);
-		},
-	});
-	return { counting_db: createBunDatabase(sqlite), counts, max_params: () => Math.max(0, ...counts) };
-}
-
-describe("500-task graph read stays within the D1 param budget", () => {
-	test("500 tasks + 500 mirror rows: everything enriched, every statement ≤100 bound params", async () => {
-		const { counting_db, counts, max_params } = create_counting_db();
-
-		const now = new Date().toISOString();
-		await counting_db.insert(user).values({
-			id: TEST_USER_ID,
-			name: "budget tester",
-			email: "budget@test.example",
-			github_id: 900_000_001,
-		} as never);
-		const project_id = "project_param_budget";
-		await counting_db.insert(project).values({
-			id: project_id,
-			owner_id: TEST_USER_ID,
-			project_id,
-			name: "Param budget",
-			status: "DEVELOPMENT",
-			visibility: "PRIVATE",
-		} as never);
-		await counting_db.insert(github_installation).values({
-			installation_id,
-			user_id: TEST_USER_ID,
-			account_id: 7_000_000,
-			account_login: "octo-user",
-			account_type: "User",
-			repository_selection: "all",
-			permissions: { issues: "write" },
-			claimed_at: now,
-		} as never);
-
-		for (let i = 0; i < 500; i += 100) {
-			const chunk = Array.from({ length: 100 }, (_, j) => {
-				const id = `task_budget_${String(i + j)}`;
-				return {
-					id,
-					owner_id: TEST_USER_ID,
-					title: `budget task ${String(i + j)}`,
-					progress: "UNSTARTED",
-					visibility: "PRIVATE",
-					priority: "MEDIUM",
-					project_id,
-				};
-			});
-			await counting_db.insert(task).values(chunk as never);
-			await counting_db.insert(task_issue).values(
-				chunk.map((row, j) => ({
-					task_id: row.id,
-					installation_id,
-					repo_id,
-					repo: "octo-lab/widgets",
-					number: i + j + 1,
-					url: `https://github.com/octo-lab/widgets/issues/${String(i + j + 1)}`,
-					node_id: `I_budget_${String(i + j)}`,
-					state: "open",
-					labels: [],
-					comments: 0,
-					complete_on: "closed",
-					synced_at: now,
-				})) as never,
-			);
-		}
-
-		counts.length = 0;
-		const result = await graph.project_graph(counting_db, { project_id, owner_id: TEST_USER_ID });
-
-		expect(result.ok).toBe(true);
-		if (!result.ok) return;
-		expect(result.value.tasks).toHaveLength(500);
-		const mirrored = result.value.tasks.filter((item) => item.issue !== null);
-		expect(mirrored.length).toBe(500);
-		for (const item of result.value.tasks) {
-			expect(item.locked_fields).toEqual(["title", "description"]);
-		}
-
-		expect(max_params()).toBeLessThanOrEqual(100);
-		expect(counts.some((count) => count >= 90)).toBe(true);
 	});
 });
