@@ -36,6 +36,7 @@
 		"./services/media/storage": "./src/services/media/storage.ts",
 		"./services/media/sync": "./src/services/media/sync.ts",
 		"./services/github/app-provider": "./src/services/github/app-provider.ts",
+		"./services/github/file-upstream": "./src/services/github/file-upstream.ts",
 		"./services/github/install-claim": "./src/services/github/install-claim.ts",
 		"./services/github/installations": "./src/services/github/installations.ts",
 		"./services/github/reconcile": "./src/services/github/reconcile.ts",
