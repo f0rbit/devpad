@@ -327,15 +327,20 @@ describe("devpad-inbox webhook dispatch (task 1.6)", () => {
 		expect(result.json.reason).toBe("repo_unmapped");
 	});
 
-	test("release events are acknowledged until phase 2.4", async () => {
+	test("release.published records the release and completes nothing without released-mode mirrors", async () => {
 		const result = await post("release", {
 			action: "published",
 			installation: { id: 920001 },
 			repository: repo_ref(7101, "inbox-a/widgets"),
-			release: { tag_name: "v1.0.0" },
+			release: {
+				tag_name: "v1.0.0",
+				name: "v1.0.0",
+				published_at: "2026-12-14T12:00:00Z",
+				prerelease: false,
+			},
 		});
-		expect(result.response.status).toBe(202);
-		expect(result.json.reason).toBe("release_events_land_in_phase_2_4");
+		expect(result.response.status).toBe(200);
+		expect(result.json).toEqual({ status: "applied", detail: "release.published" });
 	});
 });
 

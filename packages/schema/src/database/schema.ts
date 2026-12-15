@@ -563,6 +563,10 @@ export const task_issue = sqliteTable(
 		// the row stays and its GitHub-owned fields unlock, never deleted.
 		detached_at: text("detached_at"),
 		complete_on: text("complete_on", { enum: TASK_ISSUE_COMPLETE_ON }).notNull().default("closed"),
+		// When the issue was closed on GitHub (its `closed_at`, falling back to
+		// the close event's `updated_at`); cleared on reopen. The released-mode
+		// sweep compares it to a release's `published_at`.
+		closed_at: text("closed_at"),
 		synced_at: text("synced_at").notNull(),
 	},
 	(table) => [uniqueIndex("task_issue_repo_number_uniq").on(table.repo_id, table.number)],

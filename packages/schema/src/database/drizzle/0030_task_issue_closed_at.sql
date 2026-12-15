@@ -1,0 +1,1 @@
+ALTER TABLE `task_issue` ADD `closed_at` text;

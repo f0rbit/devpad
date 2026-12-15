@@ -18,7 +18,10 @@
  *     event).
  *   - `issue_comment` → count-only (`comments` + `gh_updated_at`, AD-8).
  *   - `pull_request` closed+merged → tenant-scoped autoclose.
- *   - `release` → acknowledged stub until phase 2.4 (AD-13).
+ *   - `release.published` → `project_release` upsert (idempotent on
+ *     `(repo_id, tag)`) + the `complete_on:"released"` completion sweep
+ *     (task 2.4, AD-13); prereleases are recorded but complete nothing, and
+ *     draft/edited/other actions are typed ignores.
  *
  * Idempotency: PK = sha256(`${delivery_guid}:${raw_body}`), copying the
  * pipelines `events.ts` content-hash pattern — a GitHub delivery retry
@@ -44,6 +47,7 @@ import { SqlCompletionEngine } from "../graph/completion.js";
 import { github_issue_schema, type GitHubAppProvider } from "../github/app-provider.js";
 import { to_mirror_issue } from "../github/map.js";
 import { delete_mirror, now_iso, upsert_mirror, type MirrorError } from "../github/mirror.js";
+import { record_release, type ReleaseError } from "../github/releases.js";
 import * as installations from "../github/installations.js";
 import { resolve as resolve_repo } from "../github/repo-map.js";
 
@@ -120,6 +124,20 @@ const pull_request_payload = z.object({
 	pull_request: z.object({ html_url: z.string(), merged: z.boolean() }),
 });
 
+const release_payload = z.object({
+	action: z.string(),
+	installation: installation_ref,
+	repository: repository_ref,
+	release: z.object({
+		tag_name: z.string().min(1),
+		name: z.string().nullable().nullish(),
+		published_at: z.string().nullable().nullish(),
+		prerelease: z.boolean(),
+		draft: z.boolean().optional(),
+		target_commitish: z.string().optional(),
+	}),
+});
+
 const LIFECYCLE_EVENTS = new Set(["installation", "installation_repositories", "repository"]);
 
 export async function process_github_webhook(
@@ -184,8 +202,7 @@ const route_event = async (
 		case "pull_request":
 			return ok(await handle_pull_request(db, payload));
 		case "release":
-			// AD-13 — release events land in phase 2.4; acknowledge for now.
-			return ok({ status: "ignored", reason: "release_events_land_in_phase_2_4" });
+			return handle_release(db, payload);
 		default:
 			return ok({ status: "ignored", reason: "unhandled_event_type" });
 	}
@@ -235,6 +252,19 @@ type Handled = Result<WebhookOutcome, ServiceError>;
 const mirror_failure = (error: MirrorError): Handled => {
 	if (error.kind === "db_error" || error.kind === "store_error") return err(error);
 	return ok({ status: "ignored", reason: `mirror_${error.kind}` });
+};
+
+/**
+ * Same transient-vs-deterministic split as `mirror_failure`: a store failure
+ * drops the receipt so GitHub's retry re-processes; a completion conflict
+ * (`graph_conflict` — the task changed between the candidate read and its
+ * guarded write) is a typed ignore, exactly like the mirror close path's
+ * engine conflicts. The release row is already recorded, and the next
+ * release's sweep re-reads fresh revs.
+ */
+const release_failure = (error: ReleaseError): Handled => {
+	if (error.kind === "db_error" || error.kind === "store_error") return err(error);
+	return ok({ status: "ignored", reason: `release_${error.kind}` });
 };
 
 const handle_issues = async (db: Database, payload: unknown): Promise<Handled> => {
@@ -341,4 +371,45 @@ const handle_pull_request = async (db: Database, payload: unknown): Promise<Webh
 	return completed_ids.length > 0
 		? { status: "completed", task_ids: completed_ids }
 		: { status: "ignored", reason: "pr_no_matching_task" };
+};
+
+// ---------------------------------------------------------------------------
+// release.published → project_release + released-mode completions (AD-13)
+// ---------------------------------------------------------------------------
+
+const handle_release = async (db: Database, payload: unknown): Promise<Handled> => {
+	const parsed = release_payload.safeParse(payload);
+	if (!parsed.success) return ok({ status: "ignored", reason: "unrecognised_release_payload" });
+	const { action, installation, repository, release } = parsed.data;
+
+	if (action !== "published") return ok({ status: "ignored", reason: "release_not_published" });
+	if (release.draft === true) return ok({ status: "ignored", reason: "release_draft" });
+	// A draft's `published_at` is null; without a timestamp the close-time
+	// comparison is undefined, so there is nothing to act on.
+	if (release.published_at == null) return ok({ status: "ignored", reason: "release_unpublished" });
+
+	const claim = await claimed_installation(db, installation.id);
+	if ("reason" in claim) return ok({ status: "ignored", reason: claim.reason });
+	const repo_gate = await mapped_project_gate(db, claim.installation, repository);
+	if ("reason" in repo_gate) return ok({ status: "ignored", reason: repo_gate.reason });
+
+	// A store failure here drops the receipt so GitHub's retry re-processes;
+	// a retry after a successful upsert is the idempotent `(repo_id, tag)`
+	// no-op and the guarded completion sweep re-reads fresh revs.
+	const recorded = await record_release(db, claim.installation, repo_gate.project, {
+		repo_id: repository.id,
+		tag: release.tag_name,
+		name: release.name ?? null,
+		published_at: release.published_at,
+		prerelease: release.prerelease,
+		target_commitish: release.target_commitish ?? null,
+	});
+	if (!recorded.ok) return release_failure(recorded.error);
+
+	return recorded.value.completed_task_ids.length > 0
+		? ok({ status: "completed", task_ids: recorded.value.completed_task_ids })
+		: ok({
+				status: "applied",
+				detail: release.prerelease ? "release.published.prerelease" : "release.published",
+			});
 };

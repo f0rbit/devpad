@@ -36,6 +36,7 @@ describe("to_mirror_issue", () => {
 			author_association: "MEMBER",
 			comments: 3,
 			gh_updated_at: "2026-12-14T10:00:00Z",
+			closed_at: "2026-12-14T10:00:00Z",
 		});
 	});
 

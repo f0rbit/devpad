@@ -35,6 +35,7 @@ export type MirrorIssue = {
 	author_association: string | null;
 	comments: number;
 	gh_updated_at: string | null;
+	closed_at?: string | null;
 };
 
 export type MirrorError = ServiceError | GraphConflictError | ReopenRejectedError;
@@ -176,6 +177,7 @@ const create_mirror = async (
 				comments: issue.comments,
 				gh_updated_at: issue.gh_updated_at,
 				complete_on: "closed",
+				closed_at: issue.state === "closed" ? (issue.closed_at ?? issue.gh_updated_at) : null,
 				synced_at: now_iso(),
 			});
 
@@ -249,6 +251,7 @@ const apply_mirror_update = async (
 					author_association: issue.author_association,
 					comments: issue.comments,
 					gh_updated_at: issue.gh_updated_at,
+					closed_at: issue.state === "closed" ? (existing.closed_at ?? issue.closed_at ?? issue.gh_updated_at) : null,
 					synced_at: now_iso(),
 				})
 				.where(eq(task_issue.task_id, existing.task_id));

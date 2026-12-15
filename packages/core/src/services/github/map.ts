@@ -19,4 +19,5 @@ export const to_mirror_issue = (issue: GitHubIssue, source: IssueSource): Mirror
 	author_association: issue.author_association,
 	comments: issue.comments,
 	gh_updated_at: issue.updated_at,
+	closed_at: issue.closed_at,
 });
