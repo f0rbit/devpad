@@ -256,8 +256,15 @@ export const GRAPH_CHILDREN_CAP = 100;
 // be goals. This is a TS-only enum change — the `kind` column has never had
 // a DB-level CHECK constraint (see every prior `ALTER TABLE task ADD kind`
 // migration), so extending it produces a no-op `drizzle-kit generate` diff.
-export const TASK_KINDS = ["task", "phase", "approval", "milestone", "goal"] as const;
+export const TASK_KINDS = ["task", "phase", "approval", "human", "milestone", "goal"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
+
+// devpad-inbox (AD-12) — the kinds ONLY a human may complete. `approval` is
+// the v2.4 signoff node; `human` is a "needs you" blocker (e.g. a filed
+// upstream issue needs the owner's hands). Task 2.3 derives the SQL guard
+// and the review-item surface from this constant — never inline the array.
+export const HUMAN_ONLY_KINDS = ["approval", "human"] as const satisfies readonly TaskKind[];
+export type HumanOnlyKind = (typeof HUMAN_ONLY_KINDS)[number];
 
 export const COMPLETION_POLICIES = ["manual", "auto_children"] as const;
 export type CompletionPolicy = (typeof COMPLETION_POLICIES)[number];
@@ -587,6 +594,35 @@ export const github_repo_sync = sqliteTable(
 		created_at: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
 	},
 	(table) => [index("github_repo_sync_reconcile_idx").on(table.installation_id, table.last_reconciled_at)],
+);
+
+// AD-13 — GitHub releases mirrored per project, written ONLY by the
+// `release.published` webhook branch (task 2.4). "Shipped" for a
+// `complete_on:"released"` mirror means: an issue closed in this project
+// whose close predates a non-prerelease release of the same repo. A repo
+// that never publishes releases never completes that mode — file_upstream
+// warns `no_releases_seen` computed from this table + the repo's
+// `github_repo_sync.created_at`, with zero GitHub calls. The unique
+// (repo_id, tag) makes duplicate webhook deliveries idempotent upserts.
+// `repo_id` joins like everywhere else in the mirror area because it
+// survives renames. Releases are immutable mirror rows — no updated_at.
+export const project_release = sqliteTable(
+	"project_release",
+	{
+		...id("release"),
+		project_id: text("project_id")
+			.notNull()
+			.references(() => project.id),
+		installation_id: integer("installation_id").notNull().references(() => github_installation.installation_id),
+		repo_id: integer("repo_id").notNull(),
+		tag: text("tag").notNull(),
+		name: text("name"),
+		published_at: text("published_at").notNull(),
+		target_commitish: text("target_commitish"),
+		prerelease: integer("prerelease", { mode: "boolean" }).notNull().default(false),
+		created_at: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+	},
+	(table) => [uniqueIndex("project_release_repo_tag_uniq").on(table.repo_id, table.tag)],
 );
 
 // ---------------------------------------------------------------------------
@@ -1023,6 +1059,14 @@ export const github_repo_sync_relations = relations(github_repo_sync, ({ one }) 
 	project: one(project, { fields: [github_repo_sync.project_id], references: [project.id] }),
 	installation: one(github_installation, {
 		fields: [github_repo_sync.installation_id],
+		references: [github_installation.installation_id],
+	}),
+}));
+
+export const project_release_relations = relations(project_release, ({ one }) => ({
+	project: one(project, { fields: [project_release.project_id], references: [project.id] }),
+	installation: one(github_installation, {
+		fields: [project_release.installation_id],
 		references: [github_installation.installation_id],
 	}),
 }));

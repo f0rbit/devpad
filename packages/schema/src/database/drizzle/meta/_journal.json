@@ -204,6 +204,13 @@
       "when": 1797250653040,
       "tag": "0028_inbox_task_issue",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "6",
+      "when": 1797330973662,
+      "tag": "0029_project_release",
+      "breakpoints": true
     }
   ]
 }

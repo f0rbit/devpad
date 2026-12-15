@@ -52,6 +52,22 @@ export {
 	type GithubSyncReport,
 } from "@devpad/schema/github";
 export type {
+	FileUpstreamAttachTo,
+	FileUpstreamAutonomy,
+	FileUpstreamConsumer,
+	FileUpstreamDuplicateCandidate,
+	FileUpstreamDuplicates,
+	FileUpstreamError,
+	FileUpstreamFiled,
+	FileUpstreamFiledUnlinked,
+	FileUpstreamNeedsHuman,
+	FileUpstreamRequest,
+	FileUpstreamResponse,
+	FileUpstreamTaskRef,
+	FileUpstreamWarning,
+} from "@devpad/schema/inbox";
+export type { RepoNotInstalledError } from "@devpad/schema";
+export type {
 	Account,
 	AddFilterInput,
 	CreateProfileInput,

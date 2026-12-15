@@ -146,6 +146,11 @@
 			"types": "./dist/github/index.d.ts",
 			"import": "./dist/github/index.js"
 		},
+		"./inbox": {
+			"source": "./src/inbox/index.ts",
+			"types": "./dist/inbox/index.d.ts",
+			"import": "./dist/inbox/index.js"
+		},
 		"./pipelines": {
 			"source": "./src/pipelines/index.ts",
 			"types": "./dist/pipelines/index.d.ts",

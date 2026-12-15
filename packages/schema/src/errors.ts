@@ -43,6 +43,11 @@ export type ApprovalChannelError = BaseError & { kind: "approval_channel"; task_
 // `fields` lists the violating writes (`title`/`description`, or
 // `["completed"]` for a completion attempt); `url` is the issue's GitHub URL.
 export type GithubOwnedError = BaseError & { kind: "github_owned"; fields: string[]; url: string };
+// devpad-inbox (task 2.1, AD-14) — `file_upstream` is scoped to the caller's
+// OWN claimed, active installations; anything else (uninstalled, someone
+// else's installation) is rejected with this, carrying the App's
+// `install_url` so the caller can connect first. The CLI exits 3 on it.
+export type RepoNotInstalledError = BaseError & { kind: "repo_not_installed"; repo: string; install_url: string };
 
 export type ServiceError =
 	| NotFoundError
@@ -64,7 +69,8 @@ export type ServiceError =
 	| ScanError
 	| GithubError
 	| ApprovalChannelError
-	| GithubOwnedError;
+	| GithubOwnedError
+	| RepoNotInstalledError;
 
 export type ProviderError = RateLimitedError | AuthExpiredError | NetworkError | ApiError | ParseError;
 export type CronError = StoreError | NetworkError | AuthExpiredError | EncryptionError;
@@ -133,6 +139,7 @@ export const isGithubError = (e: unknown): e is GithubError => hasKind(e, "githu
 export const isValidationFieldError = (e: unknown): e is ValidationFieldError => hasKind(e, "validation_error");
 export const isApprovalChannelError = (e: unknown): e is ApprovalChannelError => hasKind(e, "approval_channel");
 export const isGithubOwnedError = (e: unknown): e is GithubOwnedError => hasKind(e, "github_owned");
+export const isRepoNotInstalledError = (e: unknown): e is RepoNotInstalledError => hasKind(e, "repo_not_installed");
 export const isServiceError = (e: unknown): e is ServiceError =>
 	isNotFoundError(e) ||
 	isForbiddenError(e) ||
@@ -153,7 +160,8 @@ export const isServiceError = (e: unknown): e is ServiceError =>
 	isScanError(e) ||
 	isGithubError(e) ||
 	isApprovalChannelError(e) ||
-	isGithubOwnedError(e);
+	isGithubOwnedError(e) ||
+	isRepoNotInstalledError(e);
 export const isRetryableError = (e: unknown): boolean => isRateLimitedError(e) || isNetworkError(e);
 
 export const notFound = (resource: string, id?: string, ctx?: Record<string, unknown>): Result<never, NotFoundError> =>
@@ -260,6 +268,21 @@ export const githubOwned = (
 		},
 		ctx,
 	);
+export const repoNotInstalled = (
+	repo: string,
+	install_url: string,
+	message?: string,
+	ctx?: Record<string, unknown>,
+): Result<never, RepoNotInstalledError> =>
+	logAndReturn(
+		{
+			kind: "repo_not_installed",
+			repo,
+			install_url,
+			message: message ?? `The GitHub App is not installed on ${repo} for this account — install it at ${install_url}`,
+		},
+		ctx,
+	);
 
 export const errors = {
 	notFound,
@@ -282,6 +305,7 @@ export const errors = {
 	validationFieldError,
 	approvalChannel,
 	githubOwned,
+	repoNotInstalled,
 	is: {
 		notFound: isNotFoundError,
 		forbidden: isForbiddenError,
@@ -303,6 +327,7 @@ export const errors = {
 		githubError: isGithubError,
 		approvalChannel: isApprovalChannelError,
 		githubOwned: isGithubOwnedError,
+		repoNotInstalled: isRepoNotInstalledError,
 		serviceError: isServiceError,
 		retryable: isRetryableError,
 	},
