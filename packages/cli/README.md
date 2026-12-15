@@ -88,7 +88,10 @@ devpad tags list
 ### GitHub
 
 ```bash
-devpad github repos
+devpad github connect [--open]       # prints the account page; connecting needs a browser session
+devpad github installations          # your connected GitHub App installations + repo counts
+devpad github repos [--unmapped]     # repos of those installations, with linked project + open-issue count
+devpad github sync <owner/name|id>   # force an immediate issue sync for one repo
 devpad github branches <owner> <repo>
 ```
 

@@ -7,6 +7,7 @@ import { register_admin_commands } from "./admin-commands";
 import { register_pipelines_commands } from "./commands/pipelines";
 import { action_projects_create } from "./commands/projects";
 import { register_graph_commands } from "./graph-commands";
+import { register_github_commands } from "./github-commands";
 import { register_interface_commands } from "./interface-commands";
 import { register_plans_commands } from "./plans-commands";
 import { register_reviews_commands } from "./reviews-commands";
@@ -24,7 +25,6 @@ import {
 	tag_row,
 	task_row,
 	type RowProjection,
-	github_repo_row,
 	github_branch_row,
 } from "./table";
 import { resolve_owner_id, task_status_to_progress } from "./task-progress";
@@ -555,25 +555,7 @@ tags
 // GitHub command group
 const github = program.command("github").description("GitHub integration");
 
-github
-	.command("repos")
-	.description("List GitHub repositories")
-	.option("-f, --format <format>", "Output format (json|table)", "json")
-	.action(async (options) => {
-		const spinner = createSpinner("Fetching GitHub repositories...").start();
-		try {
-			const tool = getTool("devpad_github_repos");
-			if (!tool) throw new Error("Tool not found");
-
-			const client = getApiClient();
-			const result = await tool.execute(client, {});
-			spinner.succeed("Repositories fetched");
-			await formatOutput(result, options.format, github_repo_row);
-		} catch (error) {
-			spinner.fail("Failed to fetch repositories");
-			handleError(error);
-		}
-	});
+register_github_commands(github, getApiClient);
 
 github
 	.command("branches <owner> <repo>")

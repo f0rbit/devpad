@@ -95,16 +95,6 @@ export const tag_row: RowProjection = (item) => {
 	};
 };
 
-export const github_repo_row: RowProjection = (item) => {
-	if (!is_record(item)) return fallback_row(item);
-	return {
-		name: field(item, "name"),
-		full_name: field(item, "full_name"),
-		private: field(item, "private"),
-		default_branch: field(item, "default_branch"),
-	};
-};
-
 export const github_branch_row: RowProjection = (item) => {
 	if (!is_record(item)) return fallback_row(item);
 	const commit = is_record(item.commit) ? item.commit : {};
