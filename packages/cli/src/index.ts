@@ -12,6 +12,7 @@ import { register_interface_commands } from "./interface-commands";
 import { register_plans_commands } from "./plans-commands";
 import { register_reviews_commands } from "./reviews-commands";
 import { register_signoff_commands } from "./signoff-commands";
+import { register_upstream_commands } from "./upstream-commands";
 import { created_output_mode, print_created } from "./output";
 import { make_spinner as createSpinner } from "./printer";
 import {
@@ -711,6 +712,9 @@ register_interface_commands(program, getApiClient);
 
 // v2.4 reviews verb (task A4.6) — `reviews pending`.
 register_reviews_commands(program, getApiClient);
+
+// devpad-inbox (task 2.5, AD-14) — `upstream file`.
+register_upstream_commands(program, getApiClient);
 
 // Pipelines subcommand group — `init` is fully local (no API key);
 // `artifacts upload` runs locally against the corpus backend;
