@@ -21,7 +21,7 @@ import {
 	type MediaOAuthUser,
 } from "../../packages/worker/src/routes/v1/media/oauth-provider.js";
 import { github_rest_fake } from "../e2e/fixtures/media-github";
-import { github_app_fake_response } from "../shared/github-app-fake";
+import { controlled_github_app_provider, github_app_fake_response } from "../shared/github-app-fake";
 import {
 	bun_file_test_db,
 	d1_test_db,
@@ -84,15 +84,19 @@ const media_oauth_fake = in_memory_media_oauth(MEDIA_OAUTH_FAKE_USERS);
 
 // ─── GitHub App fake (task 1.5) ─────────────────────────────────────
 //
-// The bun target injects `InMemoryGitHubAppProvider` (its calls never touch
-// fetch); the workerd target runs the real HTTP provider, whose calls land
-// in `workerd_outbound` — `github_app_fake_response` answers them from THIS
-// state, so a test file's fixtures behave identically on both targets.
+// The bun target injects the in-memory provider wrapped in the SHARED test
+// control surface (`tests/shared/github-app-fake.ts`); the workerd target
+// runs the real HTTP provider, whose calls land in `workerd_outbound` —
+// `github_app_fake_response` answers them from THIS state. Both record call
+// counts and honour failure injection through the same surface, so a test
+// file's fixtures AND assertions behave identically on both targets.
 // The App private key must be a REAL PKCS#8 PEM: the HTTP provider signs
 // App JWTs with it (the fake does not verify them, but `app_jwt` still
 // refuses to mint from a non-PEM string).
 const github_app_state: InMemoryGitHubAppState = in_memory_state();
-export const github_app_provider = new InMemoryGitHubAppProvider({ state: github_app_state });
+export const github_app_provider = controlled_github_app_provider(
+	new InMemoryGitHubAppProvider({ state: github_app_state }),
+);
 export const getGithubAppState = (): InMemoryGitHubAppState => github_app_state;
 
 const { privateKey: github_app_private_key } = generateKeyPairSync("rsa", {

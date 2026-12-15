@@ -1,12 +1,14 @@
 /**
- * devpad-inbox (task 2.5) — `POST /v1/issues/file-upstream` end to end
- * against the shared integration server's injected `InMemoryGitHubAppProvider`
- * (the same fake the 1.5 connect/claim tests drive). Covers the AD-14 happy
- * path (file → mirror → blocks edge), the 200 `duplicates` answer,
- * `repo_not_installed` (unknown repo AND another tenant's repo, zero provider
- * calls), project-scoped keys (mismatch → fail-closed 404, match → files),
- * the check principal's GET-only wall, and the not-configured / provider-
- * failure statuses. Fixture ids: repos 78xx, installations 927xxx.
+ * devpad-inbox (task 2.5) — `POST /v1/issues/file-upstream` end to end on
+ * BOTH integration targets: bun runs the injected (control-surface-wrapped)
+ * in-memory GitHub App provider, workerd runs the real HTTP provider against
+ * the `tests/shared/github-app-fake.ts` REST fake — same shared state, same
+ * call counts, same failure injection. Covers the AD-14 happy path (file →
+ * mirror → blocks edge), the 200 `duplicates` answer, `repo_not_installed`
+ * (unknown repo AND another tenant's repo, zero provider calls), project-
+ * scoped keys (mismatch → fail-closed 404, match → files), the check
+ * principal's GET-only wall, and the provider-failure statuses (502, 429).
+ * Fixture ids: repos 78xx, installations 927xxx.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -26,7 +28,8 @@ import {
 } from "@devpad/schema/database/schema";
 import { and, eq } from "drizzle-orm";
 import { setupIntegration } from "../shared/base-integration-test";
-import { getGithubAppState, github_app_provider, TEST_BASE_URL, TEST_USER_ID } from "./setup";
+import { getGithubAppState, TEST_BASE_URL, TEST_USER_ID } from "./setup";
+import { github_app_call_count, set_github_app_failure } from "../shared/github-app-fake";
 import { with_test_db } from "../shared/test-db";
 
 const t = setupIntegration();
@@ -200,9 +203,9 @@ const base_request = (overrides: Record<string, unknown> = {}): Record<string, u
 });
 
 const issue_creates_delta = async (run: () => Promise<unknown>): Promise<number> => {
-	const before = github_app_provider.count("issue_create");
+	const before = github_app_call_count("issue_create");
 	await run();
-	return github_app_provider.count("issue_create") - before;
+	return github_app_call_count("issue_create") - before;
 };
 
 const mirror_of = async (db: Database, repo_id: number, number: number) => {
@@ -218,6 +221,8 @@ describe("devpad-inbox file-upstream (task 2.5)", () => {
 	let seeded_check_project = false;
 
 	beforeAll(async () => {
+		// Defensive: never inherit a leaked failure spec from another file/run.
+		set_github_app_failure(undefined);
 		seed_provider_state();
 		await with_test_db(async (db) => {
 			await seed_db_fixtures(db);
@@ -533,7 +538,7 @@ describe("devpad-inbox file-upstream (task 2.5)", () => {
 	/* ─── provider states ─── */
 
 	test("a provider failure is a 502 upstream_error", async () => {
-		github_app_provider.failure = { kind: "internal", status: 500, message: "upstream exploded" };
+		set_github_app_failure({ status: 500, message: "upstream exploded" });
 		try {
 			const { status, json } = await post_upstream(
 				base_request({ title: "Fails at the provider", force_new: true }),
@@ -542,21 +547,23 @@ describe("devpad-inbox file-upstream (task 2.5)", () => {
 			expect(status).toBe(502);
 			expect((json as { error?: string }).error).toBe("upstream_error");
 		} finally {
-			github_app_provider.failure = undefined;
+			set_github_app_failure(undefined);
 		}
 	});
 
-	test("an unconfigured provider is a 501 github_app_not_configured", async () => {
-		github_app_provider.failure = { kind: "not_configured", message: "no token source" };
+	test("a provider rate limit is a 429 carrying retry_after", async () => {
+		set_github_app_failure({ status: 429, message: "secondary rate limit", retry_after: "30" });
 		try {
 			const { status, json } = await post_upstream(
-				base_request({ title: "Not configured", force_new: true }),
+				base_request({ title: "Rate limited at the provider", force_new: true }),
 				bearer(api_key_a),
 			);
-			expect(status).toBe(501);
-			expect((json as { error?: string }).error).toBe("github_app_not_configured");
+			expect(status).toBe(429);
+			const body = json as { error?: string; retry_after?: number };
+			expect(body.error).toBe("rate_limited");
+			expect(body.retry_after).toBe(30);
 		} finally {
-			github_app_provider.failure = undefined;
+			set_github_app_failure(undefined);
 		}
 	});
 });
