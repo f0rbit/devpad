@@ -1,5 +1,5 @@
 import type { CompletedVia, Task, TaskEvent, TaskEventActor } from "@devpad/schema";
-import { GRAPH_DEPTH_CAP } from "@devpad/schema/database/schema";
+import { GRAPH_DEPTH_CAP, HUMAN_ONLY_KINDS } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
 import { sql } from "drizzle-orm";
@@ -43,15 +43,23 @@ const via_for = (actor: CompletionActor): CompletedVia =>
 	actor === "github" ? "github" : actor === "user" ? "user" : "api";
 
 /**
- * `AND (kind != 'approval' OR ${actor} = 'user')` (task A4.3) — approval-kind
- * tasks are human-only completable. devpad-inbox (task 1.4, AD-6) adds the
- * same-style mirror guard: `NOT EXISTS (active task_issue) OR actor =
- * 'github'` — a task with an ACTIVE mirror (`detached_at IS NULL`) can only
- * be completed by the github writer. Both live in the WHERE clause, not a
- * pre-check, per the graph invariant rule (one SQL statement carries the
- * full invariant); the diagnostic branch below distinguishes THESE guards
- * from an ordinary conflict/not-found on a 0-row result.
+ * devpad-inbox (task 2.3, AD-12) — `AND (kind NOT IN (<human-only>) OR ${actor}
+ * = 'user')` generalises task A4.3's approval-only guard to
+ * `HUMAN_ONLY_KINDS = ["approval","human"]`. The literal list is generated
+ * from the schema constant so the SQL and TS can't drift apart. devpad-inbox
+ * (task 1.4, AD-6) adds the same-style mirror guard: `NOT EXISTS (active
+ * task_issue) OR actor = 'github'` — a task with an ACTIVE mirror
+ * (`detached_at IS NULL`) can only be completed by the github writer. Both
+ * live in the WHERE clause, not a pre-check, per the graph invariant rule
+ * (one SQL statement carries the full invariant); the diagnostic branch
+ * below distinguishes THESE guards from an ordinary conflict/not-found on a
+ * 0-row result.
  */
+const human_only_kinds_sql = sql.join(
+	HUMAN_ONLY_KINDS.map((k) => sql`${k}`),
+	sql`, `,
+);
+
 async function complete_leaf(
 	db: Database,
 	id: string,
@@ -63,7 +71,7 @@ async function complete_leaf(
 		UPDATE task
 		SET progress = 'COMPLETED', completed_via = ${via}, rev = rev + 1, updated_at = CURRENT_TIMESTAMP
 		WHERE id = ${id} AND rev = ${base_rev} AND deleted = 0 AND progress != 'COMPLETED'
-			AND (kind != 'approval' OR ${actor} = 'user')
+			AND (kind NOT IN (${human_only_kinds_sql}) OR ${actor} = 'user')
 			AND (NOT EXISTS (SELECT 1 FROM task_issue ti WHERE ti.task_id = task.id AND ti.detached_at IS NULL) OR ${actor} = 'github')
 		RETURNING *
 	`);
@@ -179,7 +187,16 @@ export class SqlCompletionEngine implements CompletionEngine {
 			if (!completed) {
 				const current = await get_task_row(db, id);
 				if (!current || current.deleted) return errors.notFound("task", id);
-				if (current.kind === "approval" && actor !== "user") return errors.approvalChannel(id);
+				// devpad-inbox (task 2.3, AD-12) — a 0-row result on a human-only
+				// kind is the human-only guard firing, named by kind (read-only
+				// follow-up pattern, same as the approval check it generalises).
+				const human_only = HUMAN_ONLY_KINDS.some((k) => k === current.kind);
+				if (human_only && actor !== "user") {
+					return errors.approvalChannel(
+						id,
+						`Task ${id} is a ${current.kind} task — only a human (auth_channel=user) may complete it`,
+					);
+				}
 				// devpad-inbox (task 1.4, AD-6) — a 0-row result on a mirrored task is
 				// the mirror guard firing, not an ordinary conflict (read-only
 				// follow-up pattern, same as the approval check above).

@@ -14,6 +14,8 @@ const KIND_LABEL: Record<ReviewItemKind, string> = {
 	annotation: "blocking thread",
 	pipeline_gate: "pipeline gate",
 	scan_diff: "scan diff",
+	// inbox phase 5: presentation TBD
+	human_task: "human task",
 };
 
 /**

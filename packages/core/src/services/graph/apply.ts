@@ -10,7 +10,7 @@ import { legacy_goal_id } from "./legacy-goal.js";
 import { SqlCompletionEngine } from "./completion.js";
 import { add_link, claim, type GraphError, get_task_row, remove_link, set_parent } from "./graph.js";
 import { type EmitEventInput, write_with_event } from "./outbox.js";
-import { GITHUB_OWNED_TASK_FIELDS } from "@devpad/schema";
+import { GITHUB_OWNED_TASK_FIELDS, HUMAN_ONLY_KINDS } from "@devpad/schema";
 import { check_owned_fields } from "./ownership.js";
 import { refresh_rollup_chain } from "./rollup.js";
 
@@ -43,14 +43,19 @@ async function insert_task_row(
 	data: UpsertTodo,
 	owner_id: string,
 ): Promise<Result<void, ServiceError>> {
-	// Approval-kind tasks are human-only completable (task A4.3). This raw
-	// INSERT is the one create path that bypasses `SqlCompletionEngine`
-	// entirely (unlike `upsertTask`, which always routes a fresh-complete
-	// through the engine) — without this check, `apply`'s `create` op would
-	// let an api-channel caller create an already-COMPLETED approval task
+	// Human-only kinds are human-only completable (task A4.3, generalised by
+	// devpad-inbox task 2.3 / AD-12 to HUMAN_ONLY_KINDS). This raw INSERT is
+	// the one create path that bypasses `SqlCompletionEngine` entirely
+	// (unlike `upsertTask`, which always routes a fresh-complete through the
+	// engine) — without this check, `apply`'s `create` op would let an
+	// api-channel caller create an already-COMPLETED human-only task
 	// directly, sidestepping the engine's own guard.
-	if (data.kind === "approval" && data.progress === "COMPLETED") {
-		return errors.approvalChannel(id);
+	const kind = data.kind;
+	if (kind !== undefined && HUMAN_ONLY_KINDS.some((k) => k === kind) && data.progress === "COMPLETED") {
+		return errors.approvalChannel(
+			id,
+			`Task ${id} is a ${kind} task — only a human (auth_channel=user) may complete it`,
+		);
 	}
 
 	const target_parent = data.parent_id ? await get_task_row(db, data.parent_id) : null;

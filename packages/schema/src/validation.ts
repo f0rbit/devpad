@@ -113,7 +113,7 @@ export const upsert_todo = z.object({
 	// from client input.
 	parent_id: z.string().optional().nullable(),
 	rank: z.string().optional(),
-	kind: z.union([z.literal("task"), z.literal("phase"), z.literal("approval")]).optional(),
+	kind: z.union([z.literal("task"), z.literal("phase"), z.literal("approval"), z.literal("human")]).optional(),
 	completion_policy: z.union([z.literal("manual"), z.literal("auto_children")]).optional(),
 	force: z.boolean().optional().describe("Override protection on user-modified entities"),
 });
@@ -689,7 +689,7 @@ export type InterfaceDiffClass = (typeof INTERFACE_DIFF_CLASSES)[number];
 
 // Reviews-pending aggregate (task A4.6) — one typed shape across all four
 // human-attention sources, each carrying enough to deep-link + sort by age.
-export const REVIEW_ITEM_KINDS = ["signoff", "annotation", "pipeline_gate", "scan_diff"] as const;
+export const REVIEW_ITEM_KINDS = ["signoff", "annotation", "pipeline_gate", "scan_diff", "human_task"] as const;
 export type ReviewItemKind = (typeof REVIEW_ITEM_KINDS)[number];
 
 export const review_item = z.object({
@@ -699,6 +699,11 @@ export const review_item = z.object({
 	project_id: z.string().nullable(),
 	created_at: z.string(),
 	path: z.string(),
+	// devpad-inbox (AD-12) — only `human_task` items carry these; the other
+	// producers omit them.
+	instructions: z.string().nullable().optional(),
+	/** Titles of the alive, open consumer tasks this item's `blocks` edges point at. */
+	blocks: z.array(z.string()).optional(),
 });
 export type ReviewItem = z.infer<typeof review_item>;
 

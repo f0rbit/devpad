@@ -19,11 +19,13 @@ import {
 	project,
 	signoff,
 	task,
+	task_link,
 	todo_updates,
 } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { ok, type Result } from "@f0rbit/corpus";
 import { and, eq, isNull, ne } from "drizzle-orm";
+import { batchedQuery } from "../batch.js";
 import type { ServiceError } from "../errors.js";
 
 async function pending_signoffs(db: Database, owner_id: string): Promise<ReviewItem[]> {
@@ -141,16 +143,78 @@ async function pending_scan_diffs(db: Database, owner_id: string): Promise<Revie
 	}));
 }
 
+/**
+ * devpad-inbox (task 2.3, AD-12) — every open `kind:"human"` task the user
+ * owns is a `human_task` review item: its instructions are the task's own
+ * description, and `blocks` carries the titles of the alive, open consumer
+ * tasks its `blocks` edges point at (an agent waiting on a human reads this
+ * as "what's stuck behind me").
+ */
+async function pending_human_tasks(db: Database, owner_id: string): Promise<ReviewItem[]> {
+	const rows = await db
+		.select({
+			id: task.id,
+			title: task.title,
+			description: task.description,
+			created_at: task.created_at,
+			project_id: task.project_id,
+		})
+		.from(task)
+		.where(
+			and(eq(task.kind, "human"), eq(task.owner_id, owner_id), eq(task.deleted, false), ne(task.progress, "COMPLETED")),
+		);
+	if (rows.length === 0) return [];
+
+	const blocked_rows = await batchedQuery<{ src_id: string; dst_id: string | null; dst_title: string }>(
+		rows.map((r) => r.id),
+		(condition) =>
+			db
+				.select({ src_id: task_link.src_id, dst_id: task_link.dst_id, dst_title: task.title })
+				.from(task_link)
+				.innerJoin(task, eq(task.id, task_link.dst_id))
+				.where(
+					and(
+						condition,
+						eq(task_link.kind, "blocks"),
+						eq(task_link.deleted, false),
+						eq(task.deleted, false),
+						ne(task.progress, "COMPLETED"),
+					),
+				),
+		task_link.src_id,
+	);
+
+	const blocks_by_id = new Map<string, string[]>();
+	for (const row of blocked_rows) {
+		if (!row.dst_id) continue;
+		const titles = blocks_by_id.get(row.src_id) ?? [];
+		titles.push(row.dst_title);
+		blocks_by_id.set(row.src_id, titles);
+	}
+
+	return rows.map((row) => ({
+		kind: "human_task",
+		subject_id: row.id,
+		title: row.title,
+		instructions: row.description,
+		project_id: row.project_id,
+		created_at: row.created_at,
+		blocks: blocks_by_id.get(row.id) ?? [],
+		path: !row.project_id ? "/todo" : `/project/${row.project_id}/work?node=${row.id}`,
+	}));
+}
+
 /** Empty state is `ok([])`, never an error — every source query is scoped to `owner_id` up front, so "nothing pending" is the honest common case. */
 export async function pending_reviews(db: Database, owner_id: string): Promise<Result<ReviewItem[], ServiceError>> {
-	const [signoffs, annotations, gates, scans] = await Promise.all([
+	const [signoffs, annotations, gates, scans, humans] = await Promise.all([
 		pending_signoffs(db, owner_id),
 		pending_blocking_annotations(db, owner_id),
 		pending_pipeline_gates(db, owner_id),
 		pending_scan_diffs(db, owner_id),
+		pending_human_tasks(db, owner_id),
 	]);
 
-	const items = [...signoffs, ...annotations, ...gates, ...scans];
+	const items = [...signoffs, ...annotations, ...gates, ...scans, ...humans];
 	items.sort((a, b) => a.created_at.localeCompare(b.created_at));
 	return ok(items);
 }
