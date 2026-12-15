@@ -57,6 +57,8 @@ export const file_upstream_request = z.object({
 	force_new: z.boolean().optional(),
 });
 export type FileUpstreamRequest = z.infer<typeof file_upstream_request>;
+/** The caller-facing input: `complete_on` still optional (its `.default` applies at parse time). */
+export type FileUpstreamRequestInput = z.input<typeof file_upstream_request>;
 
 /* ─── Response union ─────────────────────────────────────────────── */
 

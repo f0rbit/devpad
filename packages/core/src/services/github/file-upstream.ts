@@ -179,6 +179,36 @@ const dedupe_candidates = async (db: Database, target_project_id: string): Promi
 // consumer resolution
 // ---------------------------------------------------------------------------
 
+/**
+ * Route-side scope check (task 2.5): the consumer variant's owning project
+ * id — the single source of truth for both the pre-flight project-scope
+ * gate and the service's own resolution. Unresolvable/unowned → `null`,
+ * which a project-scoped key treats as a fail-closed 404.
+ */
+export const consumer_project_id = async (
+	db: Database,
+	caller_user_id: string,
+	consumer: FileUpstreamRequest["consumer"],
+): Promise<string | null> => {
+	const resolved = await resolve_consumer(db, caller_user_id, consumer);
+	return resolved.ok ? (resolved.value.project?.id ?? null) : null;
+};
+
+/**
+ * Route-side scope check: the project the TARGET repo maps to (`null` when
+ * unmapped or not installed for the caller). A project-scoped key must not
+ * create mirror tasks in a project outside its scope.
+ */
+export const target_project_id = async (
+	db: Database,
+	caller_user_id: string,
+	target_repo: string,
+	app_slug: string,
+): Promise<string | null> => {
+	const resolved = await resolve_target(db, caller_user_id, target_repo, app_slug);
+	return resolved.ok ? (resolved.value.project?.id ?? null) : null;
+};
+
 const resolve_consumer = async (
 	db: Database,
 	caller_user_id: string,

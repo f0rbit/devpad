@@ -32,6 +32,18 @@ const parse_json_error_body = (text: string): ParsedErrorBody | null => {
 	return raw.ok ? parse_error_body(raw.value) : null;
 };
 
+const is_record = (value: unknown): value is Record<string, unknown> =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The whole error body as a record, when it was JSON — typed error envelopes ride it (`details`). */
+const parse_error_record = (text: string): Record<string, unknown> | undefined => {
+	const raw = try_catch(
+		(): unknown => JSON.parse(text),
+		(e: unknown) => e,
+	);
+	return raw.ok && is_record(raw.value) ? raw.value : undefined;
+};
+
 /**
  * Centralized error handling utilities to reduce duplication
  * across API client methods and improve consistency
@@ -58,15 +70,16 @@ export function handleHttpResponse(response: Response): void {
 	switch (response.status) {
 		case HTTP_STATUS.UNAUTHORIZED:
 			throw new AuthenticationError("Invalid or expired API key");
-		case HTTP_STATUS.NOT_FOUND:
-			throw new ApiError("Resource not found", { statusCode: HTTP_STATUS.NOT_FOUND });
 		default:
-			// Every other non-2xx status (400, 403, 409, 422, 500, ...) falls
+			// Every other non-2xx status (400, 403, 404, 409, 422, 500, ...) falls
 			// through to `handleResponseError`, which parses the JSON body for
 			// the server's actual `{ error: "..." }` message — short-circuiting
 			// here with a generic `statusText` (task A4.5 found this masking a
 			// 409's "missing checkpoint" detail, a 403's approval_channel
 			// reason, etc.) loses real diagnostic information for no benefit.
+			// 404 joined that list with task 2.5: typed error envelopes (e.g.
+			// `repo_not_installed { repo, install_url }`) travel in the 404 body
+			// and were being discarded as "Resource not found".
 			break;
 	}
 }
@@ -91,8 +104,16 @@ export async function handleResponseError(response: Response): Promise<never> {
 
 	// Almost every devpad route responds `{ error: "<message>" }` on failure —
 	// surface that string directly instead of the raw (JSON-quoted) body text.
-	const message = typeof parsedError?.error === "string" ? parsedError.error : errorMessage;
-	throw new ApiError(message, { statusCode: response.status });
+	// 404 keeps the legacy generic message when the body carries no error
+	// string (the old short-circuit's behavior) — a non-JSON 404 body must
+	// not leak as the client-facing message.
+	const structured = typeof parsedError?.error === "string" ? parsedError.error : undefined;
+	const message = structured ?? (response.status === HTTP_STATUS.NOT_FOUND ? "Resource not found" : errorMessage);
+	throw new ApiError(message, {
+		statusCode: response.status,
+		code: structured,
+		details: parse_error_record(errorText),
+	});
 }
 
 /**

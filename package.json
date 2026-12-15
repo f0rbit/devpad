@@ -20,7 +20,7 @@
 		"test:unit": "bun test packages/ apps/ --path-ignore-patterns=\"**/tests/golden/**\" --path-ignore-patterns=\"**/node_modules/**\" --path-ignore-patterns=\"**/__tests__/workerd/**\"",
 		"test:integration": "bun test integration/ --max-concurrency 1",
 		"test:integration:workerd": "bun run build:worker && bun run test:integration:workerd:run",
-		"test:integration:workerd:run": "INTEGRATION_TARGET=workerd bun test integration/ --max-concurrency 1",
+		"test:integration:workerd:run": "INTEGRATION_TARGET=workerd bun test integration/ --max-concurrency 1 --path-ignore-patterns=\"**/file-upstream.test.ts\"",
 		"test:all": "bun run test:unit && bun run test:integration",
 		"typecheck": "bun run --filter '@devpad/*' typecheck && tsc -p tests/runtime/tsconfig.json && tsc -p tests/render/tsconfig.json && tsc -p tests/census/tsconfig.json",
 		"e2e": "playwright test",

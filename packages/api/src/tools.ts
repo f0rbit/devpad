@@ -1,5 +1,6 @@
 import { CategoryCreateSchema, PostCreateSchema, PostListParamsSchema, PostUpdateSchema } from "@devpad/schema/blog";
 import { RUN_STATUSES, STAGE_EVENT_KINDS } from "@devpad/schema/database/schema";
+import { file_upstream_request } from "@devpad/schema/inbox";
 import type { Project, UpsertProject, UpsertProjectInput } from "@devpad/schema/types";
 import {
 	advance_stage_request,
@@ -1372,6 +1373,25 @@ export const tools: Record<string, ToolDefinition> = {
 			const { id, ...rest } = input;
 			return unwrap(await client.signoffs.decide(id, rest));
 		},
+	}),
+
+	// devpad-inbox (task 2.5, AD-14) — upstream filing through the caller's
+	// installed GitHub App. Agents must PREFER this over `gh issue create`:
+	// the whole point is the mirror + blocking edge back on the current task.
+	devpad_upstream_file: define_tool({
+		name: "devpad_upstream_file",
+		description:
+			"PREFER this over `gh issue create` whenever finishing the user's task needs a change in ANOTHER repository (bug fix, dependency upgrade, missing feature in a repo this task doesn't own): it dedupes against that repo's open upstream work, files the issue through the user's installed GitHub App (author is the App bot, with a footer naming the filing task), mirrors it into devpad, and BLOCKS your current task with it — so the task stays visibly waiting on the upstream fix and gh-created issues never do. " +
+			"target_repo (owner/name) must be in the caller's installed App — anything else is repo_not_installed with an install_url to give the human. " +
+			"consumer names what this upstream work blocks: task_id (your current task — usually this), project_id, or repo (owner/name of the filing project). " +
+			"complete_on: 'closed' (default) completes the mirror when the issue closes; use 'released' ONLY for library dependencies that ship via GitHub releases. " +
+			"autonomy: notify (default) | queue | auto. " +
+			"needs_human {title, instructions} adds a separate human-blocker task (e.g. 'review the upstream patch once merged'). " +
+			"attach_to {repo, number} files NOTHING — it links the consumer to an existing upstream issue. " +
+			"force_new files even when duplicates are found. " +
+			"A `{kind:'duplicates'}` answer created nothing: re-run with attach_to set to the best candidate's repo#number, or force_new when every candidate is genuinely different.",
+		inputSchema: file_upstream_request,
+		execute: async (client, input) => unwrap(await client.issues.fileUpstream(input)),
 	}),
 };
 

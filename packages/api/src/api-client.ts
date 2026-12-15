@@ -57,6 +57,7 @@ import {
 	type PipelineStageEventWire,
 	type PipelinesDashboardWire,
 } from "@devpad/schema/pipelines";
+import { file_upstream_response, type FileUpstreamRequestInput, type FileUpstreamResponse } from "@devpad/schema/inbox";
 import {
 	github_app_connect_wire,
 	github_disconnect_wire,
@@ -325,6 +326,7 @@ export class ApiClient {
 			milestones: new HttpClient({ ...clientOptions, category: "milestones" }),
 			goals: new HttpClient({ ...clientOptions, category: "goals" }),
 			github: new HttpClient({ ...clientOptions, category: "github" }),
+			issues: new HttpClient({ ...clientOptions, category: "issues" }),
 			tags: new HttpClient({ ...clientOptions, category: "tags" }),
 			blog: new HttpClient({ ...clientOptions, category: "blog" }),
 			media: new HttpClient({ ...clientOptions, category: "media" }),
@@ -1185,6 +1187,26 @@ export class ApiClient {
 				github_sync_report_wire.parse(
 					await this.clients.github.post<unknown>(`/github/repos/${String(repo_id)}/sync`, { body: {} }),
 				),
+			),
+	};
+
+	/**
+	 * Issues namespace — devpad-inbox (task 2.5, AD-14) upstream filing.
+	 */
+	public readonly issues = {
+		/**
+		 * File an upstream issue through the caller's installed GitHub App
+		 * (`POST /v1/issues/file-upstream`), mirror it into devpad and block
+		 * the consumer. The response is the wire union — `filed`, `attached`,
+		 * `filed_unlinked` and `duplicates` (a 200 answer, not an error) are
+		 * all Zod-parsed with `file_upstream_response`. The typed
+		 * `repo_not_installed` 404 carries `{ repo, install_url }` in
+		 * `error.details` (`file_upstream_error_wire`), which the CLI's
+		 * exit-3 path parses.
+		 */
+		fileUpstream: (input: FileUpstreamRequestInput): Promise<ApiResult<FileUpstreamResponse>> =>
+			wrap(async () =>
+				file_upstream_response.parse(await this.clients.issues.post<unknown>("/issues/file-upstream", { body: input })),
 			),
 	};
 

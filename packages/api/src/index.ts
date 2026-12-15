@@ -62,6 +62,7 @@ export type {
 	FileUpstreamFiledUnlinked,
 	FileUpstreamNeedsHuman,
 	FileUpstreamRequest,
+	FileUpstreamRequestInput,
 	FileUpstreamResponse,
 	FileUpstreamTaskRef,
 	FileUpstreamWarning,
