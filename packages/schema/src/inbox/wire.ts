@@ -145,3 +145,148 @@ export const file_upstream_error_wire = z.object({
 	install_url: z.string().min(1),
 });
 export type FileUpstreamError = z.infer<typeof file_upstream_error_wire>;
+
+/* ─── Inbox items (AD-11, task 3.1) ───────────────────────────────── */
+
+export const inbox_autonomy = z.enum(FILE_UPSTREAM_AUTONOMY);
+export type InboxAutonomy = z.infer<typeof inbox_autonomy>;
+
+// The project an inbox item belongs to. `repo` is the mapped `owner/name`
+// when the project has one. `null` for a `needs_you` task created without a
+// project and for `unmapped_repo` (there is no project — that is the point).
+export const inbox_project_ref = z.object({
+	id: z.string().min(1),
+	slug: z.string().min(1),
+	repo: z.string().nullable(),
+});
+export type InboxProjectRef = z.infer<typeof inbox_project_ref>;
+
+// The task an item points at — `url` is the in-app path. Always present
+// EXCEPT on `unmapped_repo`, which is a repo listing, not a task.
+export const inbox_task_ref = z.object({
+	id: z.string().min(1),
+	title: z.string().min(1),
+	url: z.string().min(1),
+});
+export type InboxTaskRef = z.infer<typeof inbox_task_ref>;
+
+// `key` is the stable dismissal identity (`<kind>:<subject id>`) — the
+// client sends it verbatim to `POST /inbox/dismiss`, and the server keys
+// `inbox_dismissal` on it. `changed_at` is the ISO timestamp of the latest
+// state change the item reflects (normalised to ISO by the service even
+// when the column stored the SQLite `CURRENT_TIMESTAMP` shape).
+const inbox_item_common = {
+	key: z.string().min(1),
+	project: inbox_project_ref.nullable(),
+	task: inbox_task_ref.nullable(),
+	autonomy: inbox_autonomy,
+	changed_at: z.string().min(1),
+};
+
+export const inbox_item_unblocked = z.object({
+	kind: z.literal("unblocked"),
+	...inbox_item_common,
+	task: inbox_task_ref,
+});
+export type InboxItemUnblocked = z.infer<typeof inbox_item_unblocked>;
+
+export const inbox_item_issue_opened = inbox_item_unblocked.extend({
+	kind: z.literal("issue_opened"),
+	issue: issue_ref,
+	issue_url: z.string().min(1),
+});
+export type InboxItemIssueOpened = z.infer<typeof inbox_item_issue_opened>;
+
+export const inbox_item_issue_reopened = inbox_item_issue_opened.extend({
+	kind: z.literal("issue_reopened"),
+});
+export type InboxItemIssueReopened = z.infer<typeof inbox_item_issue_reopened>;
+
+export const inbox_item_needs_you = inbox_item_unblocked.extend({
+	kind: z.literal("needs_you"),
+});
+export type InboxItemNeedsYou = z.infer<typeof inbox_item_needs_you>;
+
+export const inbox_item_shipped = inbox_item_issue_opened.extend({
+	kind: z.literal("shipped"),
+});
+export type InboxItemShipped = z.infer<typeof inbox_item_shipped>;
+
+// An installation repo with open issues that is not mapped to a project
+// yet. Listed, never created (AD-11): `project` and `task` are null and
+// `open_count` is the repo's synced open-issue count.
+export const inbox_item_unmapped_repo = z.object({
+	kind: z.literal("unmapped_repo"),
+	key: z.string().min(1),
+	project: z.null(),
+	task: z.null(),
+	autonomy: inbox_autonomy,
+	changed_at: z.string().min(1),
+	repo: github_repo,
+	open_count: z.number().int().nonnegative(),
+});
+export type InboxItemUnmappedRepo = z.infer<typeof inbox_item_unmapped_repo>;
+
+export const inbox_item = z.discriminatedUnion("kind", [
+	inbox_item_unblocked,
+	inbox_item_issue_opened,
+	inbox_item_issue_reopened,
+	inbox_item_needs_you,
+	inbox_item_shipped,
+	inbox_item_unmapped_repo,
+]);
+export type InboxItem = z.infer<typeof inbox_item>;
+export type InboxItemKind = InboxItem["kind"];
+
+/* ─── `GET /inbox` wire ───────────────────────────────────────────── */
+
+// `cursor` is the task_event high-water id the caller has already seen
+// (integer). `reset: true` means the server answered from the FULL current
+// set — no cursor was given, or the given cursor predates the retained
+// `task_event` minimum (rows pruned underneath it), so the caller must
+// replace its state wholesale and store the returned cursor.
+export const inbox_list_wire = z.object({
+	items: z.array(inbox_item),
+	cursor: z.number().int().nonnegative().nullable(),
+	reset: z.boolean(),
+});
+export type InboxListWire = z.infer<typeof inbox_list_wire>;
+
+export const inbox_dismiss_request = z.object({
+	key: z.string().min(1),
+});
+export type InboxDismissRequest = z.infer<typeof inbox_dismiss_request>;
+
+export const inbox_dismissed_wire = z.object({
+	ok: z.literal(true),
+	key: z.string().min(1),
+});
+export type InboxDismissedWire = z.infer<typeof inbox_dismissed_wire>;
+
+/* ─── `GET /inbox/digest` wire ────────────────────────────────────── */
+
+// A digest entry is a task-shaped pointer (used by the `unreleased` and
+// `stale` groups — the item unions above carry the other groups). `key`
+// follows the same `<kind>:<id>` dismissal scheme, so a digest consumer can
+// dismiss through the same endpoint.
+export const inbox_digest_entry = z.object({
+	key: z.string().min(1),
+	task: inbox_task_ref,
+	project: inbox_project_ref.nullable(),
+	changed_at: z.string().min(1),
+});
+export type InboxDigestEntry = z.infer<typeof inbox_digest_entry>;
+
+export const inbox_digest_wire = z.object({
+	unblocked: z.array(inbox_item_unblocked),
+	needs_you: z.array(inbox_item_needs_you),
+	// Merged-but-unreleased: an active `complete_on:"released"` mirror whose
+	// issue is closed but whose task has not completed yet — waiting on the
+	// repo's next release (AD-13).
+	unreleased: z.array(inbox_digest_entry),
+	// Open for more than 7 days with no task event in the window and no
+	// claim (task 3.1's digest spec).
+	stale: z.array(inbox_digest_entry),
+	unmapped_repos: z.array(inbox_item_unmapped_repo),
+});
+export type InboxDigestWire = z.infer<typeof inbox_digest_wire>;
