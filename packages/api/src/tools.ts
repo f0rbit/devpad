@@ -1393,6 +1393,44 @@ export const tools: Record<string, ToolDefinition> = {
 		inputSchema: file_upstream_request,
 		execute: async (client, input) => unwrap(await client.issues.fileUpstream(input)),
 	}),
+
+	// devpad-inbox (task 3.1, AD-11) — the personal inbox. `list` is what the
+	// agent reads to know what changed for its human; `dismiss` hides an
+	// item by its stable key (idempotent).
+	devpad_inbox_list: define_tool({
+		name: "devpad_inbox_list",
+		description:
+			"The user's inbox — what changed for THEM since the last poll: tasks unblocked by a completed blocker, upstream issues opened/reopened on mirrored repos, tasks waiting on the human (kind:human), completions shipped via a GitHub release, and installed repos with open issues not mapped to any project yet. " +
+			"Pass the `cursor` you received last time for a delta; omit it for the full current set (the answer says which via `reset`, and you MUST store the returned `cursor` either way). " +
+			"Each item carries a stable `key` — pass it to devpad_inbox_dismiss to hide it permanently.",
+		inputSchema: z.object({
+			cursor: z
+				.number()
+				.int()
+				.nonnegative()
+				.optional()
+				.describe("High-water task_event id from the previous poll; omit for a full (reset) page"),
+		}),
+		execute: async (client, input) => unwrap(await client.inbox.list(input.cursor ?? null)),
+	}),
+
+	devpad_inbox_digest: define_tool({
+		name: "devpad_inbox_digest",
+		description:
+			"The digest view of the user's inbox, grouped: unblocked tasks, tasks waiting on the human, mirrored issues closed but still waiting on a release (complete_on: released), tasks stale for 7+ days with no activity or claim, and installed repos with open issues not mapped to a project. Read-only — use devpad_inbox_list + devpad_inbox_dismiss to work the queue item by item.",
+		inputSchema: z.object({}),
+		execute: async (client) => unwrap(await client.inbox.digest()),
+	}),
+
+	devpad_inbox_dismiss: define_tool({
+		name: "devpad_inbox_dismiss",
+		description:
+			"Permanently hide an inbox item by its stable `key` (e.g. 'unblocked:task_x', 'unmapped_repo:7901'). Idempotent — the same key can be dismissed twice; the answer is always { ok: true, key }.",
+		inputSchema: z.object({
+			key: z.string().min(1).describe("The item's stable key, verbatim from devpad_inbox_list"),
+		}),
+		execute: async (client, input) => unwrap(await client.inbox.dismiss(input.key)),
+	}),
 };
 
 // Get all tool names

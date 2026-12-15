@@ -218,6 +218,13 @@
       "when": 1797333450825,
       "tag": "0030_task_issue_closed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1797339778682,
+      "tag": "0031_inbox_dismissal",
+      "breakpoints": true
     }
   ]
 }

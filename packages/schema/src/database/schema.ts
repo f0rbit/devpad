@@ -629,6 +629,25 @@ export const project_release = sqliteTable(
 	(table) => [uniqueIndex("project_release_repo_tag_uniq").on(table.repo_id, table.tag)],
 );
 
+// AD-11 (task 3.1) — server-side inbox dismissals. `item_key` is the
+// stable `<kind>:<subject id>` identity every inbox item carries (see
+// `@devpad/schema/inbox`), so a dismissal survives repolls, reset answers
+// and daemon restarts. One row per (user, key) — dismissing twice is a
+// no-op upsert (`INSERT … ON CONFLICT DO NOTHING`), never an error.
+// Rows are never pruned: a dismissed key must stay hidden even after the
+// events that produced the item are retained out.
+export const inbox_dismissal = sqliteTable(
+	"inbox_dismissal",
+	{
+		user_id: text("user_id")
+			.notNull()
+			.references(() => user.id),
+		item_key: text("item_key").notNull(),
+		dismissed_at: text("dismissed_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
+	},
+	(table) => [uniqueIndex("inbox_dismissal_user_key_uniq").on(table.user_id, table.item_key)],
+);
+
 // ---------------------------------------------------------------------------
 // v2.4 docs + annotations + signoff (task A4) — the human-in-the-loop
 // backend. `document` rows are a thin DB-side index over corpus-versioned

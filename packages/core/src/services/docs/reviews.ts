@@ -27,6 +27,7 @@ import { ok, type Result } from "@f0rbit/corpus";
 import { and, eq, isNull, ne } from "drizzle-orm";
 import { batchedQuery } from "../batch.js";
 import type { ServiceError } from "../errors.js";
+import { open_human_task } from "../graph/human-tasks.js";
 
 async function pending_signoffs(db: Database, owner_id: string): Promise<ReviewItem[]> {
 	const rows = await db
@@ -160,9 +161,7 @@ async function pending_human_tasks(db: Database, owner_id: string): Promise<Revi
 			project_id: task.project_id,
 		})
 		.from(task)
-		.where(
-			and(eq(task.kind, "human"), eq(task.owner_id, owner_id), eq(task.deleted, false), ne(task.progress, "COMPLETED")),
-		);
+		.where(open_human_task("task", owner_id));
 	if (rows.length === 0) return [];
 
 	const blocked_rows = await batchedQuery<{ src_id: string; dst_id: string | null; dst_title: string }>(

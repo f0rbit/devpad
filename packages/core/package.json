@@ -26,6 +26,7 @@
 		"./services/blog": "./src/services/blog/index.ts",
 		"./services/docs": "./src/services/docs/index.ts",
 		"./services/hooks": "./src/services/hooks/index.ts",
+		"./services/inbox": "./src/services/inbox/index.ts",
 		"./services/media": "./src/services/media/index.ts",
 		"./services/media/platforms": "./src/services/media/platforms/index.ts",
 		"./services/media/platforms/github": "./src/services/media/platforms/github.ts",

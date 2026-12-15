@@ -67,6 +67,27 @@ export type {
 	FileUpstreamTaskRef,
 	FileUpstreamWarning,
 } from "@devpad/schema/inbox";
+export type {
+	InboxAutonomy,
+	InboxDigestEntry,
+	InboxDigestWire,
+	InboxDismissedWire,
+	InboxItem,
+	InboxItemIssueOpened,
+	InboxItemIssueReopened,
+	InboxItemKind,
+	InboxItemNeedsYou,
+	InboxItemShipped,
+	InboxItemUnblocked,
+	InboxItemUnmappedRepo,
+	InboxListWire,
+	InboxProjectRef,
+	InboxStateCounts,
+	InboxStateFile,
+	InboxTaskRef,
+	InboxMachineConfig,
+} from "@devpad/schema/inbox";
+export { resolve_autonomy } from "@devpad/schema/inbox";
 export type { RepoNotInstalledError } from "@devpad/schema";
 export type {
 	Account,
