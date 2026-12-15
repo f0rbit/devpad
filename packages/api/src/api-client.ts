@@ -58,6 +58,18 @@ import {
 	type PipelinesDashboardWire,
 } from "@devpad/schema/pipelines";
 import {
+	github_app_connect_wire,
+	github_disconnect_wire,
+	github_installation_list_wire,
+	github_repo_sync_list_wire,
+	github_sync_report_wire,
+	type GithubAppConnect,
+	type GithubDisconnect,
+	type GithubInstallationSummary,
+	type GithubRepoSyncRow,
+	type GithubSyncReport,
+} from "@devpad/schema/github";
+import {
 	type PulseErrorsResult,
 	PulseErrorsResultSchema,
 	type PulseEventsPage,
@@ -1120,6 +1132,60 @@ export class ApiClient {
 		 */
 		branches: (owner: string, repo: string): Promise<ApiResult<GithubBranch[]>> =>
 			wrap(() => this.clients.github.get<GithubBranch[]>(`/repos/${owner}/${repo}/branches`)),
+
+		/**
+		 * devpad-inbox (task 1.5) — the GitHub App connect URL for the signed-in
+		 * BROWSER user. `install_url` carries the signed state; the response
+		 * sets the nonce cookie that the claim callback verifies. Needs a
+		 * browser session (cookie auth) — an API key is rejected with 401
+		 * `session_required` because connect proves a human identity.
+		 */
+		app: (): Promise<ApiResult<GithubAppConnect>> =>
+			wrap(async () => github_app_connect_wire.parse(await this.clients.github.get<unknown>("/github/app"))),
+
+		installations: {
+			/**
+			 * The caller's claimed GitHub App installations with their
+			 * repo/mapped/unmapped counts (AD-19).
+			 */
+			list: (): Promise<ApiResult<GithubInstallationSummary[]>> =>
+				wrap(async () =>
+					github_installation_list_wire.parse(await this.clients.github.get<unknown>("/github/installations")),
+				),
+
+			/**
+			 * One installation's repos with their mapped project and open-issue
+			 * count. Foreign or unknown ids are an indistinguishable 404.
+			 */
+			repos: (installation_id: number): Promise<ApiResult<GithubRepoSyncRow[]>> =>
+				wrap(async () =>
+					github_repo_sync_list_wire.parse(
+						await this.clients.github.get<unknown>(`/github/installations/${String(installation_id)}/repos`),
+					),
+				),
+
+			/**
+			 * Devpad-side disconnect: unclaims the installation and detaches its
+			 * mirrors. The real uninstall happens on GitHub — `uninstall_url`
+			 * says where. Foreign or unknown ids are an indistinguishable 404.
+			 */
+			disconnect: (installation_id: number): Promise<ApiResult<GithubDisconnect>> =>
+				wrap(async () =>
+					github_disconnect_wire.parse(
+						await this.clients.github.delete<unknown>(`/github/installations/${String(installation_id)}`),
+					),
+				),
+		},
+
+		/**
+		 * Force an immediate reconcile of one repo (AD-9's manual trigger).
+		 */
+		sync: (repo_id: number): Promise<ApiResult<GithubSyncReport>> =>
+			wrap(async () =>
+				github_sync_report_wire.parse(
+					await this.clients.github.post<unknown>(`/github/repos/${String(repo_id)}/sync`, { body: {} }),
+				),
+			),
 	};
 
 	public readonly blog = {

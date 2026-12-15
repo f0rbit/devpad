@@ -141,6 +141,11 @@
 			"types": "./dist/pulse/index.d.ts",
 			"import": "./dist/pulse/index.js"
 		},
+		"./github": {
+			"source": "./src/github/index.ts",
+			"types": "./dist/github/index.d.ts",
+			"import": "./dist/github/index.js"
+		},
 		"./pipelines": {
 			"source": "./src/pipelines/index.ts",
 			"types": "./dist/pipelines/index.d.ts",

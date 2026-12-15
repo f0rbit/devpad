@@ -344,9 +344,19 @@ export const tools: Record<string, ToolDefinition> = {
 	// GitHub integration
 	devpad_github_repos: define_tool({
 		name: "devpad_github_repos",
-		description: "List GitHub repositories for authenticated user",
-		inputSchema: z.object({}),
-		execute: async (client) => unwrap(await client.github.repos()),
+		description:
+			"List the GitHub repositories of the GitHub App installations connected (claimed) by your devpad account, each with the project it is linked to (project_id, null = unlinked) and its open-issue count. Pass unmapped=true to list only repos without a project link. Repos come only from installations you connected via https://devpad.tools/account — an API key cannot connect a GitHub account.",
+		inputSchema: z.object({
+			unmapped: z.boolean().optional().describe("Only repos not linked to a devpad project"),
+		}),
+		execute: async (client, input) => {
+			const installations = unwrap(await client.github.installations.list());
+			const pages = await Promise.all(
+				installations.map((installation) => client.github.installations.repos(installation.installation_id)),
+			);
+			const repos = pages.flatMap((page) => unwrap(page));
+			return input.unmapped ? repos.filter((repo) => repo.project_id === null) : repos;
+		},
 	}),
 
 	devpad_github_branches: define_tool({

@@ -44,6 +44,13 @@ export {
 	type PulseSummaryByDay,
 	pulseSummaryHasData,
 } from "@devpad/schema/pulse";
+export {
+	type GithubAppConnect,
+	type GithubDisconnect,
+	type GithubInstallationSummary,
+	type GithubRepoSyncRow,
+	type GithubSyncReport,
+} from "@devpad/schema/github";
 export type {
 	Account,
 	AddFilterInput,

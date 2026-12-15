@@ -214,15 +214,15 @@ describe("InMemoryGitHubAppProvider", () => {
 		if (!listed.ok) expect(listed.error.kind).toBe("rate_limited");
 	});
 
-	test("user_token_from_code maps a seeded code to that user's token", () => {
+	test("user_token_from_code maps a seeded code to that user's token", async () => {
 		const provider = make();
 		provider.state.codes.set("code-7", 7);
 
-		const token = provider.user_token_from_code("code-7");
+		const token = await provider.user_token_from_code("code-7");
 		expect(token.ok).toBe(true);
 		if (token.ok) expect(token.value).toBe("ghu_7");
 
-		const unknown = provider.user_token_from_code("nope");
+		const unknown = await provider.user_token_from_code("nope");
 		expect(unknown.ok).toBe(false);
 	});
 });

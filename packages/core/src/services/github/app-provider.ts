@@ -191,6 +191,10 @@ export type GitHubAppProvider = {
 	user_installations(token: string): Promise<Result<GitHubAppInstallation[], GitHubAppError>>;
 	/** User-to-server token — `GET /user/memberships/orgs/:login`. */
 	org_membership(token: string, org: string): Promise<Result<GitHubOrgMembership, GitHubAppError>>;
+	/** OAuth `code` → user-to-server token (AD-3). The token exists only in
+	 * the caller's memory for the verification calls — never cached,
+	 * persisted or logged by the provider. */
+	user_token_from_code(code: string): Promise<Result<string, GitHubAppError>>;
 };
 
 // ---------------------------------------------------------------------------
@@ -546,6 +550,12 @@ export const http_github_app_provider = (deps: GitHubAppProviderDeps): GitHubApp
 				null,
 				parse_org_membership_response,
 			),
+
+		// The exchange never caches — one token per code, used and dropped.
+		user_token_from_code: async (code): Promise<Result<string, GitHubAppError>> => {
+			const minted = await source.user_token_from_code(code);
+			return minted.ok ? ok(minted.value) : err(to_github_app_error(minted.error));
+		},
 	};
 };
 
@@ -803,7 +813,7 @@ export class InMemoryGitHubAppProvider implements GitHubAppProvider {
 	/** The in-memory twin of `AppTokenSource.user_token_from_code` — maps a
 	 * seeded `code` to that user's `ghu_` token so claim tests can run the
 	 * AD-3 flow without the HTTP exchange. */
-	user_token_from_code(code: string): Result<string, GitHubAppError> {
+	async user_token_from_code(code: string): Promise<Result<string, GitHubAppError>> {
 		this.record("user_token_from_code", null, "/login/oauth/access_token");
 		const user_id = this.state.codes.get(code);
 		if (user_id === undefined) return err({ kind: "validation", status: 400, message: "bad_verification_code" });

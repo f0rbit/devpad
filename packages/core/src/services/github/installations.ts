@@ -16,12 +16,19 @@
 
 import { ok, type Result } from "@f0rbit/corpus";
 import { z } from "zod";
-import { and, eq, isNull } from "drizzle-orm";
-import type { GithubInstallation } from "@devpad/schema";
-import { GITHUB_ACCOUNT_TYPES, github_installation, github_repo_sync } from "@devpad/schema/database/schema";
+import { and, count, eq, inArray, isNull, sql, sum } from "drizzle-orm";
+import type { GithubInstallation, GithubRepoSync } from "@devpad/schema";
+import {
+	GITHUB_ACCOUNT_TYPES,
+	GITHUB_REPOSITORY_SELECTIONS,
+	github_installation,
+	github_repo_sync,
+	type GithubAccountType,
+	type GithubRepositorySelection,
+} from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { createLogger } from "../../utils/logger.js";
-import type { ServiceError } from "../errors.js";
+import { errors, type ServiceError } from "../errors.js";
 import type { GitHubAppProvider } from "./app-provider.js";
 import { detach_mirrors, now_iso } from "./mirror.js";
 
@@ -131,30 +138,18 @@ const apply_installation_lifecycle = async (
 		const account_type = z.enum(GITHUB_ACCOUNT_TYPES).safeParse(installation.account.type);
 		if (!account_type.success) return ok({ status: "ignored", reason: "unsupported_account_type" });
 
-		const existing = await select_installation_any(db, installation.id);
-		if (existing === null) {
-			await db.insert(github_installation).values({
-				installation_id: installation.id,
-				user_id: null,
-				account_id: installation.account.id,
-				account_login: installation.account.login,
-				account_type: account_type.data,
-				repository_selection: z.enum(["all", "selected"]).catch("selected").parse(installation.repository_selection),
-				permissions: installation.permissions ?? {},
-			});
-		} else {
-			// Re-delivery / re-setup: refresh the GitHub-side facts, keep the claim.
-			await db
-				.update(github_installation)
-				.set({
-					account_id: installation.account.id,
-					account_login: installation.account.login,
-					account_type: account_type.data,
-					repository_selection: z.enum(["all", "selected"]).catch("selected").parse(installation.repository_selection),
-					permissions: installation.permissions ?? {},
-				})
-				.where(eq(github_installation.installation_id, installation.id));
-		}
+		const repository_selection = z
+			.enum(GITHUB_REPOSITORY_SELECTIONS)
+			.catch("selected")
+			.parse(installation.repository_selection);
+		await upsert_installation_row(db, {
+			id: installation.id,
+			account_id: installation.account.id,
+			account_login: installation.account.login,
+			account_type: account_type.data,
+			repository_selection,
+			permissions: installation.permissions ?? {},
+		});
 
 		await seed_created_repos(
 			db,
@@ -286,6 +281,54 @@ const apply_repository_event = async (
 // shared helpers
 // ---------------------------------------------------------------------------
 
+export type InstallationFacts = {
+	id: number;
+	account_id: number;
+	account_login: string;
+	account_type: GithubAccountType;
+	repository_selection: GithubRepositorySelection;
+	permissions: Record<string, string>;
+};
+
+/**
+ * Insert-or-refresh the row from fresh GitHub facts WITHOUT ever touching
+ * the claim (`user_id`/`claimed_at`): `installation.created` upserts an
+ * UNCLAIMED row, and the install claim uses the same write to guarantee the
+ * row exists before its guarded claim UPDATE. Never collides with a
+ * tombstone PK — a deleted row is refreshed in place, not resurrected.
+ */
+export const upsert_installation_row = async (db: Database, facts: InstallationFacts): Promise<GithubInstallation> => {
+	const existing = await select_installation_any(db, facts.id);
+	if (existing === null) {
+		const inserted = await db
+			.insert(github_installation)
+			.values({
+				installation_id: facts.id,
+				user_id: null,
+				account_id: facts.account_id,
+				account_login: facts.account_login,
+				account_type: facts.account_type,
+				repository_selection: facts.repository_selection,
+				permissions: facts.permissions,
+			})
+			.returning();
+		return inserted[0];
+	}
+	// Re-delivery / re-setup: refresh the GitHub-side facts, keep the claim.
+	const updated = await db
+		.update(github_installation)
+		.set({
+			account_id: facts.account_id,
+			account_login: facts.account_login,
+			account_type: facts.account_type,
+			repository_selection: facts.repository_selection,
+			permissions: facts.permissions,
+		})
+		.where(eq(github_installation.installation_id, facts.id))
+		.returning();
+	return updated[0];
+};
+
 const select_installation = async (db: Database, installation_id: number): Promise<GithubInstallation | null> => {
 	const rows = await db
 		.select()
@@ -301,4 +344,106 @@ const select_installation_any = async (db: Database, installation_id: number): P
 		.from(github_installation)
 		.where(eq(github_installation.installation_id, installation_id));
 	return rows[0] ?? null;
+};
+
+// ---------------------------------------------------------------------------
+// management API (AD-19) — everything the settings UI needs, owner-scoped
+// ---------------------------------------------------------------------------
+
+export type InstallationSummary = {
+	installation: GithubInstallation;
+	repo_count: number;
+	mapped_count: number;
+	unmapped_count: number;
+};
+
+/**
+ * The caller's claimed installations with their repo counts. Unclaimed rows
+ * (`user_id` NULL) belong to no one and are never listed; deleted rows are
+ * gone. `inarray-small`: the id list is the caller's own installations —
+ * GitHub Apps are installed a handful of times per account, never a bulk set.
+ */
+export const list_for_user = async (db: Database, user_id: string): Promise<InstallationSummary[]> => {
+	const rows = await db
+		.select()
+		.from(github_installation)
+		.where(and(eq(github_installation.user_id, user_id), isNull(github_installation.deleted_at)));
+	if (rows.length === 0) return [];
+	const ids = rows.map((row) => row.installation_id);
+	const counts = await db
+		.select({
+			installation_id: github_repo_sync.installation_id,
+			total: count(),
+			mapped: sum(sql`CASE WHEN ${github_repo_sync.project_id} IS NOT NULL THEN 1 ELSE 0 END`).mapWith(Number),
+		})
+		.from(github_repo_sync)
+		// inarray-small: the caller's own installations — a handful per account
+		.where(and(inArray(github_repo_sync.installation_id, ids), isNull(github_repo_sync.removed_at)))
+		.groupBy(github_repo_sync.installation_id);
+	return rows.map((installation) => {
+		const count_row = counts.find((row) => row.installation_id === installation.installation_id);
+		const repo_count = count_row?.total ?? 0;
+		const mapped_count = count_row?.mapped ?? 0;
+		return { installation, repo_count, mapped_count, unmapped_count: repo_count - mapped_count };
+	});
+};
+
+/** The caller's installation or `null` — unknown AND foreign ids are indistinguishable. */
+const owned_installation = async (
+	db: Database,
+	user_id: string,
+	installation_id: number,
+): Promise<GithubInstallation | null> => {
+	const rows = await db
+		.select()
+		.from(github_installation)
+		.where(
+			and(
+				eq(github_installation.installation_id, installation_id),
+				eq(github_installation.user_id, user_id),
+				isNull(github_installation.deleted_at),
+			),
+		);
+	return rows[0] ?? null;
+};
+
+/** One installation's live repos (removed ones drop out), ordered by repo name. */
+export const repos_for_installation = async (
+	db: Database,
+	user_id: string,
+	installation_id: number,
+): Promise<Result<GithubRepoSync[], ServiceError>> => {
+	const installation = await owned_installation(db, user_id, installation_id);
+	if (installation === null) return errors.notFound("github_installation", String(installation_id));
+	const rows = await db
+		.select()
+		.from(github_repo_sync)
+		.where(and(eq(github_repo_sync.installation_id, installation_id), isNull(github_repo_sync.removed_at)));
+	return ok(rows.toSorted((a, b) => a.repo.localeCompare(b.repo)));
+};
+
+export type DisconnectOutcome = { installation: GithubInstallation; detached: number };
+
+/**
+ * Devpad-side disconnect (AD-10): unclaim (`user_id`/`claimed_at` cleared)
+ * and detach the mirrors — the mirrors become ordinary devpad tasks and the
+ * issue links are kept. Nothing is uninstalled on GitHub; the route answers
+ * with the GitHub settings URL where the real uninstall happens.
+ */
+export const disconnect = async (
+	db: Database,
+	user_id: string,
+	installation_id: number,
+): Promise<Result<DisconnectOutcome, ServiceError>> => {
+	const installation = await owned_installation(db, user_id, installation_id);
+	if (installation === null) return errors.notFound("github_installation", String(installation_id));
+	const updated = await db
+		.update(github_installation)
+		.set({ user_id: null, claimed_at: null })
+		.where(and(eq(github_installation.installation_id, installation_id), eq(github_installation.user_id, user_id)))
+		.returning();
+	if (updated.length === 0) return errors.notFound("github_installation", String(installation_id));
+	const detached = await detach_mirrors(db, { installation_id });
+	if (!detached.ok) return detached;
+	return ok({ installation: { ...installation, user_id: null, claimed_at: null }, detached: detached.value.detached });
 };
