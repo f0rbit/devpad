@@ -535,6 +535,17 @@ export default define_lint_config({
 			},
 		},
 		{
+			// packages/opencode-inbox is an opencode plugin that runs inside the
+			// TUI/server process, outside every devpad logging stack (no pulse,
+			// no Hono context, no CLI printer) -- console.error is its only
+			// diagnostic channel for degraded background work (state-file
+			// rejections, failed deliveries, failed CLI acks).
+			files: ["packages/opencode-inbox/src/**"],
+			rules: {
+				"no-console": "off",
+			},
+		},
+		{
 			// scripts/build-unified.ts is a build script -- console.log/error is
 			// its user-facing terminal progress output (`bun run build:worker`),
 			// the same class as the CLI's output modules above.
