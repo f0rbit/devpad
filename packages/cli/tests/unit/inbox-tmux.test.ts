@@ -37,6 +37,15 @@ describe("tmux_snippet", () => {
 		expect(snippet.value).toContain('#[fg=colour245]*#{@devpad_inbox_n}#[default] ,}}"');
 	});
 
+	test("no comma inside a #[...] style block (it would split the conditional)", () => {
+		const snippet = tmux_snippet();
+		if (!snippet.ok) return;
+		const line = snippet.value.split("\n").find((l) => l.startsWith("set -g @devpad_inbox_segment")) ?? "";
+		const styles = line.match(/#\[[^\]]*\]/g) ?? [];
+		expect(styles.length).toBeGreaterThan(0);
+		for (const style of styles) expect(style).not.toContain(",");
+	});
+
 	test("custom bind key", () => {
 		const snippet = tmux_snippet({ key: "x" });
 		expect(snippet.ok).toBe(true);

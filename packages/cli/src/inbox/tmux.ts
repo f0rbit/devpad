@@ -62,7 +62,7 @@ export const tmux_snippet = (options: TmuxSnippetOptions = {}): Result<string, s
 
 # Segment: nothing when both counts are zero/unset; a dim count otherwise;
 # red + bold when anything needs you.
-set -g @devpad_inbox_segment "#{?#{@devpad_inbox_needs_you},#[fg=colour203,bold]!#{@devpad_inbox_needs_you}#[default] ,#{?#{@devpad_inbox_n},#[fg=colour245]*#{@devpad_inbox_n}#[default] ,}}"
+set -g @devpad_inbox_segment "#{?#{@devpad_inbox_needs_you},#[fg=colour203]#[bold]!#{@devpad_inbox_needs_you}#[default] ,#{?#{@devpad_inbox_n},#[fg=colour245]*#{@devpad_inbox_n}#[default] ,}}"
 
 # Picker popup (key configurable via \`devpad inbox tmux --key <key>\`).
 bind ${key.value} display-popup -E -w 80% -h 60% "devpad inbox pick"`);
