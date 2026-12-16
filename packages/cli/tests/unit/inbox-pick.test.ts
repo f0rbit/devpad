@@ -57,6 +57,7 @@ const state_file = (items: InboxItem[]): InboxStateFile => ({
 	},
 	last_poll: "2026-12-15T11:59:00.000Z",
 	last_error: null,
+	auto: { in_flight: null, recent: [] },
 });
 
 const glyph_of = (kind: InboxItemKind, ascii: boolean): string =>

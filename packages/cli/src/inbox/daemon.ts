@@ -21,11 +21,18 @@
 
 import { err, ok, type Result } from "@f0rbit/corpus";
 import type { ApiResult } from "@devpad/api";
-import type { InboxDigestWire, InboxItem, InboxListWire, InboxMachineConfig } from "@devpad/schema/inbox";
+import type {
+	InboxDigestWire,
+	InboxItem,
+	InboxListWire,
+	InboxMachineConfig,
+	InboxStateFile,
+} from "@devpad/schema/inbox";
 import type { DirEnv, FsLike } from "./runtime.js";
 import { read_state, backfill_digest, merge_list, write_state_atomic, type StateContext } from "./state.js";
 import { item_repo } from "./state.js";
 import { session_name_for, resolve_workspace } from "./workspace.js";
+import { run_auto_tick, type AutoDeps } from "./auto.js";
 import type { MachineProvider } from "./provider.js";
 
 export const POLL_INTERVAL_MS = 60_000;
@@ -49,6 +56,8 @@ export type DaemonDeps = {
 	digest_interval_ms: number;
 	/** Poll cadence (ms). */
 	interval_ms: number;
+	/** Auto mode (task 4.3, AD-16) — absent when the caller opted out. */
+	auto?: AutoDeps;
 };
 
 export type TickResult = {
@@ -59,6 +68,8 @@ export type TickResult = {
 	backfilled: number;
 	reset: boolean;
 	digested: boolean;
+	/** The item key a build session was started for this tick, if any. */
+	auto_started: string | null;
 };
 
 export type TickError = { kind: "auth"; message: string } | { kind: "io"; message: string };
@@ -171,7 +182,19 @@ export const run_daemon_tick = async (
 	}
 
 	const final_state = { ...merged.state, items, counts, last_poll: now_iso, last_error: null };
-	const written = write_state_atomic(deps.state_path, final_state, deps.fs);
+
+	// Auto mode (task 4.3) — runs after the notify pass, over the merged
+	// items; its state delta (in-flight item + decision log) rides the same
+	// atomic write. Absent deps = the caller opted out entirely.
+	let auto_started: string | null = null;
+	let final_with_auto: InboxStateFile = final_state;
+	if (deps.auto !== undefined) {
+		const auto = await run_auto_tick(deps.auto, final_state);
+		final_with_auto = auto.state;
+		auto_started = auto.started_key;
+	}
+
+	const written = write_state_atomic(deps.state_path, final_with_auto, deps.fs);
 	if (!written.ok) return err(tick_error("io", written.error));
 
 	return ok({
@@ -182,6 +205,7 @@ export const run_daemon_tick = async (
 		backfilled,
 		reset: page.value.reset,
 		digested,
+		auto_started,
 	});
 };
 

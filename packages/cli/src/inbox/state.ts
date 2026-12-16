@@ -41,6 +41,7 @@ export const empty_state = (): InboxStateFile => ({
 	counts: { total: 0, needs_you: 0, by_repo: {}, by_workspace: {} },
 	last_poll: null,
 	last_error: null,
+	auto: { in_flight: null, recent: [] },
 });
 
 const json_of = (raw: string): Result<unknown, string> =>

@@ -185,6 +185,13 @@ export type InboxStatus = {
 	cursor: number | null;
 	last_poll: string | null;
 	last_error: string | null;
+	/** Auto mode (task 4.3) — null when the machine config is missing/invalid. */
+	auto: {
+		enabled: boolean;
+		projects: string[];
+		in_flight: { key: string; task_id: string; claimed_at: string } | null;
+		recent: Array<{ ts: string; key: string; decision: string; reason: string }>;
+	} | null;
 	services: {
 		daemon: { installed: boolean; loaded: boolean; plist_path: string };
 		digest: { installed: boolean; loaded: boolean; plist_path: string };
@@ -240,6 +247,14 @@ export const build_status = (deps: { env: DirEnv; fs: FsLike; services: ServiceM
 		cursor: state.cursor,
 		last_poll: state.last_poll,
 		last_error: state.last_error,
+		auto: config.ok
+			? {
+					enabled: config.value.auto.enabled,
+					projects: config.value.auto.auto_projects,
+					in_flight: state.auto.in_flight,
+					recent: state.auto.recent,
+				}
+			: null,
 		services: {
 			daemon: {
 				installed: deps.services.is_installed(daemon_path),
@@ -481,6 +496,14 @@ export function register_inbox_commands(inbox_cmd: Command, deps: InboxDeps): vo
 		provider,
 		digest_interval_ms: DIGEST_INTERVAL_MS,
 		interval_ms: POLL_INTERVAL_MS,
+		auto: {
+			tasks: deps.get_client().tasks,
+			config,
+			env: deps.env,
+			is_dir: deps.fs.is_dir,
+			runner: deps.runner,
+			now_ms: () => provider.now_ms(),
+		},
 	});
 
 	// Task 3.3's published glue — tmux snippet + picker — on the same group.
@@ -583,6 +606,12 @@ export function register_inbox_commands(inbox_cmd: Command, deps: InboxDeps): vo
 				`last poll: ${status.last_poll ?? "never"}${status.last_error !== null ? ` - last error: ${status.last_error}` : ""}`,
 			);
 			write_stdout(`machine: ${status.machine === null ? "not installed" : status.machine.id}`);
+			if (status.auto !== null) {
+				const last = status.auto.recent.at(-1);
+				write_stdout(
+					`auto: ${status.auto.enabled ? `on (${String(status.auto.projects.length)} projects)` : "off"}${status.auto.in_flight === null ? "" : ` / in flight ${status.auto.in_flight.key}`}${last === undefined ? "" : ` / last: ${last.decision} ${last.reason}`}`,
+				);
+			}
 			write_stdout(
 				`daemon: ${status.services.daemon.installed ? (status.services.daemon.loaded ? "loaded" : "installed, not loaded") : "not installed"}`,
 			);

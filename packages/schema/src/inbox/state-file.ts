@@ -14,6 +14,36 @@ import { inbox_item, inbox_list_wire } from "./wire.js";
 
 export const INBOX_STATE_VERSION = 1;
 
+/* ─── auto mode (task 4.3, AD-16) ─────────────────────────────────── */
+
+/** The decision ring is bounded so a chatty daemon cannot grow the file. */
+export const INBOX_AUTO_RECENT_LIMIT = 20;
+
+export const INBOX_AUTO_DECISIONS = ["eligible", "started", "skipped", "released"] as const;
+
+export const inbox_auto_decision = z.object({
+	ts: z.string().min(1),
+	key: z.string().min(1),
+	decision: z.enum(INBOX_AUTO_DECISIONS),
+	reason: z.string().min(1),
+});
+export type InboxAutoDecision = z.infer<typeof inbox_auto_decision>;
+
+/**
+ * The machine's auto-mode bookkeeping, additive over state version 1 (old
+ * files without the key parse via the `.default` below; old readers strip
+ * it silently). At most ONE in-flight item per machine (AD-16).
+ */
+export const inbox_auto_state = z.object({
+	// The item this machine claimed and started a build session for —
+	// `claimed_at` is when the claim was WON. `null` = nothing in flight.
+	in_flight: z.object({ key: z.string().min(1), task_id: z.string().min(1), claimed_at: z.string().min(1) }).nullable(),
+	// The last `INBOX_AUTO_RECENT_LIMIT` decisions (eligible or not, and
+	// why) so `status` can show why items did or did not start.
+	recent: z.array(inbox_auto_decision).max(INBOX_AUTO_RECENT_LIMIT),
+});
+export type InboxAutoState = z.infer<typeof inbox_auto_state>;
+
 export const inbox_state_counts = z.object({
 	total: z.number().int().nonnegative(),
 	needs_you: z.number().int().nonnegative(),
@@ -36,5 +66,9 @@ export const inbox_state_file = z.object({
 	// failed, its error summary. `last_poll: null` = never polled.
 	last_poll: z.string().nullable(),
 	last_error: z.string().nullable(),
+	// Auto-mode bookkeeping (task 4.3) — defaulted so pre-4.3 state files
+	// (and readers) stay valid; version stays 1 because the change is
+	// purely additive.
+	auto: inbox_auto_state.default({ in_flight: null, recent: [] }),
 });
 export type InboxStateFile = z.infer<typeof inbox_state_file>;

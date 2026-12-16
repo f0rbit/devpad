@@ -109,6 +109,7 @@ describe("status contract", () => {
 		const status = build_status({ env, fs, services });
 		expect(Object.keys(status).toSorted()).toEqual(
 			[
+				"auto",
 				"by_project",
 				"config_path",
 				"counts",
@@ -126,6 +127,7 @@ describe("status contract", () => {
 		);
 		expect(status.version).toBe(1);
 		expect(status.machine).toBeNull();
+		expect(status.auto).toBeNull();
 		expect(status.total).toBe(0);
 		expect(status.needs_you).toBe(0);
 		expect(status.by_project).toEqual({});
