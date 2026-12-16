@@ -23,11 +23,13 @@
  * wider than the viewport (`scrollWidth > 391`) — there is no allowlist; no
  * `island-error` / `render-error` testid; no console error; the crawl's
  * expected status; every state reached; no document more than 400px taller
- * than its last visible element (`height_excess`); at most one primary
- * decision (`.btn-primary`) in the first viewport per view — the page, and
- * each open modal on its own; a row/card action repeated down a list counts
- * once (`primaries`, `primary_count`). `--check` always shoots desktop and
- * mobile in both themes. State shots get every check except the overflow one.
+ * than its last visible element (`height_excess`); no text column collapsed
+ * to roughly one character per line (`collapsed_text`, any shot); at most one
+ * primary decision (`.btn-primary`) in the first viewport per view — the
+ * page, and each open modal on its own; a row/card action repeated down a
+ * list counts once (`primaries`, `primary_count`). `--check` always shoots
+ * desktop and mobile in both themes. State shots get every check except the
+ * overflow one.
  *
  * Hermetic: bun's fetch is wrapped by the network guard, and the browser's
  * requests to anything but loopback / `*.localhost` / `*.invalid` are
@@ -72,8 +74,14 @@ import { dispose_runtime_cache, ROOT, type WorkerdHandle } from "../runtime/work
 import { blocked_host, install_network_guard } from "../shared/network-guard";
 import { set_test_db } from "../shared/test-db";
 import {
+	COLLAPSED_MAX_CH,
+	COLLAPSED_MIN_LINES,
+	COLLAPSED_MIN_TEXT,
+	type CollapsedText,
+	collapsed_text_problem,
 	height_excess,
 	HEIGHT_EXCESS_LIMIT_PX,
+	is_collapsed_text,
 	LATEST_LINKS,
 	latest_link_for,
 	MOBILE_MAX_SCROLL_WIDTH,
@@ -85,6 +93,7 @@ import {
 	runs_to_prune,
 	too_tall,
 } from "./runs";
+import { find_collapsed_text } from "./probes";
 import { CENSUS_STATES, type CensusState, state_matches } from "./states";
 
 const RENDER_TIMEOUT_MS = 20_000;
@@ -382,6 +391,8 @@ type Shot = {
 	overflow_culprit: OverflowCulprit | null;
 	/** px the document runs below its last visible element (or the viewport, when shorter). */
 	height_excess: number;
+	/** Collapsed text columns reported by `probes.ts`' `find_collapsed_text`, worst first. */
+	collapsed_text: CollapsedText[];
 	/** Visible `.btn-primary` elements in the first viewport, and what they are. */
 	primary_count: number;
 	primaries: PrimaryButton[];
@@ -612,6 +623,7 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 		| "viewport_width"
 		| "overflow_culprit"
 		| "height_excess"
+		| "collapsed_text"
 		| "primary_count"
 		| "primaries"
 		| "network_idle"
@@ -642,6 +654,7 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 			viewport_width: 0,
 			overflow_culprit: null,
 			height_excess: 0,
+			collapsed_text: [],
 			primary_count: 0,
 			primaries: [],
 			network_idle: false,
@@ -669,6 +682,11 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 			? await page.evaluate(find_overflow_culprit, MOBILE_MAX_SCROLL_WIDTH)
 			: null;
 	const content_bottom = await page.evaluate(visible_content_bottom);
+	const collapsed_text = await page.evaluate(find_collapsed_text, {
+		min_lines: COLLAPSED_MIN_LINES,
+		max_ch: COLLAPSED_MAX_CH,
+		min_text: COLLAPSED_MIN_TEXT,
+	});
 	const primaries = await page.evaluate(find_primaries);
 	const shot = await settle(
 		page.screenshot({ path: join(options.out_dir, file), fullPage: !(options.crop || state?.viewport === true) }),
@@ -699,6 +717,7 @@ const shoot = async (context: BrowserContext, entry: Planned, options: ShootOpti
 			content_bottom,
 			viewport_height: measured.viewport_height,
 		}),
+		collapsed_text,
 		primary_count: primaries.length,
 		primaries,
 		error_testids: measured.error_testids,
@@ -737,6 +756,8 @@ const check_problems = (shots: readonly Shot[]): string[] => {
 			);
 		const overflow = overflow_problem(shot, label);
 		if (overflow !== null) problems.push(overflow);
+		const collapsed = collapsed_text_problem(shot.collapsed_text, label);
+		if (collapsed !== null) problems.push(collapsed);
 		const crowded = primary_problem(shot.primaries, label);
 		if (crowded !== null) problems.push(crowded);
 	}
@@ -829,10 +850,11 @@ const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> =
 	const problems = args.check ? check_problems(shots) : [];
 	const overflowing = [...new Set(shots.filter(overflows).map((shot) => shot.key))];
 	const too_tall_shots = shots.filter((shot) => too_tall(shot.height_excess)).map((shot) => shot.file);
+	const collapsed_shots = shots.filter((shot) => shot.collapsed_text.some(is_collapsed_text)).map((shot) => shot.file);
 	const failed = shots.filter((shot) => shot.failure !== null);
 	writeFileSync(
 		join(out_dir, "census.json"),
-		`${JSON.stringify({ args, out_dir, targets: targets.length, skipped, overflowing, too_tall: too_tall_shots, problems, shots }, null, "\t")}\n`,
+		`${JSON.stringify({ args, out_dir, targets: targets.length, skipped, overflowing, too_tall: too_tall_shots, collapsed: collapsed_shots, problems, shots }, null, "\t")}\n`,
 	);
 
 	for (const app of APPS) {
@@ -849,6 +871,9 @@ const run = async (args: CensusArgs, booted: WorkerdHandle[]): Promise<number> =
 	);
 	process.stderr.write(
 		`census: ${String(too_tall_shots.length)} shot(s) taller than their content by > ${String(HEIGHT_EXCESS_LIMIT_PX)}px${too_tall_shots.map((file) => `\n  ${file}`).join("")}\n`,
+	);
+	process.stderr.write(
+		`census: collapsed text columns on ${String(collapsed_shots.length)} shot(s)${collapsed_shots.map((file) => `\n  ${file}`).join("")}\n`,
 	);
 	for (const shot of failed) process.stderr.write(`census: FAILED ${shot.file} — ${shot.failure ?? ""}\n`);
 	const code = summarise(args, problems);

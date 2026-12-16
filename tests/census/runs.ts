@@ -101,3 +101,60 @@ export const primary_problem = (primaries: readonly PrimaryButton[], label: stri
 		.join("; ");
 	return `${label}: more than one primary button in the first viewport — ${detail}`;
 };
+
+// ─── collapsed text columns ──────────────────────────────────────────
+
+/** Minimum line boxes for a squeezed element to count as collapsed. */
+export const COLLAPSED_MIN_LINES = 3;
+/** A collapsed column is narrower than this many character widths (`ch`). */
+export const COLLAPSED_MAX_CH = 3;
+/** Shorter own text can't collapse meaningfully (icons, single glyphs, "✓"). */
+export const COLLAPSED_MIN_TEXT = 2;
+
+/**
+ * One reported element: a text-bearing element whose layout squeezed its own
+ * text to roughly one character per line (the `/account` mobile failure the
+ * overflow and height checks both miss). Reported by `probes.ts`'
+ * `find_collapsed_text`, worst (most lines) first, at most 3 per shot.
+ */
+export type CollapsedText = {
+	selector: string;
+	/** Content-box width in px (border box minus padding and borders). */
+	width: number;
+	/** The element font's `ch` width in px — one "0" glyph, probed in the page. */
+	ch_width: number;
+	/** The element's own text (direct text-node children only), whitespace-collapsed. */
+	text: string;
+	/** Line boxes (`Range.getClientRects()` over the element's contents). */
+	lines: number;
+};
+
+/**
+ * The pure decision. Vertical writing modes and clip-hidden subtrees are
+ * screened out in the page (they need computed styles there); everything
+ * testable lives here. Exactly 3ch wide is not collapsed — the limit is
+ * exclusive, matching the probe's `width < max_ch * ch` screen.
+ */
+export const is_collapsed_text = (entry: CollapsedText): boolean =>
+	entry.ch_width > 0 &&
+	entry.text.length >= COLLAPSED_MIN_TEXT &&
+	entry.lines >= COLLAPSED_MIN_LINES &&
+	entry.width < COLLAPSED_MAX_CH * entry.ch_width;
+
+/**
+ * Fails ANY shot carrying a collapsed entry — pages and states, desktop and
+ * mobile, unlike the overflow check (mobile pages only). A state shot is a
+ * real view a user sees, so a collapsed column in one is broken too.
+ */
+export const collapsed_text_problem = (entries: readonly CollapsedText[], label: string): string | null => {
+	const collapsed = entries.filter(is_collapsed_text);
+	if (collapsed.length === 0) return null;
+	const detail = collapsed
+		.map((entry) => {
+			const ch = Math.round((entry.width / entry.ch_width) * 10) / 10;
+			const quoted = entry.text.length > 40 ? `${entry.text.slice(0, 40)}…` : entry.text;
+			return `${entry.selector} — ${String(entry.lines)} lines at ${String(ch)}ch ("${quoted}")`;
+		})
+		.join("; ");
+	return `${label}: text squeezed to a collapsed column — ${detail}`;
+};
