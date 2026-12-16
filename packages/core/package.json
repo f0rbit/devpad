@@ -26,6 +26,7 @@
 		"./services/blog": "./src/services/blog/index.ts",
 		"./services/docs": "./src/services/docs/index.ts",
 		"./services/hooks": "./src/services/hooks/index.ts",
+		"./services/inbox": "./src/services/inbox/index.ts",
 		"./services/media": "./src/services/media/index.ts",
 		"./services/media/platforms": "./src/services/media/platforms/index.ts",
 		"./services/media/platforms/github": "./src/services/media/platforms/github.ts",
@@ -35,6 +36,11 @@
 		"./services/media/cron": "./src/services/media/cron/index.ts",
 		"./services/media/storage": "./src/services/media/storage.ts",
 		"./services/media/sync": "./src/services/media/sync.ts",
+		"./services/github/app-provider": "./src/services/github/app-provider.ts",
+		"./services/github/file-upstream": "./src/services/github/file-upstream.ts",
+		"./services/github/install-claim": "./src/services/github/install-claim.ts",
+		"./services/github/installations": "./src/services/github/installations.ts",
+		"./services/github/reconcile": "./src/services/github/reconcile.ts",
 		"./services/scanner": "./src/services/scanner/index.ts",
 		"./services/pipelines": "./src/services/pipelines/index.ts",
 		"./services/pipelines/analysis-templates": "./src/services/pipelines/analysis-templates.ts",
@@ -54,6 +60,7 @@
 		"./ui/buffer-html": "./src/ui/buffer-html.ts",
 		"./ui/doc-render-css": "./src/ui/styles/doc-render-css.ts",
 		"./ui/island-boundary": "./src/ui/island-boundary.tsx",
+		"./ui/github-icon": "./src/ui/github-icon.tsx",
 		"./ui/middleware": "./src/ui/middleware.ts"
 	},
 	"scripts": {

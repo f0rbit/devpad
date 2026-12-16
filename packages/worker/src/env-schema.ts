@@ -45,13 +45,33 @@ const optional_fields = {
 	TWITTER_CLIENT_ID: nonempty_string.optional(),
 	TWITTER_CLIENT_SECRET: nonempty_string.optional(),
 	GIT_SHA: nonempty_string.optional(),
-	// v2.4 (task A3.6) — inbound GitHub webhook signing secret. Absent means
-	// the receiver rejects with a clean 501, not a crash (user ops prerequisite).
-	GITHUB_WEBHOOK_SECRET: nonempty_string.optional(),
 	// v2.4 (task A3.5) — vault's `GitHubVault` entrypoint. Absent until the
 	// vault PR is deployed; the vault action executor treats a missing binding
 	// as "vault actions not configured" (permanent failure, not a retry loop).
 	VAULT_GITHUB: vault_github_binding.optional(),
+} as const;
+
+// devpad-inbox (task 1.2, AD-2/AD-21) — the GitHub App credential set. Vars
+// vs secrets per kind below; the set is ALL-OR-NONE in production (a
+// partial set is a misconfiguration, surfaced by `/health`), and every
+// field is `z.undefined()` on preview (AD-21: production App only — present
+// = misconfiguration, per the PIPELINES_TOKEN precedent).
+const GITHUB_APP_FIELDS = [
+	"GITHUB_APP_ID",
+	"GITHUB_APP_SLUG",
+	"GITHUB_APP_CLIENT_ID",
+	"GITHUB_APP_PRIVATE_KEY",
+	"GITHUB_APP_WEBHOOK_SECRET",
+	"GITHUB_APP_CLIENT_SECRET",
+] as const;
+
+const github_app_env_fields = {
+	GITHUB_APP_ID: nonempty_string.optional(),
+	GITHUB_APP_SLUG: nonempty_string.optional(),
+	GITHUB_APP_CLIENT_ID: nonempty_string.optional(),
+	GITHUB_APP_PRIVATE_KEY: nonempty_string.optional(),
+	GITHUB_APP_WEBHOOK_SECRET: nonempty_string.optional(),
+	GITHUB_APP_CLIENT_SECRET: nonempty_string.optional(),
 } as const;
 
 const shared_binding_fields = {
@@ -68,7 +88,26 @@ const shared_binding_fields = {
 	PIPELINES_SESSIONS: sessions_binding,
 } as const;
 
-export const production_env_schema = z.object({
+/**
+ * All-or-none guard over the GitHub App credential set: every name absent
+ * (or every name present) is fine; a partial set adds one issue per ABSENT
+ * name so `/health`'s `missing` list carries binding NAMES only, like every
+ * other violation.
+ */
+const require_all_or_none_github_app = (env: Record<string, unknown>, ctx: z.RefinementCtx): void => {
+	const present_count = GITHUB_APP_FIELDS.filter((name) => present(env[name])).length;
+	if (present_count === 0 || present_count === GITHUB_APP_FIELDS.length) return;
+	for (const name of GITHUB_APP_FIELDS) {
+		if (!present(env[name]))
+			ctx.addIssue({
+				code: "custom",
+				path: [name],
+				message: "GITHUB_APP_* credentials are all-or-none in production (partial set is a misconfiguration)",
+			});
+	}
+};
+
+const production_env_object = z.object({
 	ENVIRONMENT: z.literal("production"),
 
 	// vars ([vars] in wrangler.toml)
@@ -91,9 +130,12 @@ export const production_env_schema = z.object({
 
 	// optional by design
 	...optional_fields,
+	...github_app_env_fields,
 });
 
-export const preview_env_schema = z.object({
+export const production_env_schema = production_env_object.superRefine(require_all_or_none_github_app);
+
+export const preview_env_object = z.object({
 	ENVIRONMENT: z.literal("preview"),
 
 	// vars ([env.preview.vars] in wrangler.toml). wrangler does NOT inherit top-level
@@ -116,12 +158,23 @@ export const preview_env_schema = z.object({
 	PIPELINES_TOKEN: z.undefined(),
 	PULSE_DEVPAD_INGEST_KEY: z.undefined(),
 
+	// devpad-inbox (AD-21) — the GitHub App is production-only; its presence
+	// on preview is misconfiguration, not extra capability.
+	GITHUB_APP_ID: z.undefined(),
+	GITHUB_APP_SLUG: z.undefined(),
+	GITHUB_APP_CLIENT_ID: z.undefined(),
+	GITHUB_APP_PRIVATE_KEY: z.undefined(),
+	GITHUB_APP_WEBHOOK_SECRET: z.undefined(),
+	GITHUB_APP_CLIENT_SECRET: z.undefined(),
+
 	// bindings ([[env.preview.d1_databases]] / r2 / queues / services)
 	...shared_binding_fields,
 
 	// optional by design
 	...optional_fields,
 });
+
+export const preview_env_schema = preview_env_object;
 
 export type EnvCheck = {
 	ok: boolean;
@@ -135,7 +188,7 @@ const missing_names = (error: z.ZodError): string[] => {
 	return [...new Set(names)].toSorted();
 };
 
-const check_against = (schema: typeof production_env_schema | typeof preview_env_schema, env: unknown): EnvCheck => {
+const check_against = (schema: z.ZodTypeAny, env: unknown): EnvCheck => {
 	const result = schema.safeParse(env);
 	if (result.success) return env_check_ok;
 	return { ok: false, missing: missing_names(result.error) };
@@ -171,7 +224,12 @@ const worker_binding_kinds = {
 	DEVPAD_PROJECT_ID: "var",
 	PIPELINES_API_BASE: "var",
 	GIT_SHA: "var",
-	GITHUB_WEBHOOK_SECRET: "secret",
+	GITHUB_APP_ID: "var",
+	GITHUB_APP_SLUG: "var",
+	GITHUB_APP_CLIENT_ID: "var",
+	GITHUB_APP_PRIVATE_KEY: "secret",
+	GITHUB_APP_WEBHOOK_SECRET: "secret",
+	GITHUB_APP_CLIENT_SECRET: "secret",
 	GITHUB_CLIENT_ID: "secret",
 	GITHUB_CLIENT_SECRET: "secret",
 	JWT_SECRET: "secret",
@@ -190,7 +248,7 @@ const worker_binding_kinds = {
 	HOOKS_QUEUE: "queue",
 	PIPELINES_SESSIONS: "service",
 	VAULT_GITHUB: "service",
-} as const satisfies Record<keyof typeof production_env_schema.shape, BindingKind>;
+} as const satisfies Record<keyof typeof production_env_object.shape, BindingKind>;
 
 /**
  * Requirement is derived from the field's own acceptance of `undefined`:
@@ -207,7 +265,7 @@ const requirement_of = (field: z.ZodTypeAny): Requirement => {
 
 export const worker_binding_specs = (env: "production" | "preview"): BindingSpec[] => {
 	const shape: Record<string, z.ZodTypeAny> =
-		env === "production" ? production_env_schema.shape : preview_env_schema.shape;
+		env === "production" ? production_env_object.shape : preview_env_object.shape;
 	const kinds: Partial<Record<string, BindingKind>> = worker_binding_kinds;
 	return Object.entries(shape).flatMap(([name, field]) => {
 		const kind = kinds[name];
@@ -239,6 +297,51 @@ export const check_media_profile_allowlist: Readonly<Record<"production" | "prev
 	preview: [],
 };
 
+// devpad-inbox (task 1.2, AD-2) — the typed GitHub App config. Vars +
+// secrets read only through `middleware/config.ts`; absent credentials are
+// the `not_configured` variant (routes 501, cron no-ops), never `undefined`
+// fields to null-check ad hoc.
+export const github_app_config_schema = z.object({
+	app_id: z.string(),
+	slug: z.string(),
+	client_id: z.string(),
+	private_key: z.string(),
+	webhook_secret: z.string(),
+	client_secret: z.string(),
+});
+
+export type GitHubAppConfig = z.infer<typeof github_app_config_schema>;
+
+export type GitHubAppSetting = GitHubAppConfig | { kind: "not_configured" };
+
+export const github_app_setting_schema = z.union([
+	github_app_config_schema,
+	z.object({ kind: z.literal("not_configured") }),
+]);
+
+/**
+ * Build the setting from the worker env (all six fields optional here —
+ * `validate_env` already flags a production partial set; a partial set in
+ * dev/test degrades to `not_configured` rather than half-configured).
+ */
+export const github_app_setting = (env: {
+	readonly [K in (typeof GITHUB_APP_FIELDS)[number]]?: unknown;
+}): GitHubAppSetting => {
+	const values = {
+		app_id: env.GITHUB_APP_ID,
+		slug: env.GITHUB_APP_SLUG,
+		client_id: env.GITHUB_APP_CLIENT_ID,
+		private_key: env.GITHUB_APP_PRIVATE_KEY,
+		webhook_secret: env.GITHUB_APP_WEBHOOK_SECRET,
+		client_secret: env.GITHUB_APP_CLIENT_SECRET,
+	};
+	if (Object.values(values).some((value) => value === undefined || value === null || value === "")) {
+		return { kind: "not_configured" };
+	}
+	const parsed = github_app_config_schema.safeParse(values);
+	return parsed.success ? parsed.data : { kind: "not_configured" };
+};
+
 /**
  * The runtime config the middleware hands to routes — `AppConfig`/`OAuthSecrets`
  * in `bindings.ts` are `z.infer`-derived from these two schemas, so the wire
@@ -260,7 +363,8 @@ export const app_config_schema = z.object({
 	// orchestrator to call), not a retry loop.
 	pipelines_api_base: z.string().optional(),
 	pipelines_token: z.string().optional(),
-	github_webhook_secret: z.string().optional(),
+	// devpad-inbox (task 1.2, AD-2) — replaces the removed `github_webhook_secret`.
+	github_app: github_app_setting_schema,
 });
 
 export const oauth_secrets_schema = z.object({

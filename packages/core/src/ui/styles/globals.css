@@ -265,8 +265,10 @@
    AI PROVENANCE
    ========================================================================== */
 
+/* inline-flex, not flex: a block-level flex box inside an inline status line
+   (the task editor's "updated …" span) forces the glyph onto its own line. */
 .ai-provenance {
-	display: flex;
+	display: inline-flex;
 	align-items: center;
 	flex-shrink: 0;
 }
@@ -281,4 +283,10 @@
 
 .ai-provenance--modified {
 	color: var(--chart-2);
+}
+
+/* D6-A (devpad-inbox): a github-authored entity is a sibling mark, not AI —
+   faint on purpose so purple stays the only colour (AI-only). */
+.ai-provenance--github {
+	color: var(--fg-faint);
 }

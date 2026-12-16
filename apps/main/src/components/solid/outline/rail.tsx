@@ -1,23 +1,28 @@
 import { getBrowserClient } from "@devpad/core/ui/client";
-import type { ExternalRef, Task, TaskLink } from "@devpad/schema";
+import type { ExternalRef, TaskLink, TaskRead } from "@devpad/schema";
 import { Badge } from "@f0rbit/ui";
 import ArrowUpRight from "lucide-solid/icons/arrow-up-right";
 import { createEffect, createSignal, For, Show } from "solid-js";
+import { IssueChip } from "@/components/solid/issue-chip";
 import { run_task } from "@/lib/run-task";
 import { Ring } from "./ring";
 import type { RollupCounts } from "./types";
 
 type RailProps = {
-	selectedTask: Task | null;
+	selectedTask: TaskRead | null;
 	/** Rollup cache from the outline store — lets a childful rail item render a real mini-ring instead of a plain dot when it's cached. */
 	rollups: Partial<Record<string, RollupCounts>>;
 	/** Travels within the outline (zooms to the node) — the rail's items never leave the page; "Open full editor" is the only real exit. */
 	onNavigate: (id: string) => void;
 };
 
-type NearState = { links: TaskLink[]; tasksById: Partial<Record<string, Task>> };
+type NearState = { links: TaskLink[]; tasksById: Partial<Record<string, TaskRead>> };
 
-const refLabel = (ref: ExternalRef | null): string | null => {
+/** The one GitHub-issue URL shape — `issue_ref` validates `owner/name` but carries no url. */
+const issue_url_of = (ref: { repo: string; number: number }): string =>
+	`https://github.com/${ref.repo}/issues/${String(ref.number)}`;
+
+const refLabel = (ref: Exclude<ExternalRef, { type: "issue" }> | null): string | null => {
 	if (ref === null) return null;
 	switch (ref.type) {
 		case "pr":
@@ -83,7 +88,7 @@ export function Rail(props: RailProps) {
 		return state.links
 			.filter((l) => l.kind === kind && (direction === "src" ? l.dst_id === task.id : l.src_id === task.id))
 			.map((l) => state.tasksById[direction === "src" ? l.src_id : (l.dst_id ?? "")])
-			.filter((t): t is Task => t != null);
+			.filter((t): t is TaskRead => t != null);
 	};
 
 	const references = () => {
@@ -134,9 +139,7 @@ export function Rail(props: RailProps) {
 								<For each={references()}>
 									{(link) => (
 										<div class="outline-railitem">
-											<Badge variant="info" shape="square" size="sm" class="outline-chip-ref">
-												{refLabel(link.ref) ?? "ref"}
-											</Badge>
+											<ReferenceChip ref={link.ref} />
 										</div>
 									)}
 								</For>
@@ -154,9 +157,49 @@ export function Rail(props: RailProps) {
 	);
 }
 
+/**
+ * D1-B on the rail: an issue reference renders the IssueChip (full ref,
+ * links out to the issue); every other ref kind keeps its plain label badge.
+ */
+function ReferenceChip(props: { ref: ExternalRef | null }) {
+	const issueRef = () => {
+		const r = props.ref;
+		return r?.type === "issue" ? r : null;
+	};
+	const otherRef = () => {
+		const r = props.ref;
+		return r != null && r.type !== "issue" ? r : null;
+	};
+
+	return (
+		<Show
+			when={issueRef()}
+			fallback={
+				<Show when={otherRef()}>
+					{(r) => (
+						<Badge variant="info" shape="square" size="sm" class="outline-chip-ref">
+							{refLabel(r()) ?? "ref"}
+						</Badge>
+					)}
+				</Show>
+			}
+		>
+			{(r) => (
+				<a class="outline-chip-link" href={issue_url_of(r())} target="_blank" rel="noreferrer">
+					<IssueChip
+						text={`${r().repo}#${String(r().number)}`}
+						title={`${r().repo}#${String(r().number)}`}
+						class="outline-chip"
+					/>
+				</a>
+			)}
+		</Show>
+	);
+}
+
 function RailSection(props: {
 	title: string;
-	items: Task[];
+	items: TaskRead[];
 	rollups: Partial<Record<string, RollupCounts>>;
 	onNavigate: (id: string) => void;
 }) {

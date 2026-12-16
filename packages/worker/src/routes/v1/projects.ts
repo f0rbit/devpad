@@ -5,6 +5,7 @@ import { zValidator } from "@hono/zod-validator";
 import { and, eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { service_channel, type AppContext } from "../../bindings.js";
+import { app_slug_of } from "../../lib/app-slug.js";
 import { requireAuth } from "../../middleware/auth.js";
 import {
 	filter_to_scope,
@@ -404,7 +405,11 @@ app.get("/:id/graph", requireAuth, async (c) => {
 
 	if (is_project_scope_denied(project_scope_of(c), project_id)) return c.json({ error: "Project not found" }, 404);
 
-	const result = await graph.project_graph(db, { project_id, owner_id: auth_user.id });
+	const result = await graph.project_graph(db, {
+		project_id,
+		owner_id: auth_user.id,
+		app_slug: app_slug_of(c.get("config")),
+	});
 	if (!result.ok) {
 		if (result.error.kind === "not_found") return c.json({ error: "Project not found" }, 404);
 		if (result.error.kind === "project_graph_capped") {

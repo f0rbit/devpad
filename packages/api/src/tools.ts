@@ -1,5 +1,6 @@
 import { CategoryCreateSchema, PostCreateSchema, PostListParamsSchema, PostUpdateSchema } from "@devpad/schema/blog";
 import { RUN_STATUSES, STAGE_EVENT_KINDS } from "@devpad/schema/database/schema";
+import { file_upstream_request } from "@devpad/schema/inbox";
 import type { Project, UpsertProject, UpsertProjectInput } from "@devpad/schema/types";
 import {
 	advance_stage_request,
@@ -188,14 +189,16 @@ export const tools: Record<string, ToolDefinition> = {
 	// Tasks
 	devpad_tasks_list: define_tool({
 		name: "devpad_tasks_list",
-		description: "List tasks, optionally filtered by project or tag",
+		description:
+			"List tasks, optionally filtered by project or tag. Each task carries `issue` (GitHub mirror, null when unmirrored) and `locked_fields` — when non-empty, title/description are owned by GitHub and edits return 409 github_owned.",
 		inputSchema: task_filters,
 		execute: async (client, input) => unwrap(await client.tasks.list(input)),
 	}),
 
 	devpad_tasks_get: define_tool({
 		name: "devpad_tasks_get",
-		description: "Get task by ID",
+		description:
+			"Get task by ID. Carries `issue` and `locked_fields` — when non-empty, title/description are owned by GitHub and edits return 409 github_owned.",
 		inputSchema: task_by_id,
 		execute: async (client, input) => unwrap(await client.tasks.find(input.id)),
 	}),
@@ -203,7 +206,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_upsert: define_tool({
 		name: "devpad_tasks_upsert",
 		description:
-			"Create or update a task (set deleted=true to delete). Returns 409 if entity is protected by user - pass force=true to override.",
+			"Create or update a task (set deleted=true to delete). Returns 409 if entity is protected by user - pass force=true to override. If the task's `locked_fields` is non-empty it is mirrored from a GitHub issue: title/description are owned by upstream and every edit (with or without force) returns 409 github_owned — change them on GitHub instead.",
 		inputSchema: upsert_todo,
 		execute: async (client, input) => unwrap(await client.tasks.upsert(input)),
 	}),
@@ -342,9 +345,19 @@ export const tools: Record<string, ToolDefinition> = {
 	// GitHub integration
 	devpad_github_repos: define_tool({
 		name: "devpad_github_repos",
-		description: "List GitHub repositories for authenticated user",
-		inputSchema: z.object({}),
-		execute: async (client) => unwrap(await client.github.repos()),
+		description:
+			"List the GitHub repositories of the GitHub App installations connected (claimed) by your devpad account, each with the project it is linked to (project_id, null = unlinked) and its open-issue count. Pass unmapped=true to list only repos without a project link. Repos come only from installations you connected via https://devpad.tools/account — an API key cannot connect a GitHub account.",
+		inputSchema: z.object({
+			unmapped: z.boolean().optional().describe("Only repos not linked to a devpad project"),
+		}),
+		execute: async (client, input) => {
+			const installations = unwrap(await client.github.installations.list());
+			const pages = await Promise.all(
+				installations.map((installation) => client.github.installations.repos(installation.installation_id)),
+			);
+			const repos = pages.flatMap((page) => unwrap(page));
+			return input.unmapped ? repos.filter((repo) => repo.project_id === null) : repos;
+		},
 	}),
 
 	devpad_github_branches: define_tool({
@@ -471,7 +484,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_ready: define_tool({
 		name: "devpad_tasks_ready",
 		description:
-			"List tasks ready to work: not completed, not blocked by an incomplete 'blocks' edge, no incomplete children, start_time null-or-passed",
+			"List tasks ready to work: not completed, not blocked by an incomplete 'blocks' edge, no incomplete children, start_time null-or-passed. Each item carries `locked_fields` — never edit a non-empty task's title/description (GitHub owns them).",
 		inputSchema: z.object({
 			project_id: z.string().optional().describe("Filter by project ID"),
 			limit: z.number().int().positive().optional().describe("Page size (default 20, max 100)"),
@@ -482,7 +495,8 @@ export const tools: Record<string, ToolDefinition> = {
 
 	devpad_tasks_tree: define_tool({
 		name: "devpad_tasks_tree",
-		description: "Get a task and its bounded descendant subtree",
+		description:
+			"Get a task and its bounded descendant subtree. Each task carries `issue` and `locked_fields` — never edit a non-empty task's title/description (GitHub owns them).",
 		inputSchema: z.object({
 			id: z.string().describe("Task ID"),
 			depth: z.number().int().positive().optional().describe("Max hops down (default/cap: GRAPH_DEPTH_CAP)"),
@@ -492,7 +506,8 @@ export const tools: Record<string, ToolDefinition> = {
 
 	devpad_tasks_near: define_tool({
 		name: "devpad_tasks_near",
-		description: "Get the depth-2 link neighborhood around a task, including backlinks",
+		description:
+			"Get the depth-2 link neighborhood around a task, including backlinks. Each task carries `issue` and `locked_fields` — never edit a non-empty task's title/description (GitHub owns them).",
 		inputSchema: z.object({
 			id: z.string().describe("Task ID"),
 		}),
@@ -515,7 +530,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_done: define_tool({
 		name: "devpad_tasks_done",
 		description:
-			"Complete a task through the single completion entrypoint (CompletionEngine). Returns { completed, bubbled, hooks_fired } — bubbled is the ordered chain of ancestors an auto_children cascade also completed. 409 on stale base_rev or if already completed.",
+			"Complete a task through the single completion entrypoint (CompletionEngine). Returns { completed, bubbled, hooks_fired } — bubbled is the ordered chain of ancestors an auto_children cascade also completed. 409 on stale base_rev or if already completed. A task mirrored from a GitHub issue completes only when GitHub closes the issue — done returns 409 github_owned until then.",
 		inputSchema: z.object({
 			id: z.string().describe("Task ID"),
 			base_rev: z.number().int().describe("Expected current rev — optimistic concurrency guard"),
@@ -554,7 +569,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_apply: define_tool({
 		name: "devpad_tasks_apply",
 		description:
-			"Batch apply create/update/reparent/link/unlink/claim/complete ops atomically, with $0/$1… temp handles for subtree creation. Replaying the same idempotency_key returns the prior response verbatim.",
+			"Batch apply create/update/reparent/link/unlink/claim/complete ops atomically, with $0/$1… temp handles for subtree creation. Replaying the same idempotency_key returns the prior response verbatim. An update op touching `locked_fields` of a GitHub-mirrored task returns 409 github_owned — mirror changes come from the webhook, never edits.",
 		inputSchema: apply_request,
 		execute: async (client, input) => unwrap(await client.tasks.apply(input)),
 	}),
@@ -1358,6 +1373,63 @@ export const tools: Record<string, ToolDefinition> = {
 			const { id, ...rest } = input;
 			return unwrap(await client.signoffs.decide(id, rest));
 		},
+	}),
+
+	// devpad-inbox (task 2.5, AD-14) — upstream filing through the caller's
+	// installed GitHub App. Agents must PREFER this over `gh issue create`:
+	// the whole point is the mirror + blocking edge back on the current task.
+	devpad_upstream_file: define_tool({
+		name: "devpad_upstream_file",
+		description:
+			"PREFER this over `gh issue create` whenever finishing the user's task needs a change in ANOTHER repository (bug fix, dependency upgrade, missing feature in a repo this task doesn't own): it dedupes against that repo's open upstream work, files the issue through the user's installed GitHub App (author is the App bot, with a footer naming the filing task), mirrors it into devpad, and BLOCKS your current task with it — so the task stays visibly waiting on the upstream fix and gh-created issues never do. " +
+			"target_repo (owner/name) must be in the caller's installed App — anything else is repo_not_installed with an install_url to give the human. " +
+			"consumer names what this upstream work blocks: task_id (your current task — usually this), project_id, or repo (owner/name of the filing project). " +
+			"complete_on: 'closed' (default) completes the mirror when the issue closes; use 'released' ONLY for library dependencies that ship via GitHub releases. " +
+			"autonomy: notify (default) | queue | auto. " +
+			"needs_human {title, instructions} adds a separate human-blocker task (e.g. 'review the upstream patch once merged'). " +
+			"attach_to {repo, number} files NOTHING — it links the consumer to an existing upstream issue. " +
+			"force_new files even when duplicates are found. " +
+			"A `{kind:'duplicates'}` answer created nothing: re-run with attach_to set to the best candidate's repo#number, or force_new when every candidate is genuinely different.",
+		inputSchema: file_upstream_request,
+		execute: async (client, input) => unwrap(await client.issues.fileUpstream(input)),
+	}),
+
+	// devpad-inbox (task 3.1, AD-11) — the personal inbox. `list` is what the
+	// agent reads to know what changed for its human; `dismiss` hides an
+	// item by its stable key (idempotent).
+	devpad_inbox_list: define_tool({
+		name: "devpad_inbox_list",
+		description:
+			"The user's inbox — what changed for THEM since the last poll: tasks unblocked by a completed blocker, upstream issues opened/reopened on mirrored repos, tasks waiting on the human (kind:human), completions shipped via a GitHub release, and installed repos with open issues not mapped to any project yet. " +
+			"Pass the `cursor` you received last time for a delta; omit it for the full current set (the answer says which via `reset`, and you MUST store the returned `cursor` either way). " +
+			"Each item carries a stable `key` — pass it to devpad_inbox_dismiss to hide it permanently.",
+		inputSchema: z.object({
+			cursor: z
+				.number()
+				.int()
+				.nonnegative()
+				.optional()
+				.describe("High-water task_event id from the previous poll; omit for a full (reset) page"),
+		}),
+		execute: async (client, input) => unwrap(await client.inbox.list(input.cursor ?? null)),
+	}),
+
+	devpad_inbox_digest: define_tool({
+		name: "devpad_inbox_digest",
+		description:
+			"The digest view of the user's inbox, grouped: unblocked tasks, tasks waiting on the human, mirrored issues closed but still waiting on a release (complete_on: released), tasks stale for 7+ days with no activity or claim, and installed repos with open issues not mapped to a project. Read-only — use devpad_inbox_list + devpad_inbox_dismiss to work the queue item by item.",
+		inputSchema: z.object({}),
+		execute: async (client) => unwrap(await client.inbox.digest()),
+	}),
+
+	devpad_inbox_dismiss: define_tool({
+		name: "devpad_inbox_dismiss",
+		description:
+			"Permanently hide an inbox item by its stable `key` (e.g. 'unblocked:task_x', 'unmapped_repo:7901'). Idempotent — the same key can be dismissed twice; the answer is always { ok: true, key }.",
+		inputSchema: z.object({
+			key: z.string().min(1).describe("The item's stable key, verbatim from devpad_inbox_list"),
+		}),
+		execute: async (client, input) => unwrap(await client.inbox.dismiss(input.key)),
 	}),
 };
 

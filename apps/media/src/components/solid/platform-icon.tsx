@@ -1,4 +1,5 @@
-import { Info, NotebookText } from "lucide-solid";
+import Info from "lucide-solid/icons/info";
+import NotebookText from "lucide-solid/icons/notebook-text";
 
 type Props = {
 	platform: string;

@@ -44,6 +44,51 @@ export {
 	type PulseSummaryByDay,
 	pulseSummaryHasData,
 } from "@devpad/schema/pulse";
+export {
+	type GithubAppConnect,
+	type GithubDisconnect,
+	type GithubInstallationSummary,
+	type GithubRepoSyncRow,
+	type GithubSyncReport,
+} from "@devpad/schema/github";
+export type {
+	FileUpstreamAttachTo,
+	FileUpstreamAutonomy,
+	FileUpstreamConsumer,
+	FileUpstreamDuplicateCandidate,
+	FileUpstreamDuplicates,
+	FileUpstreamError,
+	FileUpstreamFiled,
+	FileUpstreamFiledUnlinked,
+	FileUpstreamNeedsHuman,
+	FileUpstreamRequest,
+	FileUpstreamRequestInput,
+	FileUpstreamResponse,
+	FileUpstreamTaskRef,
+	FileUpstreamWarning,
+} from "@devpad/schema/inbox";
+export type {
+	InboxAutonomy,
+	InboxDigestEntry,
+	InboxDigestWire,
+	InboxDismissedWire,
+	InboxItem,
+	InboxItemIssueOpened,
+	InboxItemIssueReopened,
+	InboxItemKind,
+	InboxItemNeedsYou,
+	InboxItemShipped,
+	InboxItemUnblocked,
+	InboxItemUnmappedRepo,
+	InboxListWire,
+	InboxProjectRef,
+	InboxStateCounts,
+	InboxStateFile,
+	InboxTaskRef,
+	InboxMachineConfig,
+} from "@devpad/schema/inbox";
+export { resolve_autonomy } from "@devpad/schema/inbox";
+export type { RepoNotInstalledError } from "@devpad/schema";
 export type {
 	Account,
 	AddFilterInput,
@@ -59,12 +104,17 @@ export type {
 	SaveConfigRequest,
 	Signoff,
 	Task,
+	TaskIssueRead,
+	TaskOwnershipMeta,
+	TaskRead,
 	TaskWithDetails,
 	UpsertProject,
 	UpsertTag,
 	UpsertTodo,
 } from "@devpad/schema/types";
-export type { DecideCheckpointRequest, ReviewItem, ReviewItemKind } from "@devpad/schema/validation";
+export { GITHUB_OWNED_TASK_FIELDS } from "@devpad/schema/types";
+export type { GithubOwnedTaskField } from "@devpad/schema/types";
+export type { DecideCheckpointRequest, ReviewItem, ReviewItemKind, UpstreamBlocker } from "@devpad/schema/validation";
 export type {
 	ApplyResponse,
 	AuthMode,

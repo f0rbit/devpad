@@ -8,6 +8,7 @@ import PulseWidget from "@/components/solid/project/pulse-widget";
 import PageLayout from "@/layouts/PageLayout.astro";
 import ProjectLayout from "@/layouts/ProjectLayout.astro";
 import { getProject } from "@/utils/api-client";
+import { github_repo_from_url } from "@/utils/pipeline-external";
 import { isMobileUserAgent } from "@/utils/is-mobile-user-agent";
 import { loadOutline } from "@/utils/outline-data";
 
@@ -26,6 +27,9 @@ const { client, project, user } = guard;
 // doesn't replicate; this is how "nothing uniquely shown is lost" holds
 // without duplicating that surface inside the canvas).
 const is_mobile = isMobileUserAgent(Astro.request.headers.get("user-agent"));
+// D4-B's `context_owner` for the upstream chips: the project's mapped repo
+// owner (null when the project has no repo — full refs then).
+const repo_owner = github_repo_from_url(project.repo_url)?.split("/")[0] ?? null;
 const CANVAS_VIEW_COOKIE = "canvas_view";
 const view_param = Astro.url.searchParams.get("view");
 const cookie_view = Astro.cookies.get(CANVAS_VIEW_COOKIE)?.value;
@@ -51,7 +55,9 @@ if (want_outline) {
 } else {
 	graph_result = await client.projects.graph(project.id);
 }
-const initial_graph = graph_result?.ok ? graph_result.value : { tasks: [], links: [], rollups: {} };
+const initial_graph = graph_result?.ok
+	? graph_result.value
+	: { tasks: [], links: [], rollups: {}, upstream: {} };
 // A non-ok graph read must be VISIBLE (canvas-degraded banner), never a
 // silently-empty canvas. console.error is the SSR server-log channel (CF
 // Workers Logs captures it) — the browser pulse lib is inert during SSR.
@@ -102,7 +108,7 @@ if (pulse_result.ok) {
 		}
 		{
 			want_outline ? (
-				<Outline client:load project={{ id: project.id, name: project.project_id }} ownerId={user.id} initial={outline_data!} />
+				<Outline client:load project={{ id: project.id, name: project.project_id, repoOwner: repo_owner }} ownerId={user.id} initial={outline_data!} />
 			) : (
 				<>
 					<div class="stack">
@@ -113,7 +119,7 @@ if (pulse_result.ok) {
 									<a href={`/project/${project_id}?view=list`}>open the list view instead</a>
 								</Banner>
 							)}
-							<CanvasSurface client:load projectId={project.id} projectName={project.project_id} initial={initial_graph} />
+							<CanvasSurface client:load projectId={project.id} projectName={project.project_id} repoOwner={repo_owner} initial={initial_graph} />
 						</div>
 						<PulseWidget projectSlug={project_id} summary={pulse_summary} error={pulse_error} client:visible />
 					</div>

@@ -1,5 +1,5 @@
 import { TASK_PROGRESS } from "@devpad/core/ui";
-import type { Task } from "@devpad/schema";
+import type { TaskRead, UpstreamBlocker } from "@devpad/schema";
 import { Avatar, Badge, type BadgeVariant, Tooltip } from "@f0rbit/ui";
 import Layers from "lucide-solid/icons/layers";
 import Link2 from "lucide-solid/icons/link-2";
@@ -10,13 +10,14 @@ import Target from "lucide-solid/icons/target";
 import Zap from "lucide-solid/icons/zap";
 import { type Component, createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { Dynamic } from "solid-js/web";
+import { IssueChip, UpstreamChip } from "@/components/solid/issue-chip";
 import { run_task } from "@/lib/run-task";
 import { Ring } from "./ring";
 import type { OutlineStore } from "./store";
 import { hasChildren as computeHasChildren } from "./types";
 
 type IconComponent = Component<{ size: number }>;
-const KIND_ICON: Partial<Record<Task["kind"], IconComponent>> = {
+const KIND_ICON: Partial<Record<TaskRead["kind"], IconComponent>> = {
 	phase: Layers,
 	milestone: MilestoneIcon,
 	goal: Target,
@@ -26,17 +27,21 @@ const KIND_ICON: Partial<Record<Task["kind"], IconComponent>> = {
 /** At most this many chips per row; one icon or avatar rides alongside them. */
 const CHIP_BUDGET = 2;
 
-type RowChip = {
-	readonly key: string;
-	readonly variant: BadgeVariant;
-	readonly class: string;
-	readonly title: string;
-	readonly label: string;
-	readonly linked?: boolean;
-};
+type RowChip =
+	| {
+			kind: "plain";
+			readonly key: string;
+			readonly variant: BadgeVariant;
+			readonly class: string;
+			readonly title: string;
+			readonly label: string;
+			readonly linked?: boolean;
+	  }
+	| { kind: "issue"; readonly issue: NonNullable<TaskRead["issue"]> }
+	| { kind: "upstream"; readonly blockers: UpstreamBlocker[] };
 
 type OutlineRowProps = {
-	task: Task;
+	task: TaskRead;
 	store: OutlineStore;
 	onZoom: (id: string) => void;
 };
@@ -56,16 +61,30 @@ export function OutlineRow(props: OutlineRowProps) {
 	const claimedBy = () => (task().progress === "COMPLETED" ? null : task().claimed_by);
 
 	// Most load-bearing first; the budget drops the rest (the rail shows everything).
-	// `high` leads so it survives the phone cap of one chip.
+	// `high` leads so it survives the phone cap of one chip. The issue chip sits
+	// before the edge chips (D1-B); an upstream wait replaces the local blocked
+	// chip because `blocked_count` already includes the upstream blockers (D4-B).
 	const chips = createMemo((): RowChip[] => {
 		const summary = edge();
 		const list: RowChip[] = [];
 		if (task().priority === "HIGH") {
-			list.push({ key: "high", variant: "warning", class: "outline-chip-hi", title: "high priority", label: "high" });
-		}
-		const blocked = summary?.blocked_count ?? 0;
-		if (blocked > 0) {
 			list.push({
+				kind: "plain",
+				key: "high",
+				variant: "warning",
+				class: "outline-chip-hi",
+				title: "high priority",
+				label: "high",
+			});
+		}
+		const issue = task().issue;
+		if (issue) list.push({ kind: "issue", issue });
+		const upstream = summary?.upstream ?? [];
+		const blocked = summary?.blocked_count ?? 0;
+		if (upstream.length > 0) list.push({ kind: "upstream", blockers: upstream });
+		if (blocked > upstream.length) {
+			list.push({
+				kind: "plain",
 				key: "blocked",
 				variant: "error",
 				class: "outline-chip-blocked",
@@ -73,8 +92,9 @@ export function OutlineRow(props: OutlineRowProps) {
 				label: String(blocked),
 				linked: true,
 			});
-		} else if (summary?.ready) {
+		} else if (upstream.length === 0 && summary?.ready) {
 			list.push({
+				kind: "plain",
 				key: "ready",
 				variant: "success",
 				class: "outline-chip-ready",
@@ -84,6 +104,7 @@ export function OutlineRow(props: OutlineRowProps) {
 		}
 		if (summary?.stale) {
 			list.push({
+				kind: "plain",
 				key: "stale",
 				variant: "warning",
 				class: "outline-chip-stale",
@@ -93,6 +114,7 @@ export function OutlineRow(props: OutlineRowProps) {
 		}
 		if (task().completion_policy === "auto_children" && isChildful()) {
 			list.push({
+				kind: "plain",
 				key: "auto",
 				variant: "default",
 				class: "outline-chip-auto",
@@ -119,6 +141,27 @@ export function OutlineRow(props: OutlineRowProps) {
 		}
 		run_task(props.store.advance(task().id), { component: "outline-row", action: "advance" });
 	};
+
+	// Chip views are built with plain TS narrowing (the discriminated union
+	// doesn't survive Solid's `<Show>` callback signature).
+	const chipViews = createMemo(() =>
+		chips().map((chip) => {
+			if (chip.kind === "issue") {
+				return <IssueChip issue={chip.issue} text={`#${String(chip.issue.number)}`} class="outline-chip" />;
+			}
+			if (chip.kind === "upstream") {
+				return <UpstreamChip blockers={chip.blockers} now={new Date()} class="outline-chip" />;
+			}
+			return (
+				<Badge variant={chip.variant} shape="square" size="sm" class={`outline-chip ${chip.class}`} title={chip.title}>
+					<Show when={chip.linked}>
+						<Link2 size={11} aria-hidden="true" />
+					</Show>
+					{chip.label}
+				</Badge>
+			);
+		}),
+	);
 
 	return (
 		<div
@@ -212,22 +255,7 @@ export function OutlineRow(props: OutlineRowProps) {
 			</Show>
 
 			<span class="outline-chips">
-				<For each={chips()}>
-					{(chip) => (
-						<Badge
-							variant={chip.variant}
-							shape="square"
-							size="sm"
-							class={`outline-chip ${chip.class}`}
-							title={chip.title}
-						>
-							<Show when={chip.linked}>
-								<Link2 size={11} aria-hidden="true" />
-							</Show>
-							{chip.label}
-						</Badge>
-					)}
-				</For>
+				<For each={chipViews()}>{(view) => view}</For>
 				<Show
 					when={claimedBy()}
 					fallback={

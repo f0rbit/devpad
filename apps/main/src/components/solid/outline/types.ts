@@ -1,10 +1,10 @@
-import type { EdgeSummary, RollupCounts } from "@devpad/api";
-import type { Task } from "@devpad/schema";
+import type { EdgeSummary, RollupCounts, TaskRead } from "@devpad/api";
 import type { TreeNode } from "@f0rbit/ui";
 
 /** Row payload the Tree component's `renderNode` receives — one per visible task. */
 export type OutlineRowData = {
-	task: Task;
+	/** `TaskRead` — the AD-19 ownership facts (`issue`/`locked_fields`) ride every task read (D1's issue chip, D3's locked done). */
+	task: TaskRead;
 	/** True once this subtree qualifies for compaction (self + every child done) and isn't pinned open. */
 	compacted: boolean;
 	/** Direct-child count folded into a compacted row's summary label. */
@@ -22,7 +22,7 @@ type OutlineNodeData = OutlineRowData | OutlineCompactSummary | OutlineMoreSumma
 export type OutlineTreeNode = TreeNode<OutlineNodeData>;
 
 /** A stale/synthetic id (a compacted or windowed-out row, a task removed elsewhere) is a real, expected miss — never a plain `Record`. */
-export type TaskById = Partial<Record<string, Task>>;
+export type TaskById = Partial<Record<string, TaskRead>>;
 
 export const isCompactSummary = (data: OutlineNodeData | undefined): data is OutlineCompactSummary =>
 	data != null && "compactSummaryFor" in data;
@@ -30,18 +30,19 @@ export const isCompactSummary = (data: OutlineNodeData | undefined): data is Out
 export const isMoreSummary = (data: OutlineNodeData | undefined): data is OutlineMoreSummary =>
 	data != null && "moreFor" in data;
 
-const definedTasks = (tasksById: TaskById): Task[] => Object.values(tasksById).filter((t): t is Task => t != null);
+const definedTasks = (tasksById: TaskById): TaskRead[] =>
+	Object.values(tasksById).filter((t): t is TaskRead => t != null);
 
 export const hasChildren = (id: string, tasksById: TaskById): boolean =>
 	definedTasks(tasksById).some((t) => t.parent_id === id);
 
-export const childrenOf = (id: string | null, tasksById: TaskById): Task[] =>
+export const childrenOf = (id: string | null, tasksById: TaskById): TaskRead[] =>
 	definedTasks(tasksById)
 		.filter((t) => t.parent_id === id)
 		.toSorted((a, b) => (a.rank === b.rank ? a.id.localeCompare(b.id) : a.rank.localeCompare(b.rank)));
 
 /** A subtree auto-compacts once the node itself and every direct child are COMPLETED. */
-const subtreeFullyDone = (task: Task, tasksById: TaskById): boolean => {
+const subtreeFullyDone = (task: TaskRead, tasksById: TaskById): boolean => {
 	if (task.progress !== "COMPLETED") return false;
 	const children = childrenOf(task.id, tasksById);
 	return children.length > 0 && children.every((c) => c.progress === "COMPLETED");
@@ -98,6 +99,6 @@ export function buildOutlineNodes(
 	return nodes;
 }
 
-export const indexById = (tasks: Task[]): TaskById => Object.fromEntries(tasks.map((t) => [t.id, t]));
+export const indexById = (tasks: TaskRead[]): TaskById => Object.fromEntries(tasks.map((t) => [t.id, t]));
 
 export type { EdgeSummary, RollupCounts };

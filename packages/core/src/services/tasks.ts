@@ -11,7 +11,10 @@ import { SqlCompletionEngine } from "./graph/completion.js";
 import { get_task_row, type GraphConflictError } from "./graph/graph.js";
 import { legacy_goal_id } from "./graph/legacy-goal.js";
 import { type EmitEventInput, write_with_event } from "./graph/outbox.js";
+import { GITHUB_OWNED_TASK_FIELDS } from "@devpad/schema";
+import { check_owned_fields } from "./graph/ownership.js";
 import { refresh_rollup_chain } from "./graph/rollup.js";
+import { issues_for } from "./graph/task-issues.js";
 import { getTaskTags, upsertTag } from "./tags.js";
 
 export type Task = TaskWithDetails;
@@ -29,6 +32,7 @@ const NOT_FOLD_KIND = notInArray(task.kind, ["milestone", "goal"]);
 async function fetchTasksWithDetails(
 	db: Database,
 	where_conditions: (SQL | undefined)[],
+	app_slug: string | null,
 ): Promise<Result<Task[], ServiceError>> {
 	const fetched_tasks = await db
 		.select()
@@ -39,7 +43,7 @@ async function fetchTasksWithDetails(
 	const tasks: Task[] = [];
 	for (const t of fetched_tasks) {
 		if (t.codebase_tasks === null) {
-			tasks.push({ task: t.task, codebase_tasks: null, tags: [] });
+			tasks.push({ task: t.task, codebase_tasks: null, tags: [], issue: null, locked_fields: [] });
 			continue;
 		}
 		const context = scan_context_stored.safeParse(t.codebase_tasks.context);
@@ -50,7 +54,13 @@ async function fetchTasksWithDetails(
 				message: `codebase_tasks.context (${t.codebase_tasks.id}): ${context.error.message}`,
 			});
 		}
-		tasks.push({ task: t.task, codebase_tasks: { ...t.codebase_tasks, context: context.data }, tags: [] });
+		tasks.push({
+			task: t.task,
+			codebase_tasks: { ...t.codebase_tasks, context: context.data },
+			tags: [],
+			issue: null,
+			locked_fields: [],
+		});
 	}
 
 	const task_ids = tasks.map((t) => t.task.id);
@@ -71,6 +81,17 @@ async function fetchTasksWithDetails(
 		for (const t of tasks) {
 			t.tags = mapped_tags.get(t.task.id) ?? [];
 		}
+	}
+
+	// devpad inbox (AD-19, task 1.7) — the mirror binding + GitHub-owned lock
+	// ride every read; `issues_for` is the batched reader (one indexed IN
+	// query, never N+1).
+	const metas_result = await issues_for(db, task_ids, app_slug);
+	if (!metas_result.ok) return err(metas_result.error);
+	for (const t of tasks) {
+		const meta = metas_result.value[t.task.id];
+		t.issue = meta.issue;
+		t.locked_fields = meta.locked_fields;
 	}
 
 	await derive_goal_ids(db, tasks);
@@ -99,15 +120,33 @@ async function derive_goal_ids(db: Database, tasks: Task[]): Promise<void> {
 	}
 }
 
-export async function getUserTasks(db: Database, user_id: string): Promise<Result<Task[], ServiceError>> {
-	return fetchTasksWithDetails(db, [eq(task.owner_id, user_id)]);
+/**
+ * The readers below take `app_slug` (the devpad GitHub App's slug) so a
+ * mirrored issue's `trusted_author` can count the App's own bot. Callers that
+ * serve the wire pass it; the `null` default (internal reads) only ever
+ * fails closed — association-only trust.
+ */
+export async function getUserTasks(
+	db: Database,
+	user_id: string,
+	app_slug: string | null = null,
+): Promise<Result<Task[], ServiceError>> {
+	return fetchTasksWithDetails(db, [eq(task.owner_id, user_id)], app_slug);
 }
 
-export async function getProjectTasks(db: Database, project_id: string): Promise<Result<Task[], ServiceError>> {
-	return fetchTasksWithDetails(db, [eq(task.project_id, project_id)]);
+export async function getProjectTasks(
+	db: Database,
+	project_id: string,
+	app_slug: string | null = null,
+): Promise<Result<Task[], ServiceError>> {
+	return fetchTasksWithDetails(db, [eq(task.project_id, project_id)], app_slug);
 }
 
-export async function getTasksByTag(db: Database, tag_id: string): Promise<Result<Task[], ServiceError>> {
+export async function getTasksByTag(
+	db: Database,
+	tag_id: string,
+	app_slug: string | null = null,
+): Promise<Result<Task[], ServiceError>> {
 	const task_tag_relations = await db
 		.select({ task_id: task_tag.task_id })
 		.from(task_tag)
@@ -118,22 +157,26 @@ export async function getTasksByTag(db: Database, tag_id: string): Promise<Resul
 
 	if (task_ids.length <= D1_PARAM_LIMIT) {
 		// inarray-small: bounded by the D1_PARAM_LIMIT guard above
-		return fetchTasksWithDetails(db, [inArray(task.id, task_ids)]);
+		return fetchTasksWithDetails(db, [inArray(task.id, task_ids)], app_slug);
 	}
 
 	const all_tasks: Task[] = [];
 	for (let i = 0; i < task_ids.length; i += D1_PARAM_LIMIT) {
 		const chunk = task_ids.slice(i, i + D1_PARAM_LIMIT);
 		// inarray-small: manually chunked at D1_PARAM_LIMIT above
-		const result = await fetchTasksWithDetails(db, [inArray(task.id, chunk)]);
+		const result = await fetchTasksWithDetails(db, [inArray(task.id, chunk)], app_slug);
 		if (!result.ok) return result;
 		all_tasks.push(...result.value);
 	}
 	return ok(all_tasks);
 }
 
-export async function getTask(db: Database, task_id: string): Promise<Result<Task | null, ServiceError>> {
-	const tasks_result = await fetchTasksWithDetails(db, [eq(task.id, task_id)]);
+export async function getTask(
+	db: Database,
+	task_id: string,
+	app_slug: string | null = null,
+): Promise<Result<Task | null, ServiceError>> {
+	const tasks_result = await fetchTasksWithDetails(db, [eq(task.id, task_id)], app_slug);
 	if (!tasks_result.ok) return tasks_result;
 	return ok(tasks_result.value[0] || null);
 }
@@ -220,6 +263,7 @@ export async function upsertTask(
 	tags: UpsertTag[],
 	owner_id: string,
 	auth_channel: "user" | "api" = "user",
+	app_slug: string | null = null,
 ): Promise<Result<Task | null, ServiceError | GraphConflictError>> {
 	const previous_result = data.id ? await getTask(db, data.id) : null;
 	const previous = previous_result?.ok ? (previous_result.value?.task ?? null) : null;
@@ -240,6 +284,23 @@ export async function upsertTask(
 			modified_by: previous.modified_by,
 			modified_at: previous.updated_at,
 		});
+	}
+
+	// devpad-inbox (task 1.4, AD-6) — an ACTIVE GitHub mirror owns title and
+	// description. Unlike `protected` above, `force` does NOT override this:
+	// the guard is per-field ownership, not edit protection, and only the
+	// mirror writer (`writer:"github"`, unreachable from HTTP) passes it.
+	// Note the fresh-complete path (progress:"COMPLETED") is NOT guarded here —
+	// its completion routes through SqlCompletionEngine below, whose own SQL
+	// guard rejects mirrored tasks.
+	if (previous) {
+		const owned_check = await check_owned_fields(
+			db,
+			previous.id,
+			GITHUB_OWNED_TASK_FIELDS.filter((field) => data[field] !== undefined && data[field] !== previous[field]),
+			auth_channel,
+		);
+		if (!owned_check.ok) return owned_check;
 	}
 
 	if (data.goal_id) {
@@ -410,5 +471,5 @@ export async function upsertTask(
 		await upsertTaskTags(db, new_todo.id, tag_ids);
 	}
 
-	return getTask(db, new_todo.id);
+	return getTask(db, new_todo.id, app_slug);
 }

@@ -1,5 +1,8 @@
 import { Button } from "@f0rbit/ui";
-import { Pause, Play, RefreshCw, Trash2 } from "lucide-solid";
+import Pause from "lucide-solid/icons/pause";
+import Play from "lucide-solid/icons/play";
+import RefreshCw from "lucide-solid/icons/refresh-cw";
+import Trash2 from "lucide-solid/icons/trash-2";
 import { createSignal, Show } from "solid-js";
 import { ErrorDisplay } from "@devpad/core/ui";
 import { run_task } from "@/lib/run-task";

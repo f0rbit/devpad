@@ -1,6 +1,7 @@
 import type { SessionData } from "@devpad/core/auth";
 import type { AppContext as BlogAppContext } from "@devpad/core/services/blog";
 import type { DispatchProvider } from "@devpad/core/services/hooks";
+import type { GitHubAppProvider } from "@devpad/core/services/github/app-provider";
 import type { AppContext as MediaAppContext } from "@devpad/core/services/media";
 import type { Backend } from "@f0rbit/corpus";
 import type { Pulse } from "@f0rbit/pulse-client";
@@ -72,6 +73,11 @@ export type AppVariables = {
 	// is injected (bun dev/test); the callback falls back to the HTTP
 	// implementation (`http_media_oauth()`) when undefined.
 	media_oauth?: MediaOAuthProvider;
+	// devpad-inbox (task 1.2) — the GitHub App provider seam, injected the
+	// same way `media_oauth` is for bun dev/test. Undefined in the real
+	// Workers runtime → routes build `http_github_app_provider(...)` from
+	// `config.github_app` (or answer 501 `github_app_not_configured`).
+	github_app_provider?: GitHubAppProvider;
 };
 
 export type AppContext = {

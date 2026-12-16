@@ -6,7 +6,13 @@
 import { afterAll, beforeAll } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { generateKeyPairSync } from "node:crypto";
 import { ApiClient } from "@devpad/api";
+import {
+	InMemoryGitHubAppProvider,
+	in_memory_state,
+	type InMemoryGitHubAppState,
+} from "@devpad/core/services/github/app-provider";
 import { z } from "zod";
 import { dev_session_introspector } from "../../packages/worker/src/lib/session-introspector.js";
 import {
@@ -15,6 +21,7 @@ import {
 	type MediaOAuthUser,
 } from "../../packages/worker/src/routes/v1/media/oauth-provider.js";
 import { github_rest_fake } from "../e2e/fixtures/media-github";
+import { controlled_github_app_provider, github_app_fake_response } from "../shared/github-app-fake";
 import {
 	bun_file_test_db,
 	d1_test_db,
@@ -74,6 +81,30 @@ const MEDIA_OAUTH_TEST_SECRETS = {
 };
 for (const [name, value] of Object.entries(MEDIA_OAUTH_TEST_SECRETS)) process.env[name] = value;
 const media_oauth_fake = in_memory_media_oauth(MEDIA_OAUTH_FAKE_USERS);
+
+// ─── GitHub App fake (task 1.5) ─────────────────────────────────────
+//
+// The bun target injects the in-memory provider wrapped in the SHARED test
+// control surface (`tests/shared/github-app-fake.ts`); the workerd target
+// runs the real HTTP provider, whose calls land in `workerd_outbound` —
+// `github_app_fake_response` answers them from THIS state. Both record call
+// counts and honour failure injection through the same surface, so a test
+// file's fixtures AND assertions behave identically on both targets.
+// The App private key must be a REAL PKCS#8 PEM: the HTTP provider signs
+// App JWTs with it (the fake does not verify them, but `app_jwt` still
+// refuses to mint from a non-PEM string).
+const github_app_state: InMemoryGitHubAppState = in_memory_state();
+export const github_app_provider = controlled_github_app_provider(
+	new InMemoryGitHubAppProvider({ state: github_app_state }),
+);
+export const getGithubAppState = (): InMemoryGitHubAppState => github_app_state;
+
+const { privateKey: github_app_private_key } = generateKeyPairSync("rsa", {
+	modulusLength: 2048,
+	privateKeyEncoding: { type: "pkcs8", format: "pem" },
+	publicKeyEncoding: { type: "spki", format: "pem" },
+});
+process.env.GITHUB_APP_PRIVATE_KEY = github_app_private_key;
 
 export type PipelinesUpstreamCall = {
 	method: string;
@@ -466,6 +497,9 @@ async function startHonoServer(): Promise<TestDb> {
 		database_file: databaseFile,
 		media_oauth: media_oauth_fake,
 		github_fetch: github_rest_fake.fetch,
+		// devpad-inbox (task 1.5) — the in-memory GitHub App provider behind
+		// `c.get("github_app_provider")` for the connect/claim/management routes.
+		github_app_provider,
 	});
 
 	honoServer = Bun.serve({ port: SERVER_PORT, fetch });
@@ -510,9 +544,15 @@ const fake_media_oauth_token = async (request: Request, platform: MediaOAuthPlat
 	return Response.json({ access_token: `fake-${platform}-token`, token_type: "bearer", scope: "fake" });
 };
 
-const workerd_outbound = (request: Request): Response | Promise<Response> => {
+const workerd_outbound = async (request: Request): Promise<Response> => {
 	const url = new URL(request.url);
 	const endpoint = `${url.origin}${url.pathname}`;
+	// devpad-inbox (task 1.5) — the GitHub App surface first: the claim's
+	// user-token calls (`Bearer ghu_*`) and the App endpoints never belong to
+	// the media OAuth fake or the media GitHub REST fake below. The fake
+	// returns null for anything else, so the media flows fall through.
+	const app_fake = await github_app_fake_response(github_app_state, request);
+	if (app_fake !== null) return app_fake;
 	const token_platform = MEDIA_OAUTH_TOKEN_URLS[endpoint];
 	if (token_platform !== undefined && request.method === "POST") return fake_media_oauth_token(request, token_platform);
 	// Media sync for tokens a test registered with the GitHub REST fake (before the OAuth `/user` stub).
@@ -554,7 +594,18 @@ async function start_workerd_server(): Promise<TestDb> {
 			PULSE_API_BASE: WORKERD_PULSE_ORIGIN,
 			PIPELINES_API_BASE: PIPELINES_STUB_ORIGIN,
 			PIPELINES_TOKEN: PIPELINES_STUB_TOKEN,
-			GITHUB_WEBHOOK_SECRET: "dev-github-webhook-secret",
+			// devpad-inbox (task 1.2, AD-20) — the App webhook secret now lives
+			// in the `github_app` config; the whole dev set keeps the inbound
+			// webhook route (route reads `github_app.webhook_secret`) green.
+			GITHUB_APP_ID: "dev-app",
+			GITHUB_APP_SLUG: "devpad-dev",
+			GITHUB_APP_CLIENT_ID: "dev-client-id",
+			// A real PKCS#8 PEM (generated at module scope): the HTTP provider
+			// the built Worker builds signs App JWTs with it; the fake answers
+			// the App REST surface.
+			GITHUB_APP_PRIVATE_KEY: process.env.GITHUB_APP_PRIVATE_KEY ?? "dev-not-a-real-key",
+			GITHUB_APP_WEBHOOK_SECRET: "dev-github-webhook-secret",
+			GITHUB_APP_CLIENT_SECRET: "dev-client-secret",
 			...MEDIA_OAUTH_TEST_SECRETS,
 		},
 		outbound: workerd_outbound,

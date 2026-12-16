@@ -9,7 +9,9 @@ import {
 	DropdownTrigger,
 	Skeleton,
 } from "@f0rbit/ui";
-import { Check, Plus, Users } from "lucide-solid";
+import Check from "lucide-solid/icons/check";
+import Plus from "lucide-solid/icons/plus";
+import Users from "lucide-solid/icons/users";
 import { createEffect, createResource, For, on, Show } from "solid-js";
 import { isServer } from "solid-js/web";
 import { getClient } from "../../utils/client";

@@ -717,6 +717,94 @@ button.outline-row {
 	}
 }
 
+/* ── devpad-inbox: graph ─────────────────────────────────────────────── */
+
+/* D1-B issue chip + D4-B upstream chip: the ref digits read as a ref, not prose. */
+.inbox-chip-ref {
+	font-family: var(--font-mono);
+	font-variant-numeric: tabular-nums;
+}
+
+/* The part after the ref ("awaiting release" / "20d" / "+N") truncates first —
+   the state never disappears entirely: the age stays at every width so a stale
+   upstream isn't carried by colour alone (the row title ellipsizes instead). */
+.inbox-chip-label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The rail's issue reference: full ref, links out to the issue. */
+.outline-chip-link {
+	display: inline-flex;
+	color: inherit;
+	text-decoration: none;
+}
+
+.outline-chip-link:hover {
+	text-decoration: underline;
+	text-decoration-color: var(--fg-faint);
+}
+
+/* D1-B/D4-B on the canvas node. The chip row may now carry a status + issue
+   + upstream + edge chip, so it wraps instead of clipping; the canvas is a
+   desktop surface (mobile renders the outline) so wrap only bites at node/detail. */
+.canvas-node-chips {
+	flex-wrap: wrap;
+	row-gap: 4px;
+}
+
+/* The cline fact row under the chips: glyph, truncating ref, fixed meta, and a
+   24px-square icon-only github link. The ref shrinks; the meta (state + age)
+   and the link never do, so state survives every width. */
+.canvas-cline {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	margin-top: 7px;
+	min-width: 0;
+	color: var(--fg-subtle);
+	font-size: 12px;
+}
+
+.canvas-cline-glyph {
+	flex: 0 0 auto;
+	display: inline-flex;
+}
+
+.canvas-cline-ref {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.canvas-cline-meta {
+	flex: none;
+	white-space: nowrap;
+}
+
+.canvas-cline-mono {
+	font-family: var(--font-mono);
+}
+
+.canvas-cline-open {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	margin-left: auto;
+	color: var(--accent);
+	text-decoration: none;
+}
+
+.canvas-cline-open:hover {
+	text-decoration: underline;
+}
+
 .outline-reopen {
 	display: inline-flex;
 	align-items: center;
@@ -1924,6 +2012,24 @@ button.outline-row {
 	}
 }
 
+/* ── devpad-inbox: waiting ────────────────────────────────────────────── */
+
+/* Needs-you card (D5-A): instructions clamp at 2 lines, faint blocks line. */
+.waiting-card-instructions {
+	color: var(--fg-muted);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+.waiting-card-blocks {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--fg-faint);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
 /* ── canvas home ─────────────────────────────────────────────────────── */
 
 /* Description + repo link above the view toggle; status/visibility sit beside the title (ProjectLayout). */
@@ -2902,4 +3008,142 @@ button.outline-row {
 
 .form-page-title-aside {
 	font-weight: normal;
+}
+
+/* ── devpad-inbox: github ─────────────────────────────────────────────── */
+
+/* Org avatars are square (D7-A). The library Avatar is round via @layer
+   components, so an unlayered override wins without specificity games. */
+.github-avatar-square {
+	border-radius: var(--radius-sm);
+}
+
+/* Installation row (D7-A): avatar · text column · actions. The row wraps, and
+   the text column keeps a floor (flex: 1 + min-width) so a narrow phone line
+   never squeezes the meta line to one character per line — the actions drop to
+   their own line instead. Same treatment as the expanded repo rows below. */
+.github-installation {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2xs) var(--space-md);
+	padding: var(--space-ms) var(--space-md);
+	border-bottom: 1px solid var(--border);
+}
+
+.github-installation-text {
+	flex: 1;
+	min-width: 12ch;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2xs);
+}
+
+.github-installation-name {
+	font-size: var(--text-sm);
+	line-height: var(--text-sm-lh);
+	font-weight: 500;
+	color: var(--fg);
+}
+
+.github-installation-actions {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--space-sm);
+	margin-left: auto;
+}
+
+/* The expanded repo list reads as a child of the installation: indented to the
+   name column (avatar 1.5rem + two column gaps of --space-md). */
+.github-repo-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 2px 0 4px 3rem;
+}
+
+.github-repo-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+
+.github-repo-row-grow {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: 1;
+	min-width: 12ch;
+}
+
+.github-repo-mono {
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	line-height: var(--text-sm-lh);
+	overflow-wrap: anywhere;
+}
+
+.github-repo-meta {
+	color: var(--fg-subtle);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
+	overflow-wrap: anywhere;
+}
+
+.github-repo-select {
+	width: 11rem;
+	flex-shrink: 0;
+}
+
+/* Inline accent links inside notes/banners (uninstall on github, add it on
+   github, connect github on your account). */
+.github-inline-link {
+	color: var(--accent);
+	text-decoration: none;
+}
+
+.github-inline-link:hover {
+	text-decoration: underline;
+}
+
+/* Picker sync-state line (settings): icon + text + optional "sync now". */
+.github-status-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0;
+	color: var(--fg-subtle);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
+	overflow-wrap: anywhere;
+}
+
+.github-status-text {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.github-status-text > svg {
+	flex: 0 0 auto;
+}
+
+.github-fallback-note {
+	margin: 0;
+}
+
+/* Phones: the repo row stacks so the link select is a full-width tap target. */
+@media (max-width: 480px) {
+	.github-repo-row {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.github-repo-select {
+		width: 100%;
+	}
 }

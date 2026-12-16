@@ -18,6 +18,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { service_channel, type AppContext } from "../../bindings.js";
+import { app_slug_of } from "../../lib/app-slug.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { filter_to_scope, is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
@@ -38,7 +39,10 @@ function scope_denied_response(c: Context<AppContext>) {
 }
 
 /** Maps a GraphError to the right HTTP status + body shape — shared across every graph-mutating route. */
-function graph_error_response(c: Context<AppContext>, error: { kind: string; message?: string; [k: string]: unknown }) {
+function graph_error_response(
+	c: Context<AppContext>,
+	error: { kind: string; message?: string; fields?: string[]; url?: string; [k: string]: unknown },
+) {
 	if (error.kind === "graph_conflict") return c.json({ error: error.message, current: error.current }, 409);
 	if (error.kind === "cycle_detected" || error.kind === "depth_exceeded" || error.kind === "children_cap_exceeded") {
 		return c.json({ error: error.message }, 422);
@@ -47,6 +51,11 @@ function graph_error_response(c: Context<AppContext>, error: { kind: string; mes
 	if (error.kind === "forbidden") return c.json({ error: error.message }, 401);
 	// v2.4 (task A4.3) — approval-kind tasks are human-only completable.
 	if (error.kind === "approval_channel") return c.json({ error: error.message, task_id: error.task_id }, 403);
+	// devpad-inbox (task 1.4, AD-6) — a write/complete on an ACTIVE GitHub
+	// mirror is rejected 409 with the guidance to fix it on GitHub; `force`
+	// never overrides this, so /done (through the engine) lands here too.
+	if (error.kind === "github_owned")
+		return c.json({ error: "github_owned", fields: error.fields, url: error.url, message: error.message }, 409);
 	return c.json({ error: error.kind }, 500);
 }
 
@@ -76,7 +85,7 @@ app.get("/", requireAuth, async (c) => {
 	const query = c.req.query();
 
 	if (query.id) {
-		const result = await tasks.getTask(db, query.id);
+		const result = await tasks.getTask(db, query.id, app_slug_of(c.get("config")));
 		if (!result.ok) return c.json({ error: result.error.kind }, 500);
 		if (!result.value) return c.json(null, 404);
 		if (result.value.task.owner_id !== auth_user.id) return c.json(null, 401);
@@ -85,18 +94,18 @@ app.get("/", requireAuth, async (c) => {
 	}
 
 	if (query.tag) {
-		const result = await tasks.getTasksByTag(db, query.tag);
+		const result = await tasks.getTasksByTag(db, query.tag, app_slug_of(c.get("config")));
 		if (!result.ok) return c.json({ error: result.error.kind }, 500);
 		return c.json(filter_to_scope(scope, result.value, (t) => t.task.project_id));
 	}
 
 	if (query.project) {
-		const result = await tasks.getProjectTasks(db, query.project);
+		const result = await tasks.getProjectTasks(db, query.project, app_slug_of(c.get("config")));
 		if (!result.ok) return c.json({ error: result.error.kind }, 500);
 		return c.json(filter_to_scope(scope, result.value, (t) => t.task.project_id));
 	}
 
-	const result = await tasks.getUserTasks(db, auth_user.id);
+	const result = await tasks.getUserTasks(db, auth_user.id, app_slug_of(c.get("config")));
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
 	return c.json(filter_to_scope(scope, result.value, (t) => t.task.project_id));
 });
@@ -140,7 +149,7 @@ app.patch("/", requireAuth, zValidator("json", upsert_todo), async (c) => {
 	}
 
 	const auth_channel = service_channel(c.get("auth_channel"));
-	const result = await tasks.upsertTask(db, data, tag_list, auth_user.id, auth_channel);
+	const result = await tasks.upsertTask(db, data, tag_list, auth_user.id, auth_channel, app_slug_of(c.get("config")));
 	if (!result.ok) {
 		if (result.error.kind === "forbidden") return c.json({ error: result.error.message }, 401);
 		if (result.error.kind === "protected")
@@ -158,6 +167,19 @@ app.patch("/", requireAuth, zValidator("json", upsert_todo), async (c) => {
 		// through the same engine as `/done`; approval_channel is 403 here too.
 		if (result.error.kind === "approval_channel") {
 			return c.json({ error: result.error.message, task_id: result.error.task_id }, 403);
+		}
+		// devpad-inbox (task 1.4, AD-6) — mirrored task's title/description are
+		// github-owned; `force` does not override.
+		if (result.error.kind === "github_owned") {
+			return c.json(
+				{
+					error: "github_owned",
+					fields: result.error.fields,
+					url: result.error.url,
+					message: result.error.message,
+				},
+				409,
+			);
 		}
 		return c.json({ error: result.error.kind }, 500);
 	}
@@ -204,10 +226,12 @@ app.get("/ready", requireAuth, async (c) => {
 		cursor: query.cursor,
 	});
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
-	return c.json({
-		...result.value,
-		items: filter_to_scope(project_scope_of(c), result.value.items, (t) => t.project_id),
-	});
+
+	// devpad inbox (AD-19, task 1.7) — ownership rides every read.
+	const in_scope = filter_to_scope(project_scope_of(c), result.value.items, (t) => t.project_id);
+	const with_meta = await graph.attach_ownership(db, in_scope, app_slug_of(c.get("config")));
+	if (!with_meta.ok) return c.json({ error: with_meta.error.kind }, 500);
+	return c.json({ items: with_meta.value, next_cursor: result.value.next_cursor });
 });
 
 app.get("/:id/tree", requireAuth, async (c) => {
@@ -237,12 +261,18 @@ app.get("/:id/tree", requireAuth, async (c) => {
 	const rollups_result = await graph.rollups_for(db, all_ids);
 	if (!rollups_result.ok) return c.json({ error: rollups_result.error.kind }, 500);
 
-	const edge_summary_result = await graph.edge_summary_for(db, all_ids);
+	const edge_summary_result = await graph.edge_summary_for(db, all_ids, auth_user.id);
 	if (!edge_summary_result.ok) return c.json({ error: edge_summary_result.error.kind }, 500);
 
+	// devpad inbox (AD-19, task 1.7) — ownership rides every read (root +
+	// descendants in ONE batched read; [0] is the root, the rest the subtree).
+	const with_meta = await graph.attach_ownership(db, [root, ...result.value], app_slug_of(c.get("config")));
+	if (!with_meta.ok) return c.json({ error: with_meta.error.kind }, 500);
+	const [root_meta] = with_meta.value;
+
 	return c.json({
-		task: root,
-		descendants: result.value,
+		task: root_meta,
+		descendants: with_meta.value.slice(1),
 		rollups: rollups_result.value,
 		edge_summary: edge_summary_result.value,
 	});
@@ -296,7 +326,11 @@ app.get("/:id/near", requireAuth, async (c) => {
 	);
 	if (!rollups_result.ok) return c.json({ error: rollups_result.error.kind }, 500);
 
-	return c.json({ ...result.value, tasks: tasks_in_scope, links: links_in_scope, rollups: rollups_result.value });
+	// devpad inbox (AD-19, task 1.7) — ownership rides every read.
+	const with_meta = await graph.attach_ownership(db, tasks_in_scope, app_slug_of(c.get("config")));
+	if (!with_meta.ok) return c.json({ error: with_meta.error.kind }, 500);
+
+	return c.json({ ...result.value, tasks: with_meta.value, links: links_in_scope, rollups: rollups_result.value });
 });
 
 app.post("/:id/claim", requireAuth, zValidator("json", claim_request), async (c) => {
@@ -484,6 +518,21 @@ app.post("/apply", requireAuth, zValidator("json", apply_request), async (c) => 
 			// batch is a 403 (human-only), not a generic 409 op conflict.
 			if (result.error.error.kind === "approval_channel") {
 				return c.json({ error: result.error.error.message, task_id: result.error.error.task_id }, 403);
+			}
+			// devpad-inbox (task 1.4, AD-6) — a github-owned field write failing
+			// inside a batch surfaces the full 409 shape, not a generic op
+			// conflict.
+			if (result.error.error.kind === "github_owned") {
+				return c.json(
+					{
+						error: "github_owned",
+						fields: result.error.error.fields,
+						url: result.error.error.url,
+						message: result.error.error.message,
+						op_index: result.error.op_index,
+					},
+					409,
+				);
 			}
 			return c.json(
 				{ error: result.error.error.kind, op_index: result.error.op_index, details: result.error.error },

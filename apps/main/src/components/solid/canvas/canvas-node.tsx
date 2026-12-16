@@ -1,5 +1,5 @@
 import { DUE_STATE, due_state_of, StatusBadge, TASK_PROGRESS } from "@devpad/core/ui";
-import type { SdlcStage, Task } from "@devpad/schema";
+import type { TaskIssueRead, Task, SdlcStage, UpstreamBlocker } from "@devpad/schema";
 import { Badge, MiniChart, ProgressRing } from "@f0rbit/ui";
 import Bot from "lucide-solid/icons/bot";
 import FileText from "lucide-solid/icons/file-text";
@@ -11,9 +11,15 @@ import Target from "lucide-solid/icons/target";
 import Watch from "lucide-solid/icons/watch";
 import Zap from "lucide-solid/icons/zap";
 import { Show } from "solid-js";
+import GithubIcon from "@/components/solid/github-icon";
+import { ClineLink, IssueChip, IssueGlyphIcon, UpstreamChip } from "@/components/solid/issue-chip";
+import { issue_state_text, short_ref, upstream_view } from "@/utils/github-issue";
 import type { CameraLevel } from "./camera";
 import { type ClipShape, FOLD_KINDS, node_size_for } from "./layout";
 import type { NodeProjection } from "./projections";
+
+/** The released-mode upstream variant: its meta is just this label (it implies "closed", and the card has no room for the full line). */
+const AWAITING_RELEASE = "awaiting release";
 
 export type CanvasNodeProps = {
 	readonly task: Task;
@@ -38,6 +44,12 @@ export type CanvasNodeProps = {
 	readonly showPlacementCue: boolean;
 	/** Lazily fetched only for visible node/detail-LOD nodes (see `projections.ts`) — null until loaded, undefined if never requested. */
 	readonly projection: NodeProjection | null | undefined;
+	/** D1-B — the task's mirror binding (`project_graph_task.issue`); null when unmirrored. */
+	readonly issue: TaskIssueRead | null;
+	/** D4-B — this task's cross-project upstream blockers (`project_graph_response.upstream[task.id]`). */
+	readonly upstream: UpstreamBlocker[];
+	/** The project's mapped repo owner — shortens same-owner refs in the chips and clines (D1-B/D4-B). */
+	readonly repoOwner: string | null;
 	readonly onSelect: (id: string) => void;
 	readonly onPointerDownNode: (id: string, event: PointerEvent) => void;
 };
@@ -123,6 +135,14 @@ export default function CanvasNode(props: CanvasNodeProps) {
 		const stage = props.task.stage;
 		return stage ? `${props.task.kind} · ${STAGE_LABEL[stage]}` : props.task.kind;
 	};
+	// Mount-time clock — the upstream wait's day count is per session, not live-ticking.
+	const now = new Date();
+	const owner = () => props.repoOwner ?? null;
+	const issue = () => props.issue;
+	const upstream_views = () =>
+		props.upstream.map((b) => upstream_view(b, now, owner())).toSorted((a, b) => b.days - a.days);
+	const has_cline = () =>
+		!is_map() && props.level !== "neighborhood" && (issue() !== null || upstream_views().length > 0);
 
 	return (
 		<>
@@ -144,7 +164,10 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					left: `${String(props.x)}px`,
 					top: `${String(props.y)}px`,
 					width: `${String(size().width)}px`,
-					height: `${String(size().height)}px`,
+					// A card carrying a cline row grows past the fixed box (dagre's spacing has room);
+					// every other card keeps the exact reserved height.
+					height: has_cline() ? undefined : `${String(size().height)}px`,
+					"min-height": has_cline() ? `${String(size().height)}px` : undefined,
 					display: props.visible ? undefined : "none",
 				}}
 				tabIndex={0}
@@ -190,6 +213,10 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					<div class="canvas-node-body">
 						<div class="canvas-node-chips" data-testid="canvas-node-chips">
 							<StatusBadge kind="task" value={progress()} size="sm" data-testid="canvas-chip-status" />
+							<Show when={issue()}>{(i) => <IssueChip issue={i()} text={`#${String(i().number)}`} />}</Show>
+							<Show when={upstream_views().length > 0}>
+								<UpstreamChip blockers={props.upstream} now={now} contextOwner={owner()} />
+							</Show>
 							<EdgeChip blocked={props.blocked} ready={props.ready} waiting={props.projection?.waiting ?? false} />
 							<span class="canvas-node-icons">
 								<Show when={props.projection?.docsStatus}>
@@ -211,6 +238,47 @@ export default function CanvasNode(props: CanvasNodeProps) {
 								</Show>
 							</span>
 						</div>
+						<Show when={issue()}>
+							{(i) => (
+								<div
+									class="canvas-cline"
+									data-testid="canvas-issue-line"
+									title={`${i().repo}#${String(i().number)} · ${issue_state_text(i())} · ${String(i().comments)} comments`}
+								>
+									<span class="canvas-cline-glyph" title="github issue">
+										<GithubIcon size={12} aria-hidden="true" />
+									</span>
+									<span class="canvas-cline-ref">
+										<span class="canvas-cline-mono">{short_ref(i().repo, i().number, owner())}</span>
+									</span>
+									<span class="canvas-cline-meta">
+										{` · ${issue_state_text(i())} · ${String(i().comments)} comments`}
+									</span>
+									<ClineLink href={i().url} label={`open ${i().repo}#${String(i().number)} on github`} />
+								</div>
+							)}
+						</Show>
+						<Show when={upstream_views()[0]}>
+							{(view) => (
+								<div
+									class="canvas-cline"
+									data-testid="canvas-upstream-line"
+									title={`waiting on ${view().full_ref} · ${view().state_text}${view().label ? ` · ${view().label}` : ""}`}
+								>
+									<IssueGlyphIcon glyph={view().glyph} />
+									<span class="canvas-cline-ref">
+										{view().label === AWAITING_RELEASE ? "" : "waiting on "}
+										<span class="canvas-cline-mono">{view().ref}</span>
+									</span>
+									<span class="canvas-cline-meta">
+										{view().label === AWAITING_RELEASE
+											? ` · ${AWAITING_RELEASE}`
+											: ` · ${view().state_text}${view().label ? ` · ${view().label}` : ""}`}
+									</span>
+									<ClineLink href={view().url} label={`open ${view().full_ref} on github`} />
+								</div>
+							)}
+						</Show>
 					</div>
 				</Show>
 			</article>

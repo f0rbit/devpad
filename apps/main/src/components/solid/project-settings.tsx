@@ -5,6 +5,7 @@ import { Banner, Button, Fieldset, FormField, Input, Select } from "@f0rbit/ui";
 import { createSignal, For, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import { create_scanning, ScanningFieldset, type ScanningProps } from "@/components/solid/config-editor";
+import GithubRepoPicker, { type GithubSettingsData } from "@/components/solid/github-repo-picker";
 import { log } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
 
@@ -48,6 +49,8 @@ export type ProjectSettingsProps = {
 	owner_id: string | null;
 	/** Scanner settings; edit mode only. */
 	scanning?: ScanningProps;
+	/** Edit mode: the github app data behind the repo picker; `null`/absent falls back to the free-text URL input. */
+	github?: GithubSettingsData | null;
 };
 
 export default function ProjectSettings(props: ProjectSettingsProps) {
@@ -66,6 +69,7 @@ function ProjectSettingsContent({
 	scanning: scanning_props,
 	repos = [],
 	import_state,
+	github = null,
 }: ProjectSettingsProps) {
 	const mode = project ? "edit" : "create";
 	const [fields, setFields] = createStore({
@@ -78,6 +82,7 @@ function ProjectSettingsContent({
 		link_text: project?.link_text ?? "",
 		link_url: project?.link_url ?? "",
 		repo_url: project?.repo_url ?? "",
+		repo_id: project?.repo_id ?? null,
 	});
 	const [imported, setImported] = createSignal<ImportRepo | null>(null);
 	const [importer, setImporter] = createSignal("");
@@ -106,7 +111,7 @@ function ProjectSettingsContent({
 		link_text: text(fields.link_text),
 		link_url: text(fields.link_url),
 		repo_url: text(fields.repo_url),
-		repo_id: imported()?.id ?? project?.repo_id ?? null,
+		repo_id: fields.repo_id,
 		visibility: fields.visibility,
 		owner_id: owner_id ?? undefined,
 		deleted: false,
@@ -213,14 +218,19 @@ function ProjectSettingsContent({
 			description: repo.description ?? "",
 			visibility: repo.private ? "PRIVATE" : "PUBLIC",
 			repo_url: repo.html_url ?? "",
+			repo_id: repo.id,
 		});
 	};
 
 	const clear_import = () => {
 		setImporter("");
 		setImported(null);
-		setFields({ project_id: "", name: "", description: "", repo_url: "" });
+		setFields({ project_id: "", name: "", description: "", repo_url: "", repo_id: null });
 	};
+
+	/** The github repo picker replaces the free-text URL input in edit mode, when the app has installations. */
+	const repo_picker_data = (): GithubSettingsData | null =>
+		mode === "edit" && github !== null && github.installations.length > 0 ? github : null;
 
 	const save_label = mode === "create" ? "create project" : "save";
 
@@ -324,17 +334,47 @@ function ProjectSettingsContent({
 							}}
 						/>
 					</FormField>
-					<FormField label="github url" id="github_url">
-						<Input
-							id="github_url"
-							type="url"
-							disabled={imported() !== null}
-							placeholder="https://github.com/owner/repo"
-							value={fields.repo_url}
-							onInput={(e) => {
-								setFields("repo_url", e.currentTarget.value);
-							}}
-						/>
+					<FormField label={repo_picker_data() ? "github repo" : "github url"} id="github_url" class="form-grid-wide">
+						<Show
+							when={repo_picker_data()}
+							keyed
+							fallback={
+								<>
+									<Input
+										id="github_url"
+										type="url"
+										disabled={imported() !== null}
+										placeholder="https://github.com/owner/repo"
+										value={fields.repo_url}
+										onInput={(e) => {
+											setFields("repo_url", e.currentTarget.value);
+										}}
+									/>
+									<Show when={mode === "edit"}>
+										<p class="text-xs text-faint github-fallback-note">
+											no github app installations yet —{" "}
+											<a class="github-inline-link" href="/account">
+												connect github on your account
+											</a>{" "}
+											to pick a repo here.
+										</p>
+									</Show>
+								</>
+							}
+						>
+							{(data) => (
+								<GithubRepoPicker
+									id="github_url"
+									data={data}
+									project_id={project?.id ?? null}
+									current_repo_url={project?.repo_url ?? null}
+									value={fields.repo_url}
+									on_pick={(repo) => {
+										setFields({ repo_url: `https://github.com/${repo.repo}`, repo_id: repo.repo_id });
+									}}
+								/>
+							)}
+						</Show>
 					</FormField>
 					<FormField label="icon url" id="icon_url">
 						<Input

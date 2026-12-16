@@ -1,4 +1,4 @@
-import type { Task, TaskLink } from "@devpad/schema";
+import type { TaskLink, TaskRead, UpstreamBlocker } from "@devpad/schema";
 import { task, task_link } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
@@ -6,7 +6,9 @@ import { and, eq } from "drizzle-orm";
 import { batchedQuery } from "../batch.js";
 import { errors, type ServiceError } from "../errors.js";
 import { getProjectById } from "../projects.js";
+import { attach_ownership } from "./task-issues.js";
 import { type RollupCounts, rollups_for } from "./rollup.js";
+import { upstream_blockers_for } from "./edge-summary.js";
 
 /**
  * Whole-project graph read (v2.5, canvas home task P2.2). The canvas draws
@@ -31,9 +33,11 @@ export type ProjectGraphCappedError = {
 export type ProjectGraphError = ServiceError | ProjectGraphCappedError;
 
 export type ProjectGraph = {
-	tasks: Task[];
+	tasks: TaskRead[];
 	links: TaskLink[];
 	rollups: Record<string, RollupCounts>;
+	/** devpad inbox (task 1.8, AD-19) — cross-project upstream blockers, keyed by the blocked task id. */
+	upstream: Partial<Record<string, UpstreamBlocker[]>>;
 };
 
 /**
@@ -49,9 +53,9 @@ export type ProjectGraph = {
  */
 export async function project_graph(
 	db: Database,
-	input: { project_id: string; owner_id: string },
+	input: { project_id: string; owner_id: string; app_slug?: string | null },
 ): Promise<Result<ProjectGraph, ProjectGraphError>> {
-	const { project_id, owner_id } = input;
+	const { project_id, owner_id, app_slug = null } = input;
 
 	const project_result = await getProjectById(db, project_id);
 	if (!project_result.ok) return project_result;
@@ -93,5 +97,15 @@ export async function project_graph(
 	const rollups_result = await rollups_for(db, task_ids);
 	if (!rollups_result.ok) return rollups_result;
 
-	return ok({ tasks: task_rows, links, rollups: rollups_result.value });
+	// devpad inbox (AD-19, task 1.7) — the canvas draws ownership on every
+	// node: the mirror binding + lock ride the SAME read, via the batched
+	// `issues_for` reader (one chunked IN query, never N+1).
+	const tasks_result = await attach_ownership(db, task_rows, app_slug);
+	if (!tasks_result.ok) return tasks_result;
+
+	// devpad inbox (task 1.8, AD-19) — cross-project upstream blockers keyed
+	// by the blocked task id, scoped to the caller's own source tasks.
+	const upstream = await upstream_blockers_for(db, task_ids, owner_id);
+
+	return ok({ tasks: tasks_result.value, links, rollups: rollups_result.value, upstream });
 }

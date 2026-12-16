@@ -58,6 +58,29 @@ import {
 	type PipelinesDashboardWire,
 } from "@devpad/schema/pipelines";
 import {
+	file_upstream_response,
+	inbox_digest_wire,
+	inbox_dismissed_wire,
+	inbox_list_wire,
+	type FileUpstreamRequestInput,
+	type FileUpstreamResponse,
+	type InboxDigestWire,
+	type InboxDismissedWire,
+	type InboxListWire,
+} from "@devpad/schema/inbox";
+import {
+	github_app_connect_wire,
+	github_disconnect_wire,
+	github_installation_list_wire,
+	github_repo_sync_list_wire,
+	github_sync_report_wire,
+	type GithubAppConnect,
+	type GithubDisconnect,
+	type GithubInstallationSummary,
+	type GithubRepoSyncRow,
+	type GithubSyncReport,
+} from "@devpad/schema/github";
+import {
 	type PulseErrorsResult,
 	PulseErrorsResultSchema,
 	type PulseEventsPage,
@@ -98,6 +121,7 @@ import type {
 	TagWithTypedColor,
 	Task,
 	TaskLink,
+	TaskRead,
 	TaskWithDetails,
 	TodoUpdate,
 	UpsertProject,
@@ -124,7 +148,9 @@ import type {
 	ReviewItem,
 	ThreadMarker,
 	UpsertHook,
+	UpstreamBlocker,
 } from "@devpad/schema/validation";
+import { project_graph_response } from "@devpad/schema/validation";
 
 /** Wire shape returned by every hooks route — `secret_encrypted` never round-trips (see `packages/core/src/services/hooks/registry.ts`'s `PublicHook`). */
 export type PublicHook = Omit<Hook, "action" | "trigger"> & { trigger: HookTrigger; action: HookActionPublic };
@@ -184,18 +210,25 @@ type FoldDiff =
 type FoldVerifyReport = { milestone_count: number; goal_count: number; diffs: FoldDiff[]; clean: boolean };
 type ReconcileCssReport = { scanned: number; reconciled: string[] };
 
-type ReadyResponse = { items: Task[]; next_cursor: string | null };
+type ReadyResponse = { items: TaskRead[]; next_cursor: string | null };
 /** `rollups` is keyed by task id — see `packages/core/src/services/graph/rollup.ts`'s `RollupCounts`; a childless task is simply absent. */
 export type RollupCounts = { direct_done: number; direct_total: number; subtree_done: number; subtree_total: number };
 /** Keyed by task id — see `packages/core/src/services/graph/edge-summary.ts`'s `EdgeSummary`; single source of truth for the outline's row-level ⛓/ready/⚡/stale chips. */
-export type EdgeSummary = { blocked_count: number; ready: boolean; hook: boolean; stale: boolean };
+export type EdgeSummary = {
+	blocked_count: number;
+	ready: boolean;
+	hook: boolean;
+	stale: boolean;
+	/** devpad inbox (task 1.8, AD-19) — cross-project upstream blockers (see `UpstreamBlocker`). */
+	upstream: UpstreamBlocker[];
+};
 type TreeResponse = {
-	task: Task;
-	descendants: Task[];
+	task: TaskRead;
+	descendants: TaskRead[];
 	rollups: Partial<Record<string, RollupCounts>>;
 	edge_summary: Partial<Record<string, EdgeSummary>>;
 };
-type NearResponse = { links: TaskLink[]; tasks: Task[]; rollups: Partial<Record<string, RollupCounts>> };
+type NearResponse = { links: TaskLink[]; tasks: TaskRead[]; rollups: Partial<Record<string, RollupCounts>> };
 /** v2.4 (B2 critic carry-over) — the milestone lens's one batched read; see `packages/core/src/services/milestones.ts`'s `MilestoneLens`. */
 export type MilestoneLensRow = {
 	milestone: Milestone;
@@ -311,6 +344,8 @@ export class ApiClient {
 			milestones: new HttpClient({ ...clientOptions, category: "milestones" }),
 			goals: new HttpClient({ ...clientOptions, category: "goals" }),
 			github: new HttpClient({ ...clientOptions, category: "github" }),
+			inbox: new HttpClient({ ...clientOptions, category: "inbox" }),
+			issues: new HttpClient({ ...clientOptions, category: "issues" }),
 			tags: new HttpClient({ ...clientOptions, category: "tags" }),
 			blog: new HttpClient({ ...clientOptions, category: "blog" }),
 			media: new HttpClient({ ...clientOptions, category: "media" }),
@@ -566,9 +601,14 @@ export class ApiClient {
 		 * Whole-project graph read (v2.5, canvas home task P2.2) — every task
 		 * in the project (fold kinds included), every in-project task_link,
 		 * and batched rollups. Backs the canvas' spatial view of the project.
+		 * devpad inbox (AD-19, task 1.7) — Zod-parsed: every task carries
+		 * `issue` + `locked_fields` (`project_graph_task`), mirroring the
+		 * route's own server-side validation of the same schema.
 		 */
 		graph: (project_id: string): Promise<ApiResult<ProjectGraphResponse>> =>
-			wrap(() => this.clients.projects.get<ProjectGraphResponse>(`/projects/${project_id}/graph`)),
+			wrap(async () =>
+				project_graph_response.parse(await this.clients.projects.get<unknown>(`/projects/${project_id}/graph`)),
+			),
 
 		/**
 		 * Canvas view-state (v2.5, task P3.1) — pinned node positions.
@@ -1113,6 +1153,115 @@ export class ApiClient {
 		 */
 		branches: (owner: string, repo: string): Promise<ApiResult<GithubBranch[]>> =>
 			wrap(() => this.clients.github.get<GithubBranch[]>(`/repos/${owner}/${repo}/branches`)),
+
+		/**
+		 * devpad-inbox (task 1.5) — the GitHub App connect URL for the signed-in
+		 * BROWSER user. `install_url` carries the signed state; the response
+		 * sets the nonce cookie that the claim callback verifies. Needs a
+		 * browser session (cookie auth) — an API key is rejected with 401
+		 * `session_required` because connect proves a human identity.
+		 */
+		app: (): Promise<ApiResult<GithubAppConnect>> =>
+			wrap(async () => github_app_connect_wire.parse(await this.clients.github.get<unknown>("/github/app"))),
+
+		installations: {
+			/**
+			 * The caller's claimed GitHub App installations with their
+			 * repo/mapped/unmapped counts (AD-19).
+			 */
+			list: (): Promise<ApiResult<GithubInstallationSummary[]>> =>
+				wrap(async () =>
+					github_installation_list_wire.parse(await this.clients.github.get<unknown>("/github/installations")),
+				),
+
+			/**
+			 * One installation's repos with their mapped project and open-issue
+			 * count. Foreign or unknown ids are an indistinguishable 404.
+			 */
+			repos: (installation_id: number): Promise<ApiResult<GithubRepoSyncRow[]>> =>
+				wrap(async () =>
+					github_repo_sync_list_wire.parse(
+						await this.clients.github.get<unknown>(`/github/installations/${String(installation_id)}/repos`),
+					),
+				),
+
+			/**
+			 * Devpad-side disconnect: unclaims the installation and detaches its
+			 * mirrors. The real uninstall happens on GitHub — `uninstall_url`
+			 * says where. Foreign or unknown ids are an indistinguishable 404.
+			 */
+			disconnect: (installation_id: number): Promise<ApiResult<GithubDisconnect>> =>
+				wrap(async () =>
+					github_disconnect_wire.parse(
+						await this.clients.github.delete<unknown>(`/github/installations/${String(installation_id)}`),
+					),
+				),
+		},
+
+		/**
+		 * Force an immediate reconcile of one repo (AD-9's manual trigger).
+		 */
+		sync: (repo_id: number): Promise<ApiResult<GithubSyncReport>> =>
+			wrap(async () =>
+				github_sync_report_wire.parse(
+					await this.clients.github.post<unknown>(`/github/repos/${String(repo_id)}/sync`, { body: {} }),
+				),
+			),
+	};
+
+	/**
+	 * Issues namespace — devpad-inbox (task 2.5, AD-14) upstream filing.
+	 */
+	public readonly issues = {
+		/**
+		 * File an upstream issue through the caller's installed GitHub App
+		 * (`POST /v1/issues/file-upstream`), mirror it into devpad and block
+		 * the consumer. The response is the wire union — `filed`, `attached`,
+		 * `filed_unlinked` and `duplicates` (a 200 answer, not an error) are
+		 * all Zod-parsed with `file_upstream_response`. The typed
+		 * `repo_not_installed` 404 carries `{ repo, install_url }` in
+		 * `error.details` (`file_upstream_error_wire`), which the CLI's
+		 * exit-3 path parses.
+		 */
+		fileUpstream: (input: FileUpstreamRequestInput): Promise<ApiResult<FileUpstreamResponse>> =>
+			wrap(async () =>
+				file_upstream_response.parse(await this.clients.issues.post<unknown>("/issues/file-upstream", { body: input })),
+			),
+	};
+
+	/**
+	 * Inbox namespace — devpad-inbox (task 3.1, AD-11). Every response is
+	 * Zod-parsed with the `@devpad/schema/inbox` wire schemas, so a
+	 * contract-violating body is an ApiResult error, never a typed lie.
+	 */
+	public readonly inbox = {
+		/**
+		 * One page of the caller's inbox. Pass the previous `cursor` for a
+		 * delta; omit it (or pass null) for the full current set — the answer
+		 * says which one happened via `reset`. Store `cursor` either way.
+		 */
+		list: (cursor?: number | null): Promise<ApiResult<InboxListWire>> =>
+			wrap(async () => {
+				if (cursor === null || cursor === undefined) {
+					return inbox_list_wire.parse(await this.clients.inbox.get<unknown>("/inbox"));
+				}
+				return inbox_list_wire.parse(
+					await this.clients.inbox.get<unknown>("/inbox", { query: { cursor: String(cursor) } }),
+				);
+			}),
+
+		/**
+		 * Dismiss an item by its stable key. Idempotent — the server upserts
+		 * and always answers `{ ok: true, key }`.
+		 */
+		dismiss: (key: string): Promise<ApiResult<InboxDismissedWire>> =>
+			wrap(async () =>
+				inbox_dismissed_wire.parse(await this.clients.inbox.post<unknown>("/inbox/dismiss", { body: { key } })),
+			),
+
+		/** The digest groups: unblocked, needs_you, unreleased, stale, unmapped_repos. */
+		digest: (): Promise<ApiResult<InboxDigestWire>> =>
+			wrap(async () => inbox_digest_wire.parse(await this.clients.inbox.get<unknown>("/inbox/digest"))),
 	};
 
 	public readonly blog = {

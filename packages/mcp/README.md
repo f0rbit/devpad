@@ -96,7 +96,7 @@ The MCP server exposes 46 tools for managing your devpad data:
 
 ### GitHub Integration
 
-- `devpad_github_repos` - List linked GitHub repositories
+- `devpad_github_repos` - List the repos of your connected GitHub App installations, with each repo's linked project and open-issue count (`unmapped` filters to unlinked repos)
 - `devpad_github_branches` - List branches for a repository
 
 ## Example Prompts

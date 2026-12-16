@@ -10,7 +10,6 @@ import {
 	api_key_row,
 	created_key_row,
 	github_branch_row,
-	github_repo_row,
 	goal_row,
 	history_row,
 	is_record,
@@ -130,7 +129,6 @@ describe("print_table", () => {
 			[{ id: "ms_1", name: "v2.5", project_id: "proj_1", target_version: "2.5.0" }, milestone_row],
 			[{ id: "goal_1", name: "ship it", milestone_id: "ms_1", target_time: "2026-12-31" }, goal_row],
 			[{ id: "tag_1", title: "bug", color: "red" }, tag_row],
-			[{ name: "devpad", full_name: "f0rbit/devpad", private: true, default_branch: "main" }, github_repo_row],
 			[{ name: "main", commit: { sha: "572d9320" } }, github_branch_row],
 			[{ id: "apikey_1", name: "ci", scope: "all", project_id: null, enabled: 1, last_used_at: null }, api_key_row],
 			[

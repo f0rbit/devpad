@@ -79,6 +79,19 @@ const preview_with_token = {
 	PIPELINES_TOKEN: "pipelines-token-value",
 };
 
+const github_app_env = {
+	GITHUB_APP_ID: "9912",
+	GITHUB_APP_SLUG: "devpad-app",
+	GITHUB_APP_CLIENT_ID: "app-client-id-value",
+	GITHUB_APP_PRIVATE_KEY: "-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----",
+	GITHUB_APP_WEBHOOK_SECRET: "app-webhook-secret-value",
+	GITHUB_APP_CLIENT_SECRET: "app-client-secret-value",
+};
+
+const production_env_with_app = { ...production_env, ...github_app_env };
+const { GITHUB_APP_PRIVATE_KEY: _omitted_key, ...production_app_partial } = production_env_with_app;
+const preview_with_app = { ...preview_env, ...github_app_env };
+
 // The `{}` binding fakes above aren't structurally assignable to the real
 // D1Database/R2Bucket/Queue interfaces -- the sanctioned test fixture cast.
 const fetch_health = (env: Record<string, unknown>) => worker.fetch(health_request(), env as Bindings, noop_ctx);
@@ -121,6 +134,30 @@ describe("validate_env", () => {
 	it("dev/test environments are permissive", () => {
 		expect(validate_env({ ENVIRONMENT: "test" })).toEqual({ ok: true, missing: [] });
 		expect(validate_env({})).toEqual({ ok: true, missing: [] });
+	});
+
+	// devpad-inbox (task 1.2, AD-2/AD-21) — the GitHub App credential set.
+	it("a full GITHUB_APP_* set passes in production", () => {
+		const check = validate_env(production_env_with_app);
+		expect(check.ok).toBe(true);
+		expect(check.missing).toEqual([]);
+	});
+
+	it("a partial GITHUB_APP_* set fails in production, by name", () => {
+		const check = validate_env(production_app_partial);
+		expect(check.ok).toBe(false);
+		expect(check.missing).toContain("GITHUB_APP_PRIVATE_KEY");
+	});
+
+	it("production with NO GITHUB_APP_* field is ok (typed not_configured, not an error)", () => {
+		expect(validate_env(production_env).ok).toBe(true);
+	});
+
+	it("any GITHUB_APP_* field on preview fails (production App only)", () => {
+		const check = validate_env(preview_with_app);
+		expect(check.ok).toBe(false);
+		expect(check.missing).toContain("GITHUB_APP_ID");
+		expect(check.missing).toContain("GITHUB_APP_PRIVATE_KEY");
 	});
 });
 

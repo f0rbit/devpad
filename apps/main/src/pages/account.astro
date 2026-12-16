@@ -1,5 +1,6 @@
 ---
 import { getServerApiClient } from "@devpad/core/ui/api-client";
+import GithubConnect from "@/components/solid/github-connect";
 import ApiKeyManager from "@/components/solid/api-key-manager";
 import HistoryTimeline from "@/components/solid/history-timeline";
 import PageLayout from "@/layouts/PageLayout.astro";
@@ -13,12 +14,39 @@ if (!user) {
 
 const client = getServerApiClient(Astro.locals);
 
-const [keys_result, history_result] = await Promise.all([client.auth.keys.list(), client.user.history()]);
+const [keys_result, history_result, app_result, installations_result, projects_result] = await Promise.all([
+	client.auth.keys.list(),
+	client.user.history(),
+	// Degrades to the not-configured note — /account keeps working when github
+	// is unavailable. `configured` is display-only here: the connect button
+	// re-fetches `GET /github/app` in the browser first, because the nonce
+	// cookie it sets on this response can only round-trip from the browser.
+	client.github.app(),
+	client.github.installations.list(),
+	client.projects.list(),
+]);
 if (!keys_result.ok) return rethrow(keys_result.error);
 const keys = keys_result.value;
 
 if (!history_result.ok) return rethrow(history_result.error);
 const user_history = history_result.value;
+
+const github_callback = Astro.url.searchParams.has("github")
+	? { kind: "connected" as const, code: "connected" }
+	: Astro.url.searchParams.has("github_error")
+		? { kind: "error" as const, code: Astro.url.searchParams.get("github_error") ?? "" }
+		: null;
+
+// Hoisted out of the tag: an arrow function's `>` inside a component's
+// attributes defeats check-island-boundaries' tag scan.
+const slim_projects = projects_result.ok
+	? projects_result.value.map((project) => ({
+			id: project.id,
+			name: project.name,
+			project_id: project.project_id,
+			repo_id: project.repo_id,
+		}))
+	: null;
 ---
 
 <PageLayout title="account - devpad">
@@ -27,6 +55,13 @@ const user_history = history_result.value;
 			<h1>account</h1>
 			<a href="/api/auth/logout" class="btn btn-secondary btn-sm">sign out</a>
 		</div>
+		<GithubConnect
+			callback={github_callback}
+			configured={app_result.ok ? app_result.value.configured : false}
+			installations={installations_result.ok ? installations_result.value : null}
+			projects={slim_projects}
+			client:load
+		/>
 		<ApiKeyManager keys={keys} client:load />
 		<HistoryTimeline title="history" actions={user_history} view="account" client:load />
 	</main>

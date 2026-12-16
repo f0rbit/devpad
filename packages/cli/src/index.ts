@@ -7,10 +7,14 @@ import { register_admin_commands } from "./admin-commands";
 import { register_pipelines_commands } from "./commands/pipelines";
 import { action_projects_create } from "./commands/projects";
 import { register_graph_commands } from "./graph-commands";
+import { register_github_commands } from "./github-commands";
+import { inbox_deps, register_inbox_commands } from "./inbox/commands";
 import { register_interface_commands } from "./interface-commands";
+import { register_login_commands, resolve_api_key } from "./login";
 import { register_plans_commands } from "./plans-commands";
 import { register_reviews_commands } from "./reviews-commands";
 import { register_signoff_commands } from "./signoff-commands";
+import { register_upstream_commands } from "./upstream-commands";
 import { created_output_mode, print_created } from "./output";
 import { make_spinner as createSpinner } from "./printer";
 import {
@@ -24,7 +28,6 @@ import {
 	tag_row,
 	task_row,
 	type RowProjection,
-	github_repo_row,
 	github_branch_row,
 } from "./table";
 import { resolve_owner_id, task_status_to_progress } from "./task-progress";
@@ -32,20 +35,21 @@ import { parse_task_response } from "./task-response";
 import { type TaskUpdateOptions, build_task_update_input } from "./task-update";
 import { cli_version } from "./version";
 
-// Helper to get API client
+// Helper to get API client — key from the SecretStore (Keychain) first,
+// then the DEVPAD_API_KEY env fallback (task 3.2).
 function getApiClient(): ApiClient {
-	const apiKey = process.env.DEVPAD_API_KEY || Bun.env.DEVPAD_API_KEY;
-	const baseUrl = process.env.DEVPAD_BASE_URL || "https://devpad.tools/api/v1";
+	const base_url = process.env.DEVPAD_BASE_URL || "https://devpad.tools/api/v1";
+	const apiKey = resolve_api_key(base_url);
 
 	if (!apiKey) {
-		console.error(chalk.red("Error: DEVPAD_API_KEY environment variable is required"));
-		console.error(chalk.yellow("Get your API key from https://devpad.tools/account"));
+		console.error(chalk.red("Error: no devpad API key found"));
+		console.error(chalk.yellow("Run `devpad login`, or set the DEVPAD_API_KEY environment variable"));
 		process.exit(1);
 	}
 
 	return new ApiClient({
 		api_key: apiKey,
-		base_url: baseUrl,
+		base_url,
 	});
 }
 
@@ -555,25 +559,7 @@ tags
 // GitHub command group
 const github = program.command("github").description("GitHub integration");
 
-github
-	.command("repos")
-	.description("List GitHub repositories")
-	.option("-f, --format <format>", "Output format (json|table)", "json")
-	.action(async (options) => {
-		const spinner = createSpinner("Fetching GitHub repositories...").start();
-		try {
-			const tool = getTool("devpad_github_repos");
-			if (!tool) throw new Error("Tool not found");
-
-			const client = getApiClient();
-			const result = await tool.execute(client, {});
-			spinner.succeed("Repositories fetched");
-			await formatOutput(result, options.format, github_repo_row);
-		} catch (error) {
-			spinner.fail("Failed to fetch repositories");
-			handleError(error);
-		}
-	});
+register_github_commands(github, getApiClient);
 
 github
 	.command("branches <owner> <repo>")
@@ -729,6 +715,18 @@ register_interface_commands(program, getApiClient);
 
 // v2.4 reviews verb (task A4.6) — `reviews pending`.
 register_reviews_commands(program, getApiClient);
+
+// devpad-inbox (task 2.5, AD-14) — `upstream file`.
+register_upstream_commands(program, getApiClient);
+
+// devpad-inbox (task 3.2, AD-15) — `devpad login|logout` and the `inbox` group.
+register_login_commands(program);
+
+const inbox = program.command("inbox").description("Machine-side inbox: daemon, picker, digest");
+register_inbox_commands(
+	inbox,
+	inbox_deps(() => getApiClient()),
+);
 
 // Pipelines subcommand group — `init` is fully local (no API key);
 // `artifacts upload` runs locally against the corpus backend;

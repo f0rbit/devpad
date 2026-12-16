@@ -13,7 +13,12 @@ import {
 	Input,
 	Section,
 } from "@f0rbit/ui";
-import { Check, Copy, Eye, Pencil, Plus, Trash2 } from "lucide-solid";
+import Check from "lucide-solid/icons/check";
+import Copy from "lucide-solid/icons/copy";
+import Eye from "lucide-solid/icons/eye";
+import Pencil from "lucide-solid/icons/pencil";
+import Plus from "lucide-solid/icons/plus";
+import Trash2 from "lucide-solid/icons/trash-2";
 import { createResource, createSignal, For, Show } from "solid-js";
 import { isServer } from "solid-js/web";
 import { run_task } from "@/lib/run-task";

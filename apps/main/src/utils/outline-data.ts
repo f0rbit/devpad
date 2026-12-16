@@ -1,4 +1,4 @@
-import type { ApiClient, EdgeSummary, RollupCounts } from "@devpad/api";
+import type { ApiClient, EdgeSummary, RollupCounts, TaskRead } from "@devpad/api";
 import type { Task } from "@devpad/schema";
 
 /**
@@ -12,11 +12,11 @@ export const OUTLINE_DEPTH = 6;
 
 export type OutlineData = {
 	/** null at the project root (no single task represents "the whole project"). */
-	zoomTask: Task | null;
-	/** Immediate-parent-first chain above `zoomTask`; empty at the project root. */
+	zoomTask: TaskRead | null;
+	/** Immediate-parent-first chain above `zoomTask`; empty at the project root. Plain rows — the ancestors read isn't one of AD-19's enriched reads. */
 	ancestors: Task[];
 	/** Flat pool of every visible node below the zoom point (or every root's subtree, unzoomed). */
-	nodes: Task[];
+	nodes: TaskRead[];
 	rollups: Partial<Record<string, RollupCounts>>;
 	edgeSummary: Partial<Record<string, EdgeSummary>>;
 };
@@ -59,7 +59,7 @@ async function load_root(client: ApiClient, project_id: string): Promise<Outline
 	if (root_ids.length === 0) return { zoomTask: null, ancestors: [], nodes: [], rollups: {}, edgeSummary: {} };
 
 	const trees = await Promise.all(root_ids.map((id) => client.tasks.tree(id, OUTLINE_DEPTH)));
-	const nodes: Task[] = [];
+	const nodes: TaskRead[] = [];
 	const rollups: Partial<Record<string, RollupCounts>> = {};
 	const edgeSummary: Partial<Record<string, EdgeSummary>> = {};
 	for (const result of trees) {

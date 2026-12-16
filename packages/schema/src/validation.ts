@@ -5,6 +5,7 @@ import {
 	COMPLETED_VIA_VALUES,
 	COMPLETION_POLICIES,
 	DOCUMENT_KINDS,
+	GITHUB_OWNED_TASK_FIELDS,
 	SDLC_STAGES,
 	SIGNOFF_CHECKPOINTS,
 	SIGNOFF_DECISIONS,
@@ -14,6 +15,8 @@ import {
 	task_link,
 	TASK_EVENT_ACTORS,
 	TASK_EVENT_KINDS,
+	TASK_ISSUE_COMPLETE_ON,
+	TASK_ISSUE_STATES,
 	TASK_KINDS,
 	TASK_LINK_KINDS,
 	THREAD_STATUSES,
@@ -110,7 +113,7 @@ export const upsert_todo = z.object({
 	// from client input.
 	parent_id: z.string().optional().nullable(),
 	rank: z.string().optional(),
-	kind: z.union([z.literal("task"), z.literal("phase"), z.literal("approval")]).optional(),
+	kind: z.union([z.literal("task"), z.literal("phase"), z.literal("approval"), z.literal("human")]).optional(),
 	completion_policy: z.union([z.literal("manual"), z.literal("auto_children")]).optional(),
 	force: z.boolean().optional().describe("Override protection on user-modified entities"),
 });
@@ -443,6 +446,24 @@ export type DashboardResponse = z.infer<typeof dashboard_response>;
 // v2.4 graph primitives — external refs, task_link, batch apply
 // ---------------------------------------------------------------------------
 
+export const task_link_kind = z.enum(TASK_LINK_KINDS);
+
+// devpad inbox — issue refs name ANY GitHub repo the caller has the App
+// installed on: the App is public and multi-tenant, so ownership is checked
+// at use time against the user's installations, never in the schema. The
+// regex still enforces GitHub's name shapes: owner `^[A-Za-z0-9-]{1,39}$`
+// (users + orgs, no underscores), repo name `^[A-Za-z0-9._-]{1,100}$`.
+export const github_repo = z
+	.string()
+	.regex(
+		/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/,
+		"must be <owner>/<name> — owner [A-Za-z0-9-]{1,39}, repo [A-Za-z0-9._-]{1,100}",
+	);
+export type GithubRepo = z.infer<typeof github_repo>;
+
+export const issue_ref = z.object({ type: z.literal("issue"), repo: github_repo, number: z.number().int().positive() });
+export type IssueRef = z.infer<typeof issue_ref>;
+
 export const external_ref = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("pr"), url: z.string().min(1) }),
 	z.object({ type: z.literal("commit"), sha: z.string().min(1) }),
@@ -450,9 +471,11 @@ export const external_ref = z.discriminatedUnion("type", [
 	z.object({ type: z.literal("doc"), doc_id: z.string().min(1) }),
 	z.object({ type: z.literal("metric"), name: z.string().min(1) }),
 	z.object({ type: z.literal("pipeline_run"), run_id: z.string().min(1) }),
+	// devpad inbox (AD-3) — the WIRE identity of a mirrored issue. The mirror
+	// binding itself lives on `task_issue`; this ref is only API/MCP input and
+	// the payload of `references` links to issues.
+	issue_ref,
 ]);
-
-export const task_link_kind = z.enum(TASK_LINK_KINDS);
 
 export const upsert_task_link = z.object({
 	id: z.string().optional().nullable(),
@@ -666,7 +689,7 @@ export type InterfaceDiffClass = (typeof INTERFACE_DIFF_CLASSES)[number];
 
 // Reviews-pending aggregate (task A4.6) — one typed shape across all four
 // human-attention sources, each carrying enough to deep-link + sort by age.
-export const REVIEW_ITEM_KINDS = ["signoff", "annotation", "pipeline_gate", "scan_diff"] as const;
+export const REVIEW_ITEM_KINDS = ["signoff", "annotation", "pipeline_gate", "scan_diff", "human_task"] as const;
 export type ReviewItemKind = (typeof REVIEW_ITEM_KINDS)[number];
 
 export const review_item = z.object({
@@ -676,6 +699,11 @@ export const review_item = z.object({
 	project_id: z.string().nullable(),
 	created_at: z.string(),
 	path: z.string(),
+	// devpad-inbox (AD-12) — only `human_task` items carry these; the other
+	// producers omit them.
+	instructions: z.string().nullable().optional(),
+	/** Titles of the alive, open consumer tasks this item's `blocks` edges point at. */
+	blocks: z.array(z.string()).optional(),
 });
 export type ReviewItem = z.infer<typeof review_item>;
 
@@ -757,7 +785,42 @@ export type ToggleHookEnabled = z.infer<typeof toggle_hook_enabled>;
 // `task_link` Drizzle tables (single source of truth: the DB schema, not a
 // hand-duplicated shape that could drift from it) rather than re-declaring
 // every column by hand like `upsert_task_link` does for its narrower input.
-export const project_graph_task = createSelectSchema(task);
+//
+// devpad inbox (AD-19, task 1.7) — every task row the graph read returns
+// ALSO carries the mirror binding (`issue`) and the GitHub-owned lock
+// (`locked_fields`); `issues_for` is the batched reader that fills them.
+
+/** `task_issue.labels` — GitHub label names, as reported by the App webhook. */
+export const issue_labels = z.array(z.string());
+export type IssueLabels = z.infer<typeof issue_labels>;
+
+export const task_issue_read = z.object({
+	repo: z.string().min(1),
+	number: z.number().int().positive(),
+	url: z.string().min(1),
+	state: z.enum(TASK_ISSUE_STATES),
+	state_reason: z.string().nullable(),
+	labels: issue_labels,
+	comments: z.number().int().nonnegative(),
+	author_login: z.string().nullable(),
+	// Server-decided (AD-16): `author_association` is OWNER/MEMBER/COLLABORATOR,
+	// or the author is the devpad App's own bot. Clients never recompute this.
+	trusted_author: z.boolean(),
+	complete_on: z.enum(TASK_ISSUE_COMPLETE_ON),
+	detached: z.boolean(),
+});
+export type TaskIssueRead = z.infer<typeof task_issue_read>;
+
+export const task_ownership_meta = z.object({
+	issue: task_issue_read.nullable(),
+	locked_fields: z.array(z.enum(GITHUB_OWNED_TASK_FIELDS)),
+});
+export type TaskOwnershipMeta = z.infer<typeof task_ownership_meta>;
+
+export const project_graph_task = createSelectSchema(task).extend({
+	issue: task_issue_read.nullable(),
+	locked_fields: z.array(z.enum(GITHUB_OWNED_TASK_FIELDS)),
+});
 export const project_graph_link = createSelectSchema(task_link);
 export const project_graph_rollup_counts = z.object({
 	direct_done: z.number().int(),
@@ -765,10 +828,29 @@ export const project_graph_rollup_counts = z.object({
 	subtree_done: z.number().int(),
 	subtree_total: z.number().int(),
 });
+
+// devpad inbox (task 1.8, AD-19) — the cross-project blockers a project's
+// tasks wait on: `blocks` edges whose SOURCE is a mirrored issue in another
+// project (D4's "ui#23 · awaiting release" chip). `linked_at` is the link's
+// `created_at` — the staleness basis, since the wire has no issue-updated
+// time. Same-project blockers stay ordinary in-project links.
+export const upstream_blocker = z.object({
+	task_id: z.string().min(1),
+	repo: z.string().min(1),
+	number: z.number().int().positive(),
+	url: z.string().min(1),
+	state: z.enum(TASK_ISSUE_STATES),
+	state_reason: z.string().nullable(),
+	complete_on: z.enum(TASK_ISSUE_COMPLETE_ON),
+	linked_at: z.string().min(1),
+});
+export type UpstreamBlocker = z.infer<typeof upstream_blocker>;
+
 export const project_graph_response = z.object({
 	tasks: z.array(project_graph_task),
 	links: z.array(project_graph_link),
 	rollups: z.record(z.string(), project_graph_rollup_counts),
+	upstream: z.record(z.string(), z.array(upstream_blocker)),
 });
 export type ProjectGraphResponse = z.infer<typeof project_graph_response>;
 
@@ -888,6 +970,10 @@ export const analysis_threshold_dsl = z.string();
 /** `pipeline_package.script_name_overrides` — stage → script-name map. */
 export const script_name_overrides = z.record(z.string(), z.string());
 export type ScriptNameOverrides = z.infer<typeof script_name_overrides>;
+
+/** `github_installation.permissions` — the installation's permission set (e.g. `{ issues: "write" }`), as reported by GitHub. */
+export const installation_permissions = z.record(z.string(), z.string());
+export type InstallationPermissions = z.infer<typeof installation_permissions>;
 
 export type ResolvedRollout = z.infer<typeof resolved_rollout>;
 export type ResolvedGates = z.infer<typeof resolved_gates>;

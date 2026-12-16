@@ -16,14 +16,18 @@
 import type { Locator, Page } from "playwright";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "../e2e/fixtures/canvas-staging";
 import { E2E_OUTLINE_PROJECT_ID, E2E_TASK_CHILD_1_DESCRIPTION, E2E_TASK_CHILD_2 } from "../e2e/fixtures/outline-ids";
+import { E2E_TASK_MIRROR_OPEN } from "../e2e/fixtures/github-issues-ids";
 import {
 	type AppName,
 	canvas_context_name,
 	IMPORT_REPO,
+	NO_APP_SESSION_COOKIE_VALUE,
 	NO_GITHUB_SESSION_COOKIE_VALUE,
+	NO_INSTALLATIONS_SESSION_COOKIE_VALUE,
 	PROJECT_HOME,
 	RUN_ROUTE,
 	SESSION_COOKIE_NAME,
+	UNCONFIGURED_ORIGIN,
 } from "../render/routes";
 
 export type StateTarget = {
@@ -119,6 +123,92 @@ const canvas_level = async (page: Page, level: keyof typeof CANVAS_LEVEL_LABEL):
 	await camera_settled(page, STATE_TIMEOUT_MS);
 };
 
+/** Resolves once the canvas world's CSS transform transition has finished — rects read mid-transition are stale. */
+const world_transition_done = (page: Page): Promise<unknown> =>
+	page.evaluate(() =>
+		Promise.all(
+			Array.from(document.querySelectorAll(".canvas-world")).flatMap((world) =>
+				world.getAnimations().map((animation) => animation.finished),
+			),
+		),
+	);
+
+/**
+ * The first node carrying `chip_selector` whose card sits FULLY inside the
+ * canvas viewport and clear of both HUD rows, with a click point — or null.
+ * The HUD rows are overlays inside the viewport, so a card can be inside the
+ * viewport rect yet painted under the breadcrumb/zoom HUD (the critic's
+ * clipped `canvas-*-node` shots).
+ */
+const framed_chip_node = (page: Page, chip_selector: string): Promise<{ id: string; x: number; y: number } | null> =>
+	page.evaluate((sel) => {
+		const viewport = document.querySelector('[data-testid="canvas-viewport"]')?.getBoundingClientRect();
+		if (viewport === undefined) return null;
+		const huds = Array.from(document.querySelectorAll("[data-canvas-hud]")).map((h) => h.getBoundingClientRect());
+		const clear_of_huds = (r: DOMRect): boolean =>
+			huds.every((h) => r.right <= h.left || r.left >= h.right || r.bottom <= h.top || r.top >= h.bottom);
+		const node = Array.from(document.querySelectorAll("[data-canvas-node]")).find((n) => {
+			const r = n.getBoundingClientRect();
+			if (r.width === 0 || r.height === 0) return false;
+			if (r.left < viewport.left || r.top < viewport.top || r.right > viewport.right || r.bottom > viewport.bottom)
+				return false;
+			if (!clear_of_huds(r)) return false;
+			return n.querySelector(sel) !== null;
+		});
+		if (node === undefined) return null;
+		const r = node.getBoundingClientRect();
+		return { id: node.getAttribute("data-task-id") ?? "", x: r.x + r.width / 2, y: r.y + 24 };
+	}, chip_selector);
+
+/**
+ * A canvas chip state that reaches its target: zoom to node LOD, pan until a
+ * node carrying the chip sits fully framed below the HUD, click it, and only
+ * resolve once that node is selected (`canvas-node-selected`).
+ */
+const canvas_chip_node =
+	(chip_selector: string, label: string) =>
+	async (page: Page): Promise<void> => {
+		await canvas_level(page, "node");
+		const viewport = page.getByTestId("canvas-viewport");
+		await world_transition_done(page);
+		let framed = await framed_chip_node(page, chip_selector);
+		for (let round = 0; round < 3 && framed === null; round++) {
+			// Pan the nearest chip-carrying node toward the viewport centre (48px per arrow press;
+			// ArrowUp moves the content down), then re-check that it sits clear of the HUD.
+			const offset = await page.evaluate((sel) => {
+				const bounds = document.querySelector('[data-testid="canvas-viewport"]')?.getBoundingClientRect();
+				if (bounds === undefined) return null;
+				const node = Array.from(document.querySelectorAll("[data-canvas-node]")).find(
+					(n) => n.getBoundingClientRect().width > 0 && n.querySelector(sel) !== null,
+				);
+				if (node === undefined) return null;
+				const r = node.getBoundingClientRect();
+				return {
+					dx: r.x + r.width / 2 - (bounds.x + bounds.width / 2),
+					dy: r.y + r.height / 2 - (bounds.y + bounds.height / 2),
+				};
+			}, chip_selector);
+			if (offset === null) break;
+			const vertical = Math.min(40, Math.ceil(Math.abs(offset.dy) / 48));
+			const horizontal = Math.min(40, Math.ceil(Math.abs(offset.dx) / 48));
+			for (let n = 0; n < vertical; n++) await viewport.press(offset.dy < 0 ? "ArrowUp" : "ArrowDown");
+			for (let n = 0; n < horizontal; n++) await viewport.press(offset.dx < 0 ? "ArrowLeft" : "ArrowRight");
+			await camera_settled(page, STATE_TIMEOUT_MS);
+			await world_transition_done(page);
+			framed = await framed_chip_node(page, chip_selector);
+		}
+		if (framed === null || framed.id === "")
+			throw new Error(`${label}: no node carrying ${chip_selector} sits fully in the viewport below the HUD`);
+		const point = framed;
+		const target_id = point.id;
+		await with_retry(
+			() => page.mouse.click(point.x, point.y),
+			(timeout) =>
+				visible(page.locator(`[data-canvas-node][data-task-id="${target_id}"].canvas-node-selected`), timeout),
+		);
+		await camera_settled(page, STATE_TIMEOUT_MS);
+	};
+
 /** Index (among `[data-canvas-node]`) of a rendered node whose card sits fully inside the canvas viewport. */
 const node_in_view = (page: Page): Promise<number> =>
 	page.evaluate(() => {
@@ -154,13 +244,16 @@ const canvas_detail_selected = async (page: Page): Promise<void> => {
 
 // ─── outline lenses ──────────────────────────────────────────────────
 
-const select_outline_row = async (page: Page): Promise<void> => {
-	const row = page.locator(`[data-task-id="${E2E_TASK_CHILD_2}"]`).first();
+/** Select an outline row (first `client:load` click retried once), leaving keyboard focus on the container. */
+const select_row = async (page: Page, task_id: string): Promise<void> => {
+	const row = page.locator(`[data-task-id="${task_id}"]`).first();
 	await with_retry(
 		() => row.click(),
-		(timeout) => visible(page.locator(`[data-task-id="${E2E_TASK_CHILD_2}"].outline-row-selected`), timeout),
+		(timeout) => visible(page.locator(`[data-task-id="${task_id}"].outline-row-selected`), timeout),
 	);
 };
+
+const select_outline_row = (page: Page): Promise<void> => select_row(page, E2E_TASK_CHILD_2);
 
 const open_lens = async (page: Page, key: "g" | "m", testid: string): Promise<void> => {
 	await select_outline_row(page);
@@ -182,6 +275,29 @@ const CANVAS_STAGING: StateTarget = {
 	app: "main",
 	template: PROJECT_HOME,
 	context: canvas_context_name(E2E_CANVAS_STAGING_PROJECT_ID),
+};
+
+// ─── devpad inbox (task 5.7) ─────────────────────────────────────────
+
+const INBOX_UP: StateTarget = { app: "main", template: PROJECT_HOME, context: "inbox · mirror" };
+const INBOX_UP_LIST: StateTarget = { ...INBOX_UP, variant: "?view=list" };
+const INBOX_CANVAS: StateTarget = { app: "main", template: PROJECT_HOME, context: "inbox · consumer" };
+const INBOX_CANVAS_LIST: StateTarget = { ...INBOX_CANVAS, variant: "?view=list" };
+const ACCOUNT: StateTarget = { app: "main", template: "/account" };
+const INBOX_SETTINGS: StateTarget = {
+	app: "main",
+	template: "/project/:project_id/settings",
+	context: "inbox · settings",
+};
+const INBOX_SETTINGS_PENDING: StateTarget = {
+	app: "main",
+	template: "/project/:project_id/settings",
+	context: "inbox · settings pending",
+};
+const INBOX_SETTINGS_UNLISTED: StateTarget = {
+	app: "main",
+	template: "/project/:project_id/settings",
+	context: "inbox · settings unlisted",
 };
 
 export const CENSUS_STATES: readonly CensusState[] = [
@@ -263,8 +379,10 @@ export const CENSUS_STATES: readonly CensusState[] = [
 	{
 		// A hydrated island's <textarea>/<select> ignore an SSR `value` attribute: the editor
 		// must still show child-1's stored description and selects after hydration.
+		// Pinned to the `todo` context: the locked-mirror editors have no `textarea#description`
+		// (AGENTS.md, UI lessons phase 5).
 		name: "editor-fields",
-		on: { app: "main", template: "/todo/:todo_id" },
+		on: { app: "main", template: "/todo/:todo_id", context: "todo" },
 		act: async (page) => {
 			await visible(page.getByTestId("task-editor"));
 			const fields: readonly (readonly [string, string])[] = [
@@ -308,6 +426,8 @@ export const CENSUS_STATES: readonly CensusState[] = [
 		on: { app: "main", template: "/todo" },
 		act: async (page) => {
 			await visible(page.getByTestId("waiting-card"));
+			// The github-inbox fixture's kind:"human" task rides the same aggregate (D5-A).
+			await visible(page.locator('[data-testid="waiting-card"][data-kind="human_task"]'));
 			await page.getByTestId("waiting-on-you").scrollIntoViewIfNeeded();
 		},
 	},
@@ -347,6 +467,190 @@ export const CENSUS_STATES: readonly CensusState[] = [
 				.addCookies([{ name: SESSION_COOKIE_NAME, value: NO_GITHUB_SESSION_COOKIE_VALUE, url: page.url() }]);
 			await page.reload();
 			await visible(page.getByTestId("github-connect"));
+		},
+	},
+	// ─── devpad inbox (task 5.7) ─────────────────────────────────────
+	{
+		// D1-B at node LOD: the short `#n` issue chip and the github cline on the
+		// mirrored node — framed below the HUD and selected, never clipped.
+		name: "canvas-issue-node",
+		on: INBOX_UP,
+		desktop_only: true,
+		act: canvas_chip_node('[data-testid="issue-chip"]', "canvas-issue-node"),
+	},
+	{
+		// D4-B at node LOD: the consumer node's "waiting on <ref> · state · Nd" cline,
+		// framed below the HUD and selected.
+		name: "canvas-upstream-node",
+		on: INBOX_CANVAS,
+		desktop_only: true,
+		act: canvas_chip_node('[data-testid="upstream-chip"]', "canvas-upstream-node"),
+	},
+	{
+		// D3: space on an IN_PROGRESS locked mirror raises the hint toast and never sends /done.
+		name: "mirror-done-hint",
+		on: INBOX_UP_LIST,
+		viewport: true,
+		act: async (page) => {
+			await select_row(page, E2E_TASK_MIRROR_OPEN);
+			await page.keyboard.press(" ");
+			await visible(page.getByTestId("mirror-done-hint"));
+			// The toast fades in over 200ms — shoot it settled (computed opacity 1),
+			// never mid-fade.
+			await page.waitForFunction(
+				() => {
+					const el = document.querySelector('[data-testid="mirror-done-hint"]');
+					return el !== null && Number(getComputedStyle(el).opacity) >= 0.99;
+				},
+				{ timeout: STATE_TIMEOUT_MS },
+			);
+		},
+	},
+	{
+		// D7 connected: the section header's "add account" (install_url needs the App configured).
+		name: "github-add-account",
+		on: ACCOUNT,
+		act: async (page) => {
+			await visible(page.getByTestId("github-section"));
+			await visible(page.getByTestId("github-add-account"));
+			await visible(page.locator('[data-testid="github-installation"][data-login="f0rbit"]'));
+			await visible(page.locator('[data-testid="github-installation"][data-login="f0rbit-labs"]'));
+		},
+	},
+	{
+		// D8: the user installation's unmapped groundwork/hackertui rows. The list
+		// auto-expands whenever a repo is unlinked (first-connect UX), so the
+		// toggle is only clicked when it starts collapsed.
+		name: "github-repos-expanded",
+		on: ACCOUNT,
+		act: async (page) => {
+			const toggle = page
+				.locator('[data-testid="github-installation"][data-login="f0rbit"]')
+				.getByTestId("github-repos-toggle");
+			const already_open = await page.getByTestId("github-repos-expanded").isVisible();
+			if (!already_open)
+				await with_retry(
+					() => toggle.click(),
+					(timeout) => visible(page.getByTestId("github-repos-expanded"), timeout),
+				);
+			await visible(page.locator('[data-testid="github-repo-row"][data-repo="f0rbit/groundwork"]'));
+			await visible(page.locator('[data-testid="github-repo-row"][data-repo="f0rbit/hackertui"]'));
+		},
+	},
+	{
+		// D7: the disconnect confirm, opened on the suspended org row. Cancel only —
+		// the census never disconnects (and each shot gets a fresh context anyway).
+		name: "github-disconnect-modal",
+		on: ACCOUNT,
+		viewport: true,
+		act: async (page) => {
+			const disconnect = page
+				.locator('[data-testid="github-installation"][data-login="f0rbit-labs"]')
+				.getByRole("button", { name: "disconnect" });
+			await with_retry(
+				() => disconnect.click(),
+				(timeout) => visible(page.getByTestId("github-disconnect-modal"), timeout),
+			);
+			await visible(page.getByRole("dialog").getByRole("button", { name: "cancel" }));
+		},
+	},
+	{
+		// The callback Banner, query-driven (the page strips the query via replaceState on mount,
+		// but the Banner stays rendered — its visibility is the state).
+		name: "github-connected-banner",
+		on: ACCOUNT,
+		query: { github: "connected" },
+		act: (page) => visible(page.locator('[data-testid="github-callback-banner"][data-code="connected"]')),
+	},
+	{
+		name: "github-error-not-org-admin",
+		on: ACCOUNT,
+		query: { github_error: "not_org_admin" },
+		act: (page) => visible(page.locator('[data-testid="github-callback-banner"][data-code="not_org_admin"]')),
+	},
+	{
+		name: "github-error-already-claimed",
+		on: ACCOUNT,
+		query: { github_error: "installation_already_claimed" },
+		act: (page) =>
+			visible(page.locator('[data-testid="github-callback-banner"][data-code="installation_already_claimed"]')),
+	},
+	{
+		name: "github-error-identity-mismatch",
+		on: ACCOUNT,
+		query: { github_error: "github_identity_mismatch" },
+		act: (page) =>
+			visible(page.locator('[data-testid="github-callback-banner"][data-code="github_identity_mismatch"]')),
+	},
+	{
+		// The zero-installation user's session (cookie swap, same pattern as `no-github`):
+		// App configured, no installations → the explainer plus the connect primary.
+		name: "github-not-connected",
+		on: ACCOUNT,
+		act: async (page) => {
+			await page
+				.context()
+				.addCookies([{ name: SESSION_COOKIE_NAME, value: NO_INSTALLATIONS_SESSION_COOKIE_VALUE, url: page.url() }]);
+			await page.reload();
+			await visible(page.getByTestId("github-not-connected"));
+			await visible(page.getByTestId("github-connect-button"));
+		},
+	},
+	{
+		// D8 settings: the picker with its live sync-state line ("synced 4m ago · 12 open issues
+		// mirrored" + sync now). A native <select> popup can't be screenshotted, so the state
+		// is named for what it shows: the picker fully rendered with its sync status.
+		name: "repo-picker-status",
+		on: INBOX_SETTINGS,
+		act: async (page) => {
+			await visible(page.getByTestId("repo-picker"));
+			await visible(page.getByTestId("repo-sync-status"));
+			await visible(page.getByTestId("repo-sync-now"));
+		},
+	},
+	{
+		// The picker of a linked repo that has never been reconciled: "first sync
+		// pending: open issues backfill within 5 minutes".
+		name: "repo-sync-pending",
+		on: INBOX_SETTINGS_PENDING,
+		act: async (page) => {
+			await visible(page.getByTestId("repo-picker"));
+			await visible(page.getByTestId("repo-sync-status").filter({ hasText: "first sync pending" }));
+		},
+	},
+	{
+		// The picker of a repo that is in NO github app installation: the warning
+		// banner ("isn't in your github app installation, so issues won't mirror").
+		name: "repo-not-in-app",
+		on: INBOX_SETTINGS_UNLISTED,
+		act: async (page) => {
+			await visible(page.getByTestId("repo-picker"));
+			await visible(page.getByTestId("repo-sync-status").filter({ hasText: "isn't in your github app" }));
+		},
+	},
+	{
+		// The not-configured environment: the same /account page on a second boot
+		// WITHOUT the GitHub App config — the explainer note, no connect flow.
+		name: "github-not-configured",
+		on: ACCOUNT,
+		act: async (page) => {
+			await page
+				.context()
+				.addCookies([
+					{ name: SESSION_COOKIE_NAME, value: NO_APP_SESSION_COOKIE_VALUE, url: UNCONFIGURED_ORIGIN.value },
+				]);
+			await page.goto(`${UNCONFIGURED_ORIGIN.value}/account`);
+			await visible(page.getByTestId("github-not-configured"));
+			await visible(page.getByTestId("github-section"));
+		},
+	},
+	{
+		// The upstream chip's "awaiting release" variant: a closed released-mode
+		// blocker's info chip on the consumer project's outline list.
+		name: "upstream-awaiting-release",
+		on: INBOX_CANVAS_LIST,
+		act: async (page) => {
+			await visible(page.locator('[data-testid="upstream-chip"]').filter({ hasText: "awaiting release" }));
 		},
 	},
 ];

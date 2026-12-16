@@ -1,0 +1,355 @@
+/**
+ * The verified install claim (devpad-inbox task 1.5, AD-3). GitHub
+ * documents that the `installation_id` on the setup redirect is
+ * attacker-controllable, so a claim is only ever made after:
+ *
+ * 1. the signed state + nonce cookie + live session user all agree
+ *    (mirroring the media-connect state contract — HKDF off the existing
+ *    ENCRYPTION_KEY, no new secret);
+ * 2. the OAuth `code` is exchanged for a user-to-server token that is used
+ *    IN MEMORY ONLY and never persisted, logged or reported anywhere;
+ * 3. the token proves the GitHub identity, the installation's presence in
+ *    `GET /user/installations`, and (for organizations) the admin role.
+ *
+ * After a claim the only stored facts are the `github_installation` row's
+ * own columns — the user token is dropped when this function returns.
+ */
+
+import { err, ok, try_catch, try_catch_async, type Result } from "@f0rbit/corpus";
+import { z } from "zod";
+import { and, eq, isNull } from "drizzle-orm";
+import type { AuthUser } from "@devpad/schema/bindings";
+import type { GithubInstallation } from "@devpad/schema";
+import {
+	GITHUB_ACCOUNT_TYPES,
+	GITHUB_REPOSITORY_SELECTIONS,
+	github_installation,
+	github_repo_sync,
+} from "@devpad/schema/database/schema";
+import type { Database } from "@devpad/schema/database/types";
+import { createLogger } from "../../utils/logger.js";
+import { keep_repo_sync_current } from "./repo-map.js";
+import { upsert_installation_row } from "./installations.js";
+import type { GitHubAppProvider, GitHubAppError } from "./app-provider.js";
+
+const log = createLogger("github:install-claim");
+
+/* ─── Signed state ───────────────────────────────────────────────── */
+
+export const INSTALL_STATE_TTL_SECONDS = 60 * 10;
+export const INSTALL_NONCE_COOKIE = "github_install_nonce";
+export const INSTALL_NONCE_COOKIE_PATH = "/api/v1/github";
+const STATE_KEY_INFO = "github-app-install-state";
+
+const install_state_schema = z.object({ user_id: z.string().min(1), nonce: z.string().min(1), exp: z.number().int() });
+
+export type InstallState = z.infer<typeof install_state_schema>;
+
+export type InstallStateError =
+	| { kind: "missing_state" }
+	| { kind: "malformed_state" }
+	| { kind: "bad_signature" }
+	| { kind: "expired" }
+	| { kind: "missing_nonce" }
+	| { kind: "nonce_mismatch" }
+	| { kind: "key_unavailable"; message: string };
+
+const encoder = new TextEncoder();
+
+const base64url_encode = (bytes: Uint8Array): string =>
+	btoa(String.fromCharCode(...bytes))
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_")
+		.replace(/=+$/, "");
+
+const base64url_decode = (text: string): Result<Uint8Array<ArrayBuffer>, InstallStateError> =>
+	try_catch(
+		(): Uint8Array<ArrayBuffer> => {
+			const padded = text.replace(/-/g, "+").replace(/_/g, "/");
+			const binary = atob(padded + "=".repeat((4 - (padded.length % 4)) % 4));
+			const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+			for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+			return bytes;
+		},
+		(): InstallStateError => ({ kind: "malformed_state" }),
+	);
+
+const constant_time_equal = (a: string, b: string): boolean => {
+	if (a.length !== b.length) return false;
+	let diff = 0;
+	for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+	return diff === 0;
+};
+
+/** HMAC-SHA256 key derived via HKDF from the existing ENCRYPTION_KEY — no new secret. */
+const derive_state_key = async (encryption_key: string): Promise<CryptoKey> => {
+	const base = await crypto.subtle.importKey("raw", encoder.encode(encryption_key), "HKDF", false, ["deriveKey"]);
+	return crypto.subtle.deriveKey(
+		{ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(0), info: encoder.encode(STATE_KEY_INFO) },
+		base,
+		{ name: "HMAC", hash: "SHA-256", length: 256 },
+		false,
+		["sign", "verify"],
+	);
+};
+
+const parse_state_body = (body: string): Result<InstallState, InstallStateError> => {
+	const bytes = base64url_decode(body);
+	if (!bytes.ok) return bytes;
+	const json = try_catch(
+		(): unknown => JSON.parse(new TextDecoder().decode(bytes.value)),
+		(): InstallStateError => ({ kind: "malformed_state" }),
+	);
+	if (!json.ok) return json;
+	const parsed = install_state_schema.safeParse(json.value);
+	return parsed.success ? ok(parsed.data) : err({ kind: "malformed_state" });
+};
+
+/** Signs `{ user_id, nonce, exp }` — `exp` is epoch seconds, now + 10 min. */
+export const sign_install_state = async (
+	encryption_key: string,
+	payload: { user_id: string; nonce: string },
+	now_s = Math.floor(Date.now() / 1000),
+): Promise<Result<{ state: string; nonce: string }, InstallStateError>> => {
+	const key = await try_catch_async(
+		(): Promise<CryptoKey> => derive_state_key(encryption_key),
+		(cause: unknown): InstallStateError => ({ kind: "key_unavailable", message: String(cause) }),
+	);
+	if (!key.ok) return key;
+	const state: InstallState = { ...payload, exp: now_s + INSTALL_STATE_TTL_SECONDS };
+	const body = base64url_encode(encoder.encode(JSON.stringify(state)));
+	const signature = await crypto.subtle.sign("HMAC", key.value, encoder.encode(body));
+	return ok({ state: `${body}.${base64url_encode(new Uint8Array(signature))}`, nonce: payload.nonce });
+};
+
+export type VerifyStateInput = {
+	nonce: string | undefined;
+	now_ms: number;
+};
+
+export const verify_install_state = async (
+	encryption_key: string,
+	state: string | undefined,
+	input: VerifyStateInput,
+): Promise<Result<InstallState, InstallStateError>> => {
+	if (!state) return err({ kind: "missing_state" });
+	const parts = state.split(".");
+	if (parts.length !== 2) return err({ kind: "malformed_state" });
+	const [body, signature_text] = parts;
+	const signature = base64url_decode(signature_text);
+	if (!signature.ok) return signature;
+	const key = await try_catch_async(
+		(): Promise<CryptoKey> => derive_state_key(encryption_key),
+		(cause: unknown): InstallStateError => ({ kind: "key_unavailable", message: String(cause) }),
+	);
+	if (!key.ok) return key;
+	const valid = await crypto.subtle.verify("HMAC", key.value, signature.value, encoder.encode(body));
+	if (!valid) return err({ kind: "bad_signature" });
+	const payload = parse_state_body(body);
+	if (!payload.ok) return payload;
+	if (payload.value.exp * 1000 <= input.now_ms) return err({ kind: "expired" });
+	if (!input.nonce) return err({ kind: "missing_nonce" });
+	if (!constant_time_equal(payload.value.nonce, input.nonce)) return err({ kind: "nonce_mismatch" });
+	return ok(payload.value);
+};
+
+/* ─── The claim flow ─────────────────────────────────────────────── */
+
+export type ClaimErrorCode =
+	| "session_mismatch"
+	| "invalid_state"
+	| "token_exchange_failed"
+	| "github_identity_mismatch"
+	| "installation_not_accessible"
+	| "not_org_admin"
+	| "installation_already_claimed"
+	| "provider_failed"
+	| "not_configured";
+
+export type ClaimError = { code: ClaimErrorCode; message: string };
+
+export type ClaimInput = {
+	/** The signed state query param. */
+	state: string | undefined;
+	/** The nonce cookie value the browser round-tripped. */
+	nonce_cookie: string | undefined;
+	/** The live session user (`auth_channel === "user"`); the route guards the channel. */
+	session_user: AuthUser | null;
+	code: string | undefined;
+	/** The raw `installation_id` query param. */
+	installation_id: string | undefined;
+	encryption_key: string;
+};
+
+export type ClaimOutcome = { installation: GithubInstallation };
+
+const claim_error = (code: ClaimErrorCode, message: string): Result<never, ClaimError> => err({ code, message });
+
+/** GitHub App error → typed claim failure (the token value never enters a message). */
+const provider_failure = (code: ClaimErrorCode, error: GitHubAppError): Result<never, ClaimError> =>
+	claim_error(code, `${error.kind}: ${error.message}`);
+
+/**
+ * Runs the AD-3 verification and, on success, claims the installation for
+ * the session user. Idempotent: a re-claim by the same user is a no-op
+ * success; a claim by anyone else on a claimed row is 409-shaped
+ * `installation_already_claimed`.
+ */
+export const verify_and_claim = async (
+	db: Database,
+	provider: GitHubAppProvider,
+	input: ClaimInput,
+): Promise<Result<ClaimOutcome, ClaimError>> => {
+	if (input.session_user === null) return claim_error("session_mismatch", "the claim callback needs a browser session");
+	const session_user = input.session_user;
+
+	const state = await verify_install_state(input.encryption_key, input.state, {
+		nonce: input.nonce_cookie,
+		now_ms: Date.now(),
+	});
+	if (!state.ok) return claim_error("invalid_state", `state rejected: ${state.error.kind}`);
+	if (state.value.user_id !== session_user.id)
+		return claim_error("session_mismatch", "the state was issued to a different devpad user");
+
+	if (input.code === undefined || input.code.length === 0)
+		return claim_error("token_exchange_failed", "GitHub did not return an authorization code");
+
+	// The user-to-server token exists ONLY inside this function — it is used
+	// for the three verification calls below and never stored anywhere.
+	const exchanged = await provider.user_token_from_code(input.code);
+	if (!exchanged.ok) return provider_failure("token_exchange_failed", exchanged.error);
+	const token = exchanged.value;
+
+	const github_user = await provider.user(token);
+	if (!github_user.ok) return provider_failure("provider_failed", github_user.error);
+	if (github_user.value.id !== session_user.github_id)
+		return claim_error("github_identity_mismatch", "the GitHub identity does not match this devpad account");
+
+	const accessible = await provider.user_installations(token);
+	if (!accessible.ok) return provider_failure("provider_failed", accessible.error);
+	const installation_id = Number(input.installation_id);
+	if (
+		input.installation_id === undefined ||
+		!Number.isInteger(installation_id) ||
+		installation_id <= 0 ||
+		!accessible.value.some((installation) => installation.id === installation_id)
+	) {
+		return claim_error("installation_not_accessible", "the installation is not accessible to this GitHub user");
+	}
+
+	// Fresh facts straight from GitHub — the `installation.created` webhook
+	// may not have arrived yet.
+	const facts = await provider.installation_get(String(installation_id));
+	if (!facts.ok) return provider_failure("provider_failed", facts.error);
+	const installation = facts.value;
+	if (installation.account === null) return claim_error("provider_failed", "the installation has no account on record");
+
+	const account_type = GITHUB_ACCOUNT_TYPES.find((type) => type === installation.account?.type);
+	if (account_type === undefined) return claim_error("provider_failed", "unsupported account type");
+	if (account_type === "User") {
+		if (installation.account.id !== session_user.github_id)
+			return claim_error("github_identity_mismatch", "the installation account does not match this GitHub user");
+	} else {
+		const membership = await provider.org_membership(token, installation.account.login);
+		if (!membership.ok || membership.value.role !== "admin")
+			return claim_error("not_org_admin", "claiming an organization installation needs the org admin role");
+	}
+
+	// Token checks are done — the row work below never needs it again.
+	const repository_selection = GITHUB_REPOSITORY_SELECTIONS.find(
+		(selection) => selection === installation.repository_selection,
+	);
+	const row = await upsert_installation_row(db, {
+		id: installation.id,
+		account_id: installation.account.id,
+		account_login: installation.account.login,
+		account_type,
+		repository_selection: repository_selection ?? "selected",
+		permissions: installation.permissions,
+	});
+
+	if (row.user_id !== null && row.user_id !== session_user.id)
+		return claim_error(
+			"installation_already_claimed",
+			`installation ${String(row.installation_id)} is already claimed`,
+		);
+	if (row.user_id === null) {
+		const claimed = await guarded_claim(db, row.installation_id, session_user.id);
+		if (!claimed.ok) return claimed;
+	}
+
+	await seed_claim_repos(db, provider, row.installation_id);
+	const refreshed = await select_installation(db, row.installation_id);
+	return refreshed === null
+		? claim_error("provider_failed", "the claimed installation row disappeared")
+		: ok({ installation: refreshed });
+};
+
+/**
+ * The claim write is ONE guarded UPDATE: `user_id IS NULL → me`. Losing the
+ * race re-reads the row — a concurrent same-user claim is success, anyone
+ * else's is the typed 409.
+ */
+const guarded_claim = async (
+	db: Database,
+	installation_id: number,
+	user_id: string,
+): Promise<Result<null, ClaimError>> => {
+	const updated = await db
+		.update(github_installation)
+		.set({ user_id, claimed_at: new Date().toISOString() })
+		.where(and(eq(github_installation.installation_id, installation_id), isNull(github_installation.user_id)))
+		.returning({ installation_id: github_installation.installation_id });
+	if (updated.length > 0) return ok(null);
+
+	const rows = await db
+		.select({ user_id: github_installation.user_id })
+		.from(github_installation)
+		.where(eq(github_installation.installation_id, installation_id));
+	if (rows[0]?.user_id === user_id) return ok(null);
+	return claim_error("installation_already_claimed", `installation ${String(installation_id)} is already claimed`);
+};
+
+const select_installation = async (db: Database, installation_id: number): Promise<GithubInstallation | null> => {
+	const rows = await db
+		.select()
+		.from(github_installation)
+		.where(eq(github_installation.installation_id, installation_id));
+	return rows[0] ?? null;
+};
+
+/**
+ * Seeds `github_repo_sync` from the provider's repo listing (best effort —
+ * `repo_map.resolve` re-seeds per event). Existing rows keep their project
+ * mapping and only un-remove; the mapping resolver owns `project_id`.
+ */
+const seed_claim_repos = async (db: Database, provider: GitHubAppProvider, installation_id: number): Promise<void> => {
+	const repos = await provider.installation_repos(String(installation_id));
+	if (!repos.ok) {
+		log.warn("claim repo seed skipped — provider failed", { installation_id, kind: repos.error.kind });
+		return;
+	}
+	for (const repo of repos.value) {
+		const existing = await db
+			.select({ project_id: github_repo_sync.project_id })
+			.from(github_repo_sync)
+			.where(eq(github_repo_sync.repo_id, repo.id));
+		await keep_repo_sync_current(
+			db,
+			installation_id,
+			{ id: repo.id, name: repo.full_name.split("/")[1] ?? repo.full_name, full_name: repo.full_name },
+			existing[0]?.project_id ?? null,
+		);
+	}
+};
+
+/* ─── Route helpers ─────────────────────────────────────────────── */
+
+export const install_url = (slug: string, state: string): string =>
+	`https://github.com/apps/${slug}/installations/new?state=${state}`;
+
+export const account_url = (frontend_url: string, params: Record<string, string>): string => {
+	const base = `${frontend_url.replace(/\/+$/, "")}/account`;
+	const query = new URLSearchParams(params).toString();
+	return query.length > 0 ? `${base}?${query}` : base;
+};

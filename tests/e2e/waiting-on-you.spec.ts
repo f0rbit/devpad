@@ -66,6 +66,15 @@ test.describe("waiting on you", () => {
 				expect(card).toHaveCount(0, { timeout: 5000 }),
 			);
 		}
+		// The github-inbox fixtures seed an open kind:"human" task, which also
+		// surfaces as a needs-you card — complete it so "nothing pending" holds.
+		const human = page.locator(`[data-testid="waiting-card"][data-kind="human_task"]`);
+		for (let remaining = await human.count(); remaining > 0; remaining -= 1) {
+			const expected = remaining - 1;
+			await clickWithRetry(human.first().getByTestId("waiting-mark-done"), () =>
+				expect(human).toHaveCount(expected, { timeout: 5000 }),
+			);
+		}
 		await expect(section).toHaveCount(0);
 	});
 

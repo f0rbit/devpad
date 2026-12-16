@@ -2,7 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
+	COLLAPSED_MAX_CH,
+	COLLAPSED_MIN_LINES,
+	COLLAPSED_MIN_TEXT,
+	type CollapsedText,
+	collapsed_text_problem,
 	height_excess,
+	is_collapsed_text,
 	is_run_dir,
 	latest_link_for,
 	MOBILE_MAX_SCROLL_WIDTH,
@@ -150,5 +156,67 @@ describe("primary_problem", () => {
 		];
 		expect(primary_decisions(shots).get("page")).toEqual(["approve", "grant"]);
 		expect(primary_problem(shots, "x")).not.toBeNull();
+	});
+});
+
+// The /account mobile failure this check exists for: an installation row's
+// meta text at roughly one character per line, ~1000px tall.
+const collapsed = (over: Partial<CollapsedText> = {}): CollapsedText => ({
+	selector: "div.install-row > div.meta",
+	width: 7,
+	ch_width: 6.6,
+	text: "Installed via GitHub App · scopes read:org read:user",
+	lines: 56,
+	...over,
+});
+
+describe("collapsed_text_problem", () => {
+	test("the broken /account meta column fails, naming the selector and quoting the text", () => {
+		const problem = collapsed_text_problem([collapsed()], "main__account__light__mobile.png (/account)");
+		expect(problem).toContain("main__account__light__mobile.png (/account)");
+		expect(problem).toContain("56 lines");
+		expect(problem).toContain("div.install-row > div.meta");
+		expect(problem).toContain('("Installed via GitHub App · scopes read:o…")');
+	});
+
+	test("the failure applies to any shot: state, desktop", () => {
+		expect(collapsed_text_problem([collapsed()], "main__account__state-x__dark.png (/account)")).not.toBeNull();
+	});
+
+	test("icons and single glyphs are exempt (own text under 2 characters)", () => {
+		expect(collapsed_text_problem([collapsed({ text: "✓" })], "x")).toBeNull();
+		expect(collapsed_text_problem([collapsed({ text: "" })], "x")).toBeNull();
+		expect(is_collapsed_text({ ...collapsed(), text: "·" })).toBe(false);
+	});
+
+	test("badges and short labels are exempt (fewer than 3 line boxes)", () => {
+		expect(collapsed_text_problem([collapsed({ text: "12", lines: 2 })], "x")).toBeNull();
+		expect(collapsed_text_problem([collapsed({ lines: 1 })], "x")).toBeNull();
+	});
+
+	test("a wide-enough element is exempt even with many lines", () => {
+		expect(collapsed_text_problem([collapsed({ width: 200, ch_width: 6.6, lines: 20 })], "x")).toBeNull();
+	});
+
+	test("exactly 3ch is not collapsed — the width limit is exclusive", () => {
+		expect(collapsed_text_problem([collapsed({ width: 19.8, ch_width: 6.6 })], "x")).toBeNull();
+		expect(collapsed_text_problem([collapsed({ width: 19, ch_width: 6.6 })], "x")).not.toBeNull();
+		expect(COLLAPSED_MAX_CH).toBe(3);
+		expect(COLLAPSED_MIN_LINES).toBe(3);
+		expect(COLLAPSED_MIN_TEXT).toBe(2);
+	});
+
+	test("a degenerate ch probe never fails the shot", () => {
+		expect(collapsed_text_problem([collapsed({ ch_width: 0 })], "x")).toBeNull();
+	});
+
+	test("every reported entry is named; a healthy shot passes", () => {
+		const problem = collapsed_text_problem(
+			[collapsed(), collapsed({ selector: "aside > p.filter-label", lines: 30 })],
+			"main__account",
+		);
+		expect(problem).toContain("div.install-row > div.meta");
+		expect(problem).toContain("aside > p.filter-label");
+		expect(collapsed_text_problem([], "x")).toBeNull();
 	});
 });

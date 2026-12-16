@@ -8,6 +8,7 @@ on:
       - "packages/cli/**"
       - "packages/mcp/**"
       - "packages/schema/**"
+      - "packages/opencode-inbox/**"
   release:
     types: [published]
   workflow_dispatch:
@@ -151,12 +152,13 @@ jobs:
           cd packages/api && bun run build && cd ../..
           cd packages/cli && bun run build && cd ../..
           cd packages/mcp && bun run build && cd ../..
+          cd packages/opencode-inbox && bun run build && cd ../..
 
       - name: Prepare packages for publishing
         if: ${{ needs.check.outputs.already_published != 'true' }}
         run: |
           VERSION="${{ steps.version.outputs.version }}"
-          for package in api cli mcp; do
+          for package in api cli mcp opencode-inbox; do
             echo "Preparing @devpad/$package..."
             node -e "
               const fs = require('fs');
@@ -272,11 +274,41 @@ jobs:
           done
           exit "$status"
 
+      - name: Publish @devpad/opencode-inbox
+        if: ${{ github.event.inputs.dry_run != 'true' && needs.check.outputs.already_published != 'true' }}
+        working-directory: packages/opencode-inbox
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          PKG="@devpad/opencode-inbox"
+          if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+            echo "${PKG}@${VERSION} already on the registry, skipping"
+            exit 0
+          fi
+          status=0
+          out=$(npm publish --access public 2>&1) || status=$?
+          echo "$out"
+          [[ "$status" -eq 0 ]] && exit 0
+          if ! grep -Eiq 'E409|previously published|previously staged|cannot publish over' <<< "$out"; then
+            exit "$status"
+          fi
+          attempt=0
+          for delay in 10 20 30 40 60 60; do
+            attempt=$((attempt + 1))
+            sleep "$delay"
+            if npm view "${PKG}@${VERSION}" version >/dev/null 2>&1; then
+              echo "${PKG}@${VERSION} is on the registry (published by a concurrent run), treating as success"
+              exit 0
+            fi
+            echo "${PKG}@${VERSION} not visible yet (check ${attempt}/6)"
+          done
+          exit "$status"
+
       - name: Dry run - show what would be published
         if: ${{ github.event.inputs.dry_run == 'true' }}
         run: |
           echo "DRY RUN - Would publish:"
-          for package in api cli mcp; do
+          for package in api cli mcp opencode-inbox; do
             echo "  @devpad/$package@${{ steps.version.outputs.version }}"
           done
 
@@ -330,3 +362,4 @@ jobs:
           echo "- ✅ @devpad/api" >> $GITHUB_STEP_SUMMARY
           echo "- ✅ @devpad/cli" >> $GITHUB_STEP_SUMMARY
           echo "- ✅ @devpad/mcp" >> $GITHUB_STEP_SUMMARY
+          echo "- ✅ @devpad/opencode-inbox" >> $GITHUB_STEP_SUMMARY

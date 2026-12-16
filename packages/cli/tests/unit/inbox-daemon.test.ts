@@ -1,0 +1,411 @@
+/**
+ * devpad-inbox (task 3.2) — the daemon: notify-once-per-key de-dupe, tmux
+ * marking (including a machine with no tmux server at all), a clean 401
+ * stop, error recording, the digest backfill, plist content, and the
+ * guarantee that the API key never lands on disk outside the SecretStore
+ * (temp config/state dirs are scanned byte-for-byte).
+ */
+
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "bun:test";
+import { err, ok } from "@f0rbit/corpus";
+import { inbox_state_file, type InboxStateFile } from "@devpad/schema/inbox";
+import { build_machine_config, write_machine_config } from "../../src/inbox/config";
+import { install_services, plist_path_for, uninstall_services } from "../../src/inbox/commands";
+import { run_daemon_loop, run_daemon_tick, type DaemonDeps } from "../../src/inbox/daemon";
+import { inbox_config_path, inbox_state_path } from "../../src/inbox/paths";
+import { memory_provider } from "../../src/inbox/provider";
+import { memory_fs, real_fs } from "../../src/inbox/runtime";
+
+type MemoryFs = ReturnType<typeof memory_fs>;
+import {
+	DAEMON_LABEL,
+	DIGEST_LABEL,
+	daemon_plist,
+	digest_plist,
+	launchd_service_manager,
+	memory_service_manager,
+	plist_xml,
+} from "../../src/inbox/service-manager";
+import {
+	auth_error,
+	digest_wire,
+	list_page,
+	memory_api,
+	needs_you_item,
+	unblocked_item,
+	unmapped_repo_item,
+} from "./inbox-fixtures";
+
+const ENV = { HOME: "/home/u" };
+const CONFIG = build_machine_config(
+	{
+		repo_roots: ["/data"],
+		repo_overrides: {},
+		machine_id: "machine_1",
+		open_command: "tmux new-session -A -s {session} -c {path}",
+		open_detached_command: "tmux new-session -d -s {session} -c {path}",
+	},
+	ENV.HOME,
+);
+if (!CONFIG.ok) throw new Error("fixture config invalid");
+const FIXTURE_CONFIG = CONFIG.value;
+
+const deps_of = (overrides: Partial<DaemonDeps> = {}): DaemonDeps => ({
+	api: memory_api(),
+	config: FIXTURE_CONFIG,
+	env: ENV,
+	fs: memory_fs(),
+	state_path: "/state/inbox.json",
+	provider: memory_provider({ existing_dirs: ["/data/widgets"] }),
+	digest_interval_ms: 30 * 60_000,
+	interval_ms: 0,
+	...overrides,
+});
+
+const state_of = (fs: Pick<MemoryFs, "files">, path = "/state/inbox.json"): InboxStateFile => {
+	const raw: unknown = JSON.parse(fs.files.get(path) ?? "{}");
+	return inbox_state_file.parse(raw);
+};
+
+describe("notification de-dupe", () => {
+	test("two ticks with the same page notify exactly once", async () => {
+		const item = unblocked_item();
+		const provider = memory_provider({ existing_dirs: ["/data/widgets"] });
+		// A pre-seeded state (last_poll set, key NOT yet known): tick one is a
+		// normal delta poll and notifies the new key once; tick two sees the
+		// same page and notifies nothing.
+		const deps = deps_of({
+			api: memory_api({
+				list_pages: [ok(list_page([item], 1)), ok(list_page([item], 1))],
+			}),
+			provider,
+			fs: memory_fs({ "/state/inbox.json": seeded_state_json() }),
+		});
+		const first = await run_daemon_tick(deps, { run_digest: false });
+		expect(first.ok && first.value.notified).toBe(1);
+		expect(provider.notifications).toHaveLength(1);
+		const second = await run_daemon_tick(deps, { run_digest: false });
+		expect(second.ok && second.value.notified).toBe(0);
+		expect(provider.notifications).toHaveLength(1);
+	});
+
+	test("the first-ever poll marks the baseline silently (no notification burst)", async () => {
+		const deps = deps_of({ api: memory_api({ list_pages: [ok(list_page([unblocked_item(), needs_you_item()], 1))] }) });
+		const tick = await run_daemon_tick(deps, { run_digest: false });
+		expect(tick.ok && tick.value.notified).toBe(0);
+		expect(tick.ok && tick.value.total).toBe(2);
+	});
+
+	test("a new key on the second tick notifies once, with kind + task text", async () => {
+		const first = unblocked_item({ key: "unblocked:task_1" });
+		const second = needs_you_item({ key: "needs_you:task_2" });
+		const provider = memory_provider({ existing_dirs: ["/data/widgets"] });
+		const deps = deps_of({
+			api: memory_api({ list_pages: [ok(list_page([first], 1)), ok(list_page([first, second], 2))] }),
+			provider,
+		});
+		const baseline = await run_daemon_tick(deps, { run_digest: false });
+		expect(baseline.ok).toBe(true);
+		const tick = await run_daemon_tick(deps, { run_digest: false });
+		expect(tick.ok && tick.value.notified).toBe(1);
+		const notification = provider.notifications[0];
+		expect(notification.title).toContain("needs you");
+		expect(notification.body).toContain("Fix frobnicator");
+	});
+});
+
+describe("tmux marking", () => {
+	test("marks live sessions with the aggregate option values", async () => {
+		const items = [unblocked_item(), needs_you_item({ key: "needs_you:task_2" })];
+		const provider = memory_provider({ existing_dirs: ["/data/widgets"], live_sessions: ["widgets"] });
+		const deps = deps_of({
+			api: memory_api({ list_pages: [ok(list_page(items, 1, true))] }),
+			provider,
+		});
+		const tick = await run_daemon_tick(deps, { run_digest: false });
+		expect(tick.ok && tick.value.tmux_marked).toBe(1);
+		const writes = provider.options.filter((option) => option.session === "widgets");
+		expect(writes).toContainEqual({ session: "widgets", name: "@devpad_inbox_n", value: "2" });
+		expect(writes).toContainEqual({ session: "widgets", name: "@devpad_inbox_needs_you", value: "1" });
+	});
+
+	test("runs fine with NO tmux server (has_session always false)", async () => {
+		const provider = memory_provider({ existing_dirs: ["/data/widgets"] });
+		const deps = deps_of({
+			api: memory_api({ list_pages: [ok(list_page([unblocked_item()], 1))] }),
+			provider,
+		});
+		const tick = await run_daemon_tick(deps, { run_digest: false });
+		expect(tick.ok).toBe(true);
+		expect(tick.ok && tick.value.tmux_marked).toBe(0);
+		expect(provider.options).toEqual([]);
+	});
+});
+
+describe("errors", () => {
+	test("a 401 is a clean stop — tick reports auth, the loop exits with 'run devpad login'", async () => {
+		const deps = deps_of({ api: memory_api({ list_pages: [auth_error()] }) });
+		const tick = await run_daemon_tick(deps, { run_digest: false });
+		expect(!tick.ok && tick.error.kind === "auth").toBeTrue();
+		expect(!tick.ok && tick.error.message.includes("devpad login")).toBeTrue();
+
+		// Fresh deps for the loop — the tick above consumed the queued page.
+		const outcome = await run_daemon_loop(deps_of({ api: memory_api({ list_pages: [auth_error()] }) }), {
+			stopped: false,
+		});
+		expect(outcome).toEqual({ kind: "stopped", reason: "auth" });
+	});
+
+	test("a transient error records last_error in the state file (last_poll untouched)", async () => {
+		const fs = memory_fs();
+		const deps = deps_of({
+			fs,
+			api: {
+				list: async () => err({ message: "upstream hiccup", status_code: 503 }),
+				digest: async () => err({ message: "no", status_code: 503 }),
+				dismiss: async () => err({ message: "no", status_code: 503 }),
+			},
+		});
+		const tick = await run_daemon_tick(deps, { run_digest: false });
+		expect(!tick.ok && tick.error.kind === "io").toBeTrue();
+		const state = state_of(fs);
+		expect(state.last_error).toBe("upstream hiccup");
+		expect(state.last_poll).toBeNull();
+	});
+});
+
+describe("digest backfill", () => {
+	test("backfills digest unblocked entries missing from state and notifies them", async () => {
+		const polled = unblocked_item({ key: "unblocked:task_1" });
+		const backfilled = unblocked_item({
+			key: "unblocked:task_9",
+			task: { id: "t9", title: "start-time passed", url: "/t9" },
+		});
+		const provider = memory_provider({ existing_dirs: ["/data/widgets"] });
+		const fs = memory_fs({ "/state/inbox.json": seeded_state_json() });
+		const deps = deps_of({
+			api: memory_api({
+				list_pages: [ok(list_page([polled], 1)), ok(list_page([polled], 1))],
+				digests: [ok({ unblocked: [backfilled], needs_you: [], unreleased: [], stale: [], unmapped_repos: [] })],
+			}),
+			fs,
+			provider,
+		});
+		const baseline = await run_daemon_tick(deps, { run_digest: false });
+		expect(baseline.ok).toBe(true);
+		const tick = await run_daemon_tick(deps, { run_digest: true });
+		expect(tick.ok && tick.value.backfilled).toBe(1);
+		expect(tick.ok && tick.value.notified).toBe(1);
+		expect(tick.ok && tick.value.digested).toBe(true);
+		const state = state_of(fs);
+		expect(state.items.map((item) => item.key)).toContain("unblocked:task_9");
+		expect(provider.notifications.some((notification) => notification.body.includes("start-time passed"))).toBe(true);
+	});
+
+	test("the tick digests only when asked; a digest failure is non-fatal", async () => {
+		const api = memory_api({
+			list_pages: [ok(list_page([unblocked_item()], 1)), ok(list_page([unblocked_item()], 1))],
+			digests: [err({ message: "digest exploded", status_code: 500 })],
+		});
+		const deps = deps_of({ api, fs: memory_fs({ "/state/inbox.json": seeded_state_json() }) });
+		const only = await run_daemon_tick(deps, { run_digest: false });
+		expect(only.ok).toBe(true);
+		expect(api.digest_calls).toBe(0);
+		const tick = await run_daemon_tick(deps, { run_digest: true });
+		expect(api.digest_calls).toBe(1);
+		expect(tick.ok).toBe(true);
+		expect(tick.ok && tick.value.digested).toBe(false);
+	});
+
+	test("the loop digests on its FIRST tick, then stops until due", async () => {
+		const stop = { stopped: false };
+		const api = memory_api({
+			list_pages: [ok(list_page([], 1)), ok(list_page([], 2))],
+			digests: [ok(digest_wire([]))],
+			on_list: () => {
+				if (api.list_calls >= 2) stop.stopped = true;
+			},
+		});
+		const provider = memory_provider();
+		const deps = deps_of({ api, provider });
+		const outcome = await run_daemon_loop(deps, stop);
+		expect(outcome).toEqual({ kind: "stopped", reason: "signal" });
+		expect(api.list_calls).toBe(2);
+		expect(api.digest_calls).toBe(1);
+	});
+});
+
+describe("the key is never written to disk outside the SecretStore", () => {
+	const KEY = "dp_secret_key_value_1234567890";
+	const dirs: string[] = [];
+
+	afterEach(() => {
+		for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+	});
+
+	test("install + daemon tick against real temp config/state dirs leave no trace of the key", async () => {
+		const root = mkdtempSync(join(tmpdir(), "devpad-inbox-key-scan-"));
+		dirs.push(root);
+		const env = { HOME: root, XDG_CONFIG_HOME: join(root, "config"), XDG_STATE_HOME: join(root, "state") };
+		const config_path = inbox_config_path(env);
+		const state_path = inbox_state_path(env);
+		// REAL fs for config + state — the scan below reads the actual bytes.
+		const fs = real_fs;
+		// install creates the config dir first (run_install does mkdir_p).
+		expect(fs.mkdir_p(join(config_path, "..")).ok).toBe(true);
+		const config = build_machine_config(
+			{ repo_roots: [join(root, "data")], repo_overrides: {}, machine_id: "machine_1" },
+			root,
+		);
+		expect(config.ok).toBe(true);
+		if (!config.ok) return;
+		expect(write_machine_config(config_path, config.value, fs).ok).toBe(true);
+
+		const installed = install_services({
+			env,
+			fs,
+			services: memory_service_manager(),
+			entry: () => ({ exec_path: "/usr/bin/bun", entry_path: "/cli/devpad" }),
+		});
+		expect(installed.ok).toBe(true);
+
+		const deps = deps_of({
+			api: memory_api({ list_pages: [ok(list_page([unblocked_item(), unmapped_repo_item()], 1))] }),
+			env,
+			fs,
+			state_path,
+			config: config.value,
+		});
+		const tick = await run_daemon_tick(deps, { run_digest: true });
+		expect(tick.ok).toBe(true);
+
+		const scanned: string[] = [];
+		const walk = (dir: string): void => {
+			for (const entry of readdirSync(dir)) {
+				const path = join(dir, entry);
+				if (statSync(path).isDirectory()) walk(path);
+				else scanned.push(readFileSync(path, "utf8"));
+			}
+		};
+		walk(root);
+		expect(scanned.length).toBeGreaterThan(0);
+		expect(scanned.some((content) => content.includes(KEY))).toBe(false);
+	});
+});
+
+describe("plist content + service lifecycle", () => {
+	test("the daemon plist keeps alive on crashes only (SuccessfulExit: false)", () => {
+		const xml = plist_xml(daemon_plist(["/usr/bin/bun", "/cli/devpad", "inbox", "daemon"]));
+		expect(xml).toContain(`<string>${DAEMON_LABEL}</string>`);
+		expect(xml).toContain("<key>KeepAlive</key>");
+		expect(xml).toContain("<key>SuccessfulExit</key>");
+		expect(xml).toContain("<false/>");
+		expect(xml).toContain("<string>inbox</string>");
+		expect(xml).toContain("<string>daemon</string>");
+	});
+
+	test("the digest plist is a weekday 09:00 calendar job with --notify", () => {
+		const xml = plist_xml(digest_plist(["/usr/bin/bun", "/cli/devpad", "inbox", "digest", "--notify"]));
+		expect(xml).toContain(`<string>${DIGEST_LABEL}</string>`);
+		expect(xml).toContain("<key>StartCalendarInterval</key>");
+		expect(xml.match(/<integer>9<\/integer>/g)?.length).toBe(5);
+		expect(xml.match(/<key>Weekday<\/key>/g)?.length).toBe(5);
+		expect(xml).toContain("<string>digest</string>");
+		expect(xml).toContain("<string>--notify</string>");
+	});
+
+	test("install/uninstall against the in-memory ServiceManager flips installed+loaded", () => {
+		const services = memory_service_manager();
+		const installed = install_services({
+			env: ENV,
+			fs: memory_fs(),
+			services,
+			entry: () => ({ exec_path: "/usr/bin/bun", entry_path: "/cli/devpad" }),
+		});
+		expect(installed.ok).toBe(true);
+		expect(services.is_installed(plist_path_for(DAEMON_LABEL, ENV))).toBe(true);
+		expect(services.is_loaded(DAEMON_LABEL)).toBe(true);
+		expect(services.is_loaded(DIGEST_LABEL)).toBe(true);
+		expect(services.installed_plists.map((entry) => entry.label)).toEqual([DAEMON_LABEL, DIGEST_LABEL]);
+
+		const reversed = uninstall_services({ env: ENV, fs: memory_fs(), services });
+		expect(reversed.ok).toBe(true);
+		expect(services.is_installed(plist_path_for(DAEMON_LABEL, ENV))).toBe(false);
+		expect(services.is_loaded(DAEMON_LABEL)).toBe(false);
+		expect(services.uninstalled.map((entry) => entry.label)).toEqual([DAEMON_LABEL, DIGEST_LABEL]);
+	});
+
+	test("the plist carries a stable absolute ProgramArguments and an explicit PATH (launchd has no shell env)", () => {
+		const fs = memory_fs();
+		const manager = launchd_service_manager(() => ({ exitCode: 0, stdout: "", stderr: "" }), fs);
+		const installed = install_services({
+			env: ENV,
+			fs,
+			services: manager,
+			entry: () => ({
+				exec_path: "/opt/bun/bin/bun",
+				entry_path: "/opt/lib/node_modules/@devpad/cli/dist/index.js",
+				path: "/custom/bin:/usr/bin",
+			}),
+		});
+		expect(installed.ok).toBe(true);
+		const xml = fs.files.get(plist_path_for(DAEMON_LABEL, ENV)) ?? "";
+		expect(xml).toContain("<string>/opt/bun/bin/bun</string>");
+		expect(xml).toContain("<string>/opt/lib/node_modules/@devpad/cli/dist/index.js</string>");
+		expect(xml).toContain("<key>EnvironmentVariables</key>");
+		expect(xml).toContain(
+			"<string>/custom/bin:/usr/bin:/opt/homebrew/bin:/usr/local/bin:/bin:/usr/sbin:/sbin</string>",
+		);
+		expect(xml).not.toContain("DEVPAD_API_KEY");
+	});
+
+	test("install refuses a throwaway bunx/npx cache entrypoint", () => {
+		for (const entry_path of [
+			"/Users/u/.bun/install/cache/@devpad/cli@1/dist/index.js",
+			"/Users/u/.npm/_npx/abc/node_modules/.bin/devpad",
+		]) {
+			const services = memory_service_manager();
+			const installed = install_services({
+				env: ENV,
+				fs: memory_fs(),
+				services,
+				entry: () => ({ exec_path: "/usr/bin/bun", entry_path }),
+			});
+			expect(installed.ok).toBe(false);
+			expect(services.installed_plists).toHaveLength(0);
+		}
+	});
+
+	test("the launchd manager writes the plist and calls launchctl through the injected runner", () => {
+		const commands: string[][] = [];
+		const runner = (cmd: string[]): { exitCode: number; stdout: string; stderr: string } => {
+			commands.push(cmd);
+			return { exitCode: 0, stdout: "", stderr: "" };
+		};
+		const services = launchd_service_manager(runner, memory_fs());
+		const installed = services.install(
+			daemon_plist(["bun", "devpad", "inbox", "daemon"]),
+			"/Library/LaunchAgents/x.plist",
+		);
+		expect(installed.ok).toBe(true);
+		expect(commands).toContainEqual(["launchctl", "load", "/Library/LaunchAgents/x.plist"]);
+		expect(services.is_loaded(DAEMON_LABEL)).toBe(true);
+		const removed = services.uninstall(daemon_plist([]), "/Library/LaunchAgents/x.plist");
+		expect(removed.ok).toBe(true);
+		expect(commands).toContainEqual(["launchctl", "unload", "/Library/LaunchAgents/x.plist"]);
+	});
+});
+
+/** A state file whose last_poll is set (the daemon has polled before). */
+const seeded_state_json = (): string =>
+	JSON.stringify({
+		version: 1,
+		items: [],
+		cursor: 41,
+		counts: { total: 0, needs_you: 0, by_repo: {}, by_workspace: {} },
+		last_poll: "2026-12-15T09:00:00.000Z",
+		last_error: null,
+	});

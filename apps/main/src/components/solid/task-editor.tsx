@@ -1,9 +1,13 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
-import { EditorShell, type EditorField } from "@devpad/core/ui";
+import { AiProvenance, EditorShell, type EditorField } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
+import type { ApiResultError } from "@devpad/api";
 import type { HistoryAction, Project, TagWithTypedColor, TaskWithDetails, UpsertTag } from "@devpad/schema";
-import { Banner, Button, CodeBlock, Collapsible, Input, Section, Select, Textarea } from "@f0rbit/ui";
-import { createSignal, For, Show } from "solid-js";
+import { Banner, Button, CodeBlock, Collapsible, Input, Section, SegmentedControl, Select, Textarea } from "@f0rbit/ui";
+import ExternalLink from "lucide-solid/icons/external-link";
+import Lock from "lucide-solid/icons/lock";
+import Unlink from "lucide-solid/icons/unlink";
+import { createSignal, For, Show, type JSX } from "solid-js";
 import { createStore } from "solid-js/store";
 import { GoalSelector } from "@/components/solid/goal-selector";
 import HistoryTimeline from "@/components/solid/history-timeline";
@@ -20,6 +24,7 @@ import {
 	type Progress,
 	VISIBILITY_OPTIONS,
 	type Visibility,
+	is_completion_locked,
 } from "@/utils/task-status";
 import { formatRelativeTime } from "@/utils/time-utils";
 
@@ -41,6 +46,15 @@ const REQUEST_LABEL: Record<RequestState, string> = {
 	saving: "saving…",
 	saved: "saved",
 	error: "not saved",
+};
+
+/** The server message for a 409 github_owned (route body carries it beside `fields`/`url`). */
+const save_error_message = (error: ApiResultError): string => {
+	if (error.code === "github_owned") {
+		const detail = error.details?.message;
+		if (typeof detail === "string" && detail.length > 0) return detail;
+	}
+	return error.message;
 };
 
 const TaskEditorContent = ({
@@ -71,15 +85,30 @@ const TaskEditorContent = ({
 
 	const project_disabled = () => !!(task?.task.project_id && task.codebase_tasks) || !!default_project_id;
 
+	const issue = () => task?.issue ?? null;
+	const locked_fields_list = () => task?.locked_fields ?? [];
+	const title_locked = () => locked_fields_list().includes("title");
+	const description_locked = () => locked_fields_list().includes("description");
+	const completion_locked = () => is_completion_locked(task);
+	const completed_mirror = () => completion_locked() && state.progress === "COMPLETED";
+	const detached = () => issue()?.detached === true;
+
 	const saveTask = async () => {
 		setRequestState("saving");
 		setError(null);
 
+		// Locked fields are github-owned (AD-6): send them exactly as loaded —
+		// no `"" → null` normalisation — so the server sees no change and
+		// `owned_field_violations` has nothing to flag.
 		const result = await getBrowserClient().tasks.upsert({
 			id: task?.task.id ?? null,
-			title: state.title,
+			title: title_locked() ? (task?.task.title ?? state.title) : state.title,
 			summary: state.summary === "" ? null : state.summary,
-			description: state.description === "" ? null : state.description,
+			description: description_locked()
+				? (task?.task.description ?? null)
+				: state.description === ""
+					? null
+					: state.description,
 			progress: state.progress,
 			visibility: state.visibility,
 			start_time: state.start_time === "" ? null : state.start_time,
@@ -93,7 +122,7 @@ const TaskEditorContent = ({
 
 		if (!result.ok) {
 			log.error("Error saving task", undefined, { error: result.error });
-			setError(result.error.message);
+			setError(save_error_message(result.error));
 			setRequestState("error");
 			return;
 		}
@@ -119,22 +148,86 @@ const TaskEditorContent = ({
 		/>
 	);
 
-	const fields: EditorField[] = [
+	// D3-A: a locked task's progress control — todo · doing live, `done` locked
+	// with the lock glyph (open and released mirrors both; completion never
+	// comes from this editor). A function, never an eager const: JSX built but
+	// not rendered during SSR leaves hydration keys with no DOM node, and the
+	// island then throws "e is not a function" on the client.
+	const build_locked_status_items = () => [
+		{ value: "UNSTARTED", label: "todo", disabled: completed_mirror() },
+		{ value: "IN_PROGRESS", label: "doing", disabled: completed_mirror() },
 		{
-			label: "progress",
-			id: "progress",
-			control: (
-				<Select
-					id="progress"
-					value={state.progress}
-					onChange={(e) => {
-						setState({ progress: e.currentTarget.value as Progress });
-					}}
-				>
-					<For each={PROGRESS_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
-				</Select>
+			value: "COMPLETED",
+			disabled: true,
+			label: (
+				<span class="row row-sm">
+					<Lock size={12} />
+					done
+				</span>
 			),
 		},
+	];
+
+	const status_caption = (): JSX.Element | null => {
+		const i = issue();
+		if (!i || completed_mirror()) return null;
+		if (i.state === "closed" && i.complete_on === "released") {
+			return (
+				<span class="task-status-caption" data-testid="task-status-caption">
+					{`#${String(i.number)} is closed. this completes on the next ${i.repo} release.`}
+				</span>
+			);
+		}
+		const ref = `#${String(i.number)}`;
+		return (
+			<span class="task-status-caption" data-testid="task-status-caption">
+				{`done comes from github: close ${ref}, or merge a PR with "Fixes ${ref}". `}
+				<a href={i.url} target="_blank" rel="noreferrer">
+					open issue <ExternalLink size={12} />
+				</a>
+			</span>
+		);
+	};
+
+	const status_field: EditorField = completion_locked()
+		? {
+				label: "progress",
+				id: "status-locked",
+				wide: true,
+				control: (
+					<div class="stack stack-sm">
+						<SegmentedControl
+							label="progress"
+							size="sm"
+							data-testid="task-status-locked"
+							value={state.progress}
+							items={build_locked_status_items()}
+							onChange={(value) => {
+								setState({ progress: value as Progress });
+							}}
+						/>
+						{status_caption()}
+					</div>
+				),
+			}
+		: {
+				label: "progress",
+				id: "progress",
+				control: (
+					<Select
+						id="progress"
+						value={state.progress}
+						onChange={(e) => {
+							setState({ progress: e.currentTarget.value as Progress });
+						}}
+					>
+						<For each={PROGRESS_OPTIONS}>{(option) => <option value={option.value}>{option.label}</option>}</For>
+					</Select>
+				),
+			};
+
+	const fields: EditorField[] = [
+		status_field,
 		{
 			label: "priority",
 			id: "priority",
@@ -233,9 +326,21 @@ const TaskEditorContent = ({
 		},
 		{
 			label: "description",
-			id: "description",
+			id: description_locked() ? undefined : "description",
 			wide: true,
-			control: (
+			note: description_locked() ? (
+				<>
+					<Lock size={12} />
+					from github
+				</>
+			) : undefined,
+			control: description_locked() ? (
+				<div class="task-locked-body" data-testid="task-locked-description">
+					<Show when={task?.task.description} fallback={<span class="text-faint">no description on github</span>}>
+						{(text) => text()}
+					</Show>
+				</div>
+			) : (
 				<Textarea
 					id="description"
 					rows={4}
@@ -261,9 +366,43 @@ const TaskEditorContent = ({
 		},
 	];
 
-	const status = task?.task
-		? `updated ${formatRelativeTime(new Date(task.task.updated_at))}`
-		: "new task · not saved yet";
+	const status = task?.task ? (
+		<>
+			{`updated ${formatRelativeTime(new Date(task.task.updated_at))} `}
+			<AiProvenance created_by={task.task.created_by} modified_by={task.task.modified_by} />
+		</>
+	) : (
+		"new task · not saved yet"
+	);
+
+	// D2-A, detached: the mirror's repo left the app — fields are editable again,
+	// with a one-line muted note in the editor header explaining why (testid
+	// `task-detached-note`); the issue ref stays a real link.
+	const detached_note = (
+		<Show when={detached()}>
+			<span class="editor-shell-note" data-testid="task-detached-note">
+				<Unlink size={14} aria-hidden="true" />
+				<a href={issue()?.url ?? "#"} target="_blank" rel="noreferrer" data-testid="task-detached-issue-link">
+					{`${issue()?.repo ?? ""}#${String(issue()?.number ?? "")}`}
+				</a>
+				{
+					" is no longer synced (the repo left the app) — title and description are yours to edit; the issue link stays."
+				}
+			</span>
+		</Show>
+	);
+
+	// D2-A, locked title: no input; a lock + "from repo#n · edit on github" line beside it.
+	const title_locked_shown = title_locked() && issue() !== null;
+	const title_locked_note = title_locked_shown ? (
+		<>
+			<Lock size={12} />
+			{`from ${issue()?.repo ?? ""}#${String(issue()?.number ?? "")} · `}
+			<a href={issue()?.url ?? "#"} target="_blank" rel="noreferrer" data-testid="task-locked-edit-link">
+				edit on github <ExternalLink size={12} />
+			</a>
+		</>
+	) : undefined;
 
 	const error_banner = (
 		<Show when={error()}>
@@ -291,12 +430,15 @@ const TaskEditorContent = ({
 	return (
 		<EditorShell
 			title={state.title}
-			titleId="title"
+			titleId={title_locked_shown ? undefined : "title"}
+			titleTestId={title_locked_shown ? "task-locked-title" : undefined}
+			titleLocked={title_locked_note}
 			titleLabel="task title"
 			titlePlaceholder="task title"
 			onTitleInput={(title) => {
 				setState({ title });
 			}}
+			note={detached_note}
 			fields={fields}
 			status={status}
 			statusAside={request_status}

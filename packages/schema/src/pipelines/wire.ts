@@ -56,7 +56,7 @@ export const pipelines_wire_envelope = <T extends z.ZodTypeAny>(value: T) =>
 
 /* ─── Row-column fragments ───────────────────────────────────────── */
 
-const auth_channel_wire = z.union([z.literal("user"), z.literal("api")]);
+const auth_channel_wire = z.union([z.literal("user"), z.literal("api"), z.literal("github")]);
 
 /** Mirrors `entity()` in `packages/schema/src/database/schema.ts`. */
 const wire_entity = {

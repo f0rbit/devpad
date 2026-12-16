@@ -47,6 +47,7 @@ const build_app = async (api_url: string) => {
 		frontend_url: api_url,
 		jwt_secret: "jwt",
 		encryption_key: ENCRYPTION_KEY,
+		github_app: { kind: "not_configured" },
 	};
 	const media_oauth = in_memory_media_oauth();
 	const app = createApi({

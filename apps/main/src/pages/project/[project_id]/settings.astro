@@ -1,6 +1,7 @@
 ---
 import { getProject, rethrow } from "@/utils/api-client";
 import type { Branch } from "../../../components/solid/config-editor";
+import type { GithubSettingsData } from "../../../components/solid/github-repo-picker";
 import HookDeliveries from "../../../components/solid/project/hook-deliveries";
 import ScopedKeys from "../../../components/solid/project/scoped-keys";
 import ProjectSettingsForm from "../../../components/solid/project-settings";
@@ -13,11 +14,47 @@ const guard = await getProject(Astro);
 if (guard instanceof Response) return guard;
 const { client, project, user } = guard;
 
-const [config_result, tags_result] = await Promise.all([client.projects.config.load(project.id), client.tags.list()]);
+const [config_result, tags_result, projects_result, installations_result] = await Promise.all([
+	client.projects.config.load(project.id),
+	client.tags.list(),
+	client.projects.list(),
+	client.github.installations.list(),
+]);
 if (!config_result.ok) return rethrow(config_result.error);
 const config = config_result.value;
 if (!tags_result.ok) return rethrow(tags_result.error);
 const available_tags = tags_result.value;
+
+// The github repo picker degrades: no app (or a failed list) falls back to
+// the free-text URL input on the form instead of failing the page.
+let github_data: GithubSettingsData | null = null;
+if (installations_result.ok && installations_result.value.length > 0) {
+	const installations = installations_result.value;
+	const repos_results = await Promise.all(
+		installations.map((installation) => client.github.installations.repos(installation.installation_id)),
+	);
+	const project_names = projects_result.ok
+		? Object.fromEntries(projects_result.value.map((p) => [p.id, p.name || p.project_id]))
+		: {};
+	github_data = {
+		installations: installations.map((installation) => ({
+			installation_id: installation.installation_id,
+			account_login: installation.account_login,
+			account_type: installation.account_type,
+			manage_url: installation.manage_url,
+		})),
+		repos: repos_results.flatMap((result, index) =>
+			result.ok
+				? result.value.map((row) => ({
+						...row,
+						installation_id: installations[index].installation_id,
+						installation_login: installations[index].account_login,
+					}))
+				: [],
+		),
+		project_names,
+	};
+}
 
 const [owner, repo] = project.repo_url ? project.repo_url.split("/").slice(-2) : [null, null];
 
@@ -37,6 +74,7 @@ if (owner && repo) {
 				project={project}
 				owner_id={user.id}
 				scanning={{ config: config.config, branches, scan_branch: project.scan_branch, user_tags: available_tags }}
+				github={github_data}
 				client:load
 			/>
 			<ScopedKeys projectId={project.id} client:load />
