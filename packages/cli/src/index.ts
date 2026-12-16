@@ -9,6 +9,7 @@ import { action_projects_create } from "./commands/projects";
 import { register_graph_commands } from "./graph-commands";
 import { register_github_commands } from "./github-commands";
 import { register_interface_commands } from "./interface-commands";
+import { register_login_commands, resolve_api_key } from "./login";
 import { register_plans_commands } from "./plans-commands";
 import { register_reviews_commands } from "./reviews-commands";
 import { register_signoff_commands } from "./signoff-commands";
@@ -33,20 +34,21 @@ import { parse_task_response } from "./task-response";
 import { type TaskUpdateOptions, build_task_update_input } from "./task-update";
 import { cli_version } from "./version";
 
-// Helper to get API client
+// Helper to get API client — key from the SecretStore (Keychain) first,
+// then the DEVPAD_API_KEY env fallback (task 3.2).
 function getApiClient(): ApiClient {
-	const apiKey = process.env.DEVPAD_API_KEY || Bun.env.DEVPAD_API_KEY;
-	const baseUrl = process.env.DEVPAD_BASE_URL || "https://devpad.tools/api/v1";
+	const base_url = process.env.DEVPAD_BASE_URL || "https://devpad.tools/api/v1";
+	const apiKey = resolve_api_key(base_url);
 
 	if (!apiKey) {
-		console.error(chalk.red("Error: DEVPAD_API_KEY environment variable is required"));
-		console.error(chalk.yellow("Get your API key from https://devpad.tools/account"));
+		console.error(chalk.red("Error: no devpad API key found"));
+		console.error(chalk.yellow("Run `devpad login`, or set the DEVPAD_API_KEY environment variable"));
 		process.exit(1);
 	}
 
 	return new ApiClient({
 		api_key: apiKey,
-		base_url: baseUrl,
+		base_url,
 	});
 }
 
@@ -715,6 +717,9 @@ register_reviews_commands(program, getApiClient);
 
 // devpad-inbox (task 2.5, AD-14) — `upstream file`.
 register_upstream_commands(program, getApiClient);
+
+// devpad-inbox (task 3.2, AD-15) — `devpad login|logout`.
+register_login_commands(program);
 
 // Pipelines subcommand group — `init` is fully local (no API key);
 // `artifacts upload` runs locally against the corpus backend;
