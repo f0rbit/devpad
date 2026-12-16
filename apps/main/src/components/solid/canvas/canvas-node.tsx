@@ -134,6 +134,8 @@ export default function CanvasNode(props: CanvasNodeProps) {
 	const now = new Date();
 	const issue = () => props.issue;
 	const upstream_views = () => props.upstream.map((b) => upstream_view(b, now)).toSorted((a, b) => b.days - a.days);
+	const has_cline = () =>
+		!is_map() && props.level !== "neighborhood" && (issue() !== null || upstream_views().length > 0);
 
 	return (
 		<>
@@ -155,7 +157,10 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					left: `${String(props.x)}px`,
 					top: `${String(props.y)}px`,
 					width: `${String(size().width)}px`,
-					height: `${String(size().height)}px`,
+					// A card carrying a cline row grows past the fixed box (dagre's spacing has room);
+					// every other card keeps the exact reserved height.
+					height: has_cline() ? undefined : `${String(size().height)}px`,
+					"min-height": has_cline() ? `${String(size().height)}px` : undefined,
 					display: props.visible ? undefined : "none",
 				}}
 				tabIndex={0}

@@ -3079,6 +3079,17 @@ button.outline-row {
 	overflow-wrap: anywhere;
 }
 
+.github-status-text {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+
+.github-status-text > svg {
+	flex: 0 0 auto;
+}
+
 .github-fallback-note {
 	margin: 0;
 }

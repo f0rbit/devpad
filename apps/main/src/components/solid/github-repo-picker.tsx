@@ -177,8 +177,13 @@ function SyncStatusLine(props: { row: RepoPickerRepo; syncing: boolean; on_sync:
 		>
 			{(reconciled) => (
 				<p class="github-status-line">
-					<RefreshCw size={14} /> synced {formatRelativeTime(new Date(reconciled))} ·{" "}
-					{String(props.row.open_count ?? 0)} open issues mirrored
+					<span class="github-status-text">
+						<RefreshCw size={14} />
+						<span>
+							synced {formatRelativeTime(new Date(reconciled))} · {String(props.row.open_count ?? 0)} open issues
+							mirrored
+						</span>
+					</span>
 					<Button variant="ghost" size="sm" loading={props.syncing} data-testid="repo-sync-now" onClick={props.on_sync}>
 						<RefreshCw size={14} /> sync now
 					</Button>
