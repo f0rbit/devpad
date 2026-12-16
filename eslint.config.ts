@@ -743,6 +743,30 @@ export default define_lint_config({
 			},
 		},
 		{
+			// The bare `lucide-solid` specifier resolves to a ~1,700-module barrel: one value
+			// import of it made every SSR page under `astro dev` ~345ms instead of ~5ms (and
+			// timed out e2e). Use per-icon paths (`lucide-solid/icons/x`). Type-only imports
+			// are fine. Uses the typescript-eslint variant (it has `allowTypeImports`) under
+			// its own rule name, so it never collides with the core `no-restricted-imports`
+			// blocks above.
+			files: ["apps/*/src/**", "packages/core/src/ui/**"],
+			rules: {
+				"@typescript-eslint/no-restricted-imports": [
+					"error",
+					{
+						paths: [
+							{
+								name: "lucide-solid",
+								allowTypeImports: true,
+								message:
+									'import icons per-icon: `import X from "lucide-solid/icons/x"` — the bare barrel makes SSR slow.',
+							},
+						],
+					},
+				],
+			},
+		},
+		{
 			// --- verification-hardening 2.3c (3/3): repo-wide `as never` / `as any` ban ---
 			// All non-test source (tests keep their pre-existing fixtures casts; they are
 			// tracked by task_ed8646a5). The ONE `no-restricted-syntax` array for these
