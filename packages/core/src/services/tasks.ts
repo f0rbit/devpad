@@ -297,7 +297,7 @@ export async function upsertTask(
 		const owned_check = await check_owned_fields(
 			db,
 			previous.id,
-			GITHUB_OWNED_TASK_FIELDS.filter((field) => data[field] !== undefined),
+			GITHUB_OWNED_TASK_FIELDS.filter((field) => data[field] !== undefined && data[field] !== previous[field]),
 			auth_channel,
 		);
 		if (!owned_check.ok) return owned_check;
