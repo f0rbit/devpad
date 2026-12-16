@@ -132,6 +132,25 @@
 	white-space: nowrap;
 }
 
+/* devpad-inbox (D2-A detached): a one-line muted note at the top of the header. */
+.editor-shell-note {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--space-2xs) var(--space-sm);
+	color: var(--fg-faint);
+	font-size: var(--text-xs);
+}
+
+.editor-shell-note a {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2xs);
+	color: inherit;
+	text-decoration: underline;
+	text-decoration-color: var(--fg-faint);
+}
+
 .editor-shell-status {
 	display: flex;
 	justify-content: space-between;

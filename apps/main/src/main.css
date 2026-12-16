@@ -725,18 +725,13 @@ button.outline-row {
 	font-variant-numeric: tabular-nums;
 }
 
-/* The part after the ref ("awaiting release" / "20d" / "+N") truncates first
-   and folds entirely on phones — the ref survives even on a 390px row. */
+/* The part after the ref ("awaiting release" / "20d" / "+N") truncates first —
+   the state never disappears entirely: the age stays at every width so a stale
+   upstream isn't carried by colour alone (the row title ellipsizes instead). */
 .inbox-chip-label {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-@media (max-width: 480px) {
-	.inbox-chip-label {
-		display: none;
-	}
 }
 
 /* The rail's issue reference: full ref, links out to the issue. */
@@ -759,7 +754,9 @@ button.outline-row {
 	row-gap: 4px;
 }
 
-/* The cline fact row under the chips: glyph, ellipsised facts, pinned "github ↗". */
+/* The cline fact row under the chips: glyph, truncating ref, fixed meta, and a
+   24px-square icon-only github link. The ref shrinks; the meta (state + age)
+   and the link never do, so state survives every width. */
 .canvas-cline {
 	display: flex;
 	align-items: center;
@@ -775,7 +772,7 @@ button.outline-row {
 	display: inline-flex;
 }
 
-.canvas-cline-text {
+.canvas-cline-ref {
 	flex: 0 1 auto;
 	min-width: 0;
 	overflow: hidden;
@@ -783,21 +780,28 @@ button.outline-row {
 	white-space: nowrap;
 }
 
+.canvas-cline-meta {
+	flex: none;
+	white-space: nowrap;
+}
+
 .canvas-cline-mono {
 	font-family: var(--font-mono);
 }
 
-.canvas-cline-link {
-	flex: 0 0 auto;
+.canvas-cline-open {
+	flex: none;
 	display: inline-flex;
 	align-items: center;
-	gap: 2px;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
 	margin-left: auto;
 	color: var(--accent);
 	text-decoration: none;
 }
 
-.canvas-cline-link:hover {
+.canvas-cline-open:hover {
 	text-decoration: underline;
 }
 
@@ -3014,18 +3018,56 @@ button.outline-row {
 	border-radius: var(--radius-sm);
 }
 
-/* Expanded repo list under an installation row (D8-A). */
+/* Installation row (D7-A): avatar · text column · actions. The row wraps, and
+   the text column keeps a floor (flex: 1 + min-width) so a narrow phone line
+   never squeezes the meta line to one character per line — the actions drop to
+   their own line instead. Same treatment as the expanded repo rows below. */
+.github-installation {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-2xs) var(--space-md);
+	padding: var(--space-ms) var(--space-md);
+	border-bottom: 1px solid var(--border);
+}
+
+.github-installation-text {
+	flex: 1;
+	min-width: 12ch;
+	display: flex;
+	flex-direction: column;
+	gap: var(--space-2xs);
+}
+
+.github-installation-name {
+	font-size: var(--text-sm);
+	line-height: var(--text-sm-lh);
+	font-weight: 500;
+	color: var(--fg);
+}
+
+.github-installation-actions {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--space-sm);
+	margin-left: auto;
+}
+
+/* The expanded repo list reads as a child of the installation: indented to the
+   name column (avatar 1.5rem + two column gaps of --space-md). */
 .github-repo-list {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-	padding: 2px 0 4px 1rem;
+	padding: 2px 0 4px 3rem;
 }
 
 .github-repo-row {
 	display: flex;
 	align-items: center;
 	gap: 8px;
+	flex-wrap: wrap;
 }
 
 .github-repo-row-grow {
@@ -3033,7 +3075,7 @@ button.outline-row {
 	flex-direction: column;
 	gap: 2px;
 	flex: 1;
-	min-width: 0;
+	min-width: 12ch;
 }
 
 .github-repo-mono {

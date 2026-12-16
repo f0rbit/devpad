@@ -807,6 +807,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 							ready={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).ready}
 							issue={graphTaskById().get(node.task.id)?.issue ?? null}
 							upstream={upstream_of(data().upstream, node.task.id)}
+							repoOwner={props.repoOwner}
 							connections={connectionCounts().get(node.task.id) ?? 0}
 							labelled={map_pill_labelled(node.task, pillsLabelled(), selectedId() === node.task.id)}
 							showPlacementCue={placementCueIds().has(node.task.id)}

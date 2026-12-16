@@ -6,7 +6,6 @@ import {
 	Banner,
 	Button,
 	Chevron,
-	ListRow,
 	Modal,
 	ModalBody,
 	ModalFooter,
@@ -153,18 +152,19 @@ function GithubConnectContent(props: GithubConnectProps) {
 				.filter((installation) => installation.claimed_at !== null)
 				.toSorted((a, b) => (b.claimed_at ?? "").localeCompare(a.claimed_at ?? ""))
 				.at(0);
+			const next_step = newest !== undefined && newest.unmapped_count > 0 ? " link repos to projects below." : "";
 			return {
 				code: "connected",
 				tone: "success" as const,
-				body: newest
-					? `connected ${newest.account_login}. ${String(newest.repo_count)} repos, ${String(newest.mapped_count)} linked to projects. first sync runs within 5 minutes.`
+				title: newest
+					? `connected ${newest.account_login}. ${String(newest.repo_count)} repos, ${String(newest.mapped_count)} linked to projects.${next_step} first sync runs within 5 minutes.`
 					: "connected github. first sync runs within 5 minutes.",
 			};
 		}
 		return {
 			code: props.callback.code,
 			tone: "error" as const,
-			body:
+			title:
 				CALLBACK_ERROR_COPY[props.callback.code as ClaimErrorCode] ??
 				`couldn't connect github (${props.callback.code}). try again.`,
 		};
@@ -195,14 +195,13 @@ function GithubConnectContent(props: GithubConnectProps) {
 					{(banner) => (
 						<Banner
 							tone={banner.tone}
+							title={banner.title}
 							onDismiss={() => {
 								set_banner_open(false);
 							}}
 							data-testid="github-callback-banner"
 							data-code={banner.code}
-						>
-							{banner.body}
-						</Banner>
+						/>
 					)}
 				</Show>
 				<Show when={result_banner()} keyed>
@@ -227,12 +226,11 @@ function GithubConnectContent(props: GithubConnectProps) {
 						<Banner
 							tone="error"
 							size="compact"
+							title={message}
 							onDismiss={() => {
 								set_connect_error(null);
 							}}
-						>
-							{message}
-						</Banner>
+						/>
 					)}
 				</Show>
 				<Show
@@ -285,8 +283,11 @@ function GithubConnectContent(props: GithubConnectProps) {
 				<ModalBody>
 					<div class="stack stack-sm">
 						<p class="text-sm">
-							{`devpad stops syncing its ${String(disconnect_target()?.repo_count ?? 0)} repos. mirrored tasks become ordinary
-							tasks and keep their issue links. the app stays installed on github until you uninstall it there.`}
+							{(disconnect_target()?.repo_count ?? 0) === 0
+								? "devpad stops syncing this account."
+								: `devpad stops syncing its ${String(disconnect_target()?.repo_count ?? 0)} repos.`}{" "}
+							mirrored tasks become ordinary tasks and keep their issue links. the app stays installed on github until
+							you uninstall it there.
 						</p>
 						<Show when={disconnect_error()} keyed>
 							{(message) => (
@@ -333,16 +334,21 @@ type InstallationRowProps = {
 
 function InstallationRow(props: InstallationRowProps) {
 	const [repos, set_repos] = createSignal<GithubRepoSyncRow[] | "loading" | null>(null);
-	const [open, set_open] = createSignal(false);
+	// First-connect UX: the list starts expanded whenever repos are still
+	// unlinked, so a new user lands on the linking UI instead of a collapsed row.
+	const [open, set_open] = createSignal(props.installation.unmapped_count > 0);
 	const [linking, set_linking] = createSignal<number | null>(null);
 	const [link_error, set_link_error] = createSignal<string | null>(null);
 	const installation = () => props.installation;
 	const suspended = () => installation().suspended_at !== null;
 
-	const repo_part = () =>
-		installation().repository_selection === "all"
-			? `all repos · ${String(installation().repo_count)}`
-			: `${String(installation().repo_count)} selected repos`;
+	const repo_part = () => {
+		const count = installation().repo_count;
+		if (count === 0) return "no repos yet";
+		return installation().repository_selection === "all"
+			? `all repos · ${String(count)}`
+			: `${String(count)} selected repos`;
+	};
 	const meta_line = () =>
 		suspended()
 			? `${repo_part()} · sync paused until unsuspended on github`
@@ -368,6 +374,11 @@ function InstallationRow(props: InstallationRowProps) {
 		set_open(next);
 		if (next) load_repos();
 	};
+
+	// Auto-expanded rows load their list on mount; the toggle only fetches after that.
+	onMount(() => {
+		if (open()) load_repos();
+	});
 
 	const linkable_projects = () => props.projects.filter((project) => project.repo_id === null);
 
@@ -440,41 +451,35 @@ function InstallationRow(props: InstallationRowProps) {
 
 	return (
 		<div class="stack stack-sm">
-			<ListRow
-				data-testid="github-installation"
-				data-login={installation().account_login}
-				leading={
-					<Avatar
-						name={installation().account_login}
-						class={installation().account_type === "Organization" ? "github-avatar-square" : undefined}
-					/>
-				}
-				title={
-					<span class="row row-sm">
+			<div class="github-installation" data-testid="github-installation" data-login={installation().account_login}>
+				<Avatar
+					name={installation().account_login}
+					class={installation().account_type === "Organization" ? "github-avatar-square" : undefined}
+				/>
+				<div class="github-installation-text">
+					<span class="row row-sm github-installation-name">
 						<span>{installation().account_login}</span>
 						<Badge>{installation().account_type === "Organization" ? "org" : "user"}</Badge>
 						<Show when={suspended()}>
 							<Badge variant="warning">suspended</Badge>
 						</Show>
 					</span>
-				}
-				subtitle={<span class="github-repo-meta">{meta_line()}</span>}
-				trailing={
-					<span class="row row-sm">
-						<Show when={installation().unmapped_count > 0}>
-							<Button variant="ghost" size="sm" data-testid="github-repos-toggle" onClick={toggle_repos}>
-								{open() ? "hide repos" : "show repos"} <Chevron expanded={open()} size={14} />
-							</Button>
-						</Show>
-						<a class="btn btn-ghost btn-sm" href={installation().manage_url} target="_blank" rel="noreferrer">
-							manage on github <ExternalLink size={14} />
-						</a>
-						<Button variant="ghost" tone="error" size="sm" onClick={props.on_disconnect}>
-							disconnect
+					<span class="github-repo-meta">{meta_line()}</span>
+				</div>
+				<span class="github-installation-actions">
+					<Show when={installation().unmapped_count > 0}>
+						<Button variant="ghost" size="sm" data-testid="github-repos-toggle" onClick={toggle_repos}>
+							{open() ? "hide repos" : "show repos"} <Chevron expanded={open()} size={14} />
 						</Button>
-					</span>
-				}
-			/>
+					</Show>
+					<a class="btn btn-ghost btn-sm" href={installation().manage_url} target="_blank" rel="noreferrer">
+						manage on github <ExternalLink size={14} />
+					</a>
+					<Button variant="ghost" tone="error" size="sm" onClick={props.on_disconnect}>
+						disconnect
+					</Button>
+				</span>
+			</div>
 			<Show when={open()}>
 				<div class="github-repo-list" data-testid="github-repos-expanded">
 					<Show when={repos() === "loading"}>

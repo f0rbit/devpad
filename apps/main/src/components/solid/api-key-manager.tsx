@@ -129,7 +129,7 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 		<Section
 			title={section_title}
 			level={2}
-			description="Keys authenticate the CLI, the MCP server and your own scripts."
+			description="keys authenticate the CLI, the MCP server and your own scripts."
 			actions={create_button}
 			data-testid="api-key-manager"
 		>
@@ -222,7 +222,7 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 				<ModalBody>
 					<div class="stack stack-sm">
 						<Banner tone="warning" size="compact">
-							Copy this key now. It won't be shown again.
+							copy this key now. it won't be shown again.
 						</Banner>
 						<CodeBlock code={createdKey() ?? ""} />
 					</div>
@@ -240,7 +240,7 @@ function ApiKeyManagerContent(props: ApiKeyManagerProps) {
 				</ModalHeader>
 				<ModalBody>
 					<p class="text-sm">
-						delete <strong>{deleteTarget()?.name || "this key"}</strong>? Anything using it loses access straight away.
+						delete <strong>{deleteTarget()?.name || "this key"}</strong>? anything using it loses access straight away.
 					</p>
 				</ModalBody>
 				<ModalFooter>

@@ -43,7 +43,7 @@ export type EditorShellProps = {
 	 * line — e.g. lock icon + "from repo#n · edit on github". No input.
 	 */
 	titleLocked?: JSX.Element;
-	/** Note shown above the header (e.g. a neutral Banner for a detached mirror). */
+	/** One-line muted note at the top of the header (e.g. a detached mirror's note). */
 	note?: JSX.Element;
 	fields?: readonly EditorField[];
 	/** Status line, e.g. "last saved 2 min ago · by you". */
@@ -67,10 +67,10 @@ export function EditorShell(props: EditorShellProps) {
 
 	return (
 		<div class={["editor-shell", props.class ?? ""].filter(Boolean).join(" ")} data-testid={props["data-testid"]}>
-			<Show when={props.note}>{props.note}</Show>
 			<Show when={props.error}>{props.error}</Show>
 
 			<div class="editor-shell-header">
+				<Show when={props.note}>{props.note}</Show>
 				<Show
 					when={props.titleLocked}
 					fallback={

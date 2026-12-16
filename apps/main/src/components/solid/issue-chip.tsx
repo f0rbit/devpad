@@ -123,19 +123,21 @@ export function IssueGlyphIcon(props: { glyph: IssueGlyphKind; size?: number }) 
 	return <Dynamic component={GLYPHS[props.glyph]} size={props.size ?? 12} aria-hidden="true" />;
 }
 
-/** The shared "github ↗" tail of a canvas cline. */
-export function ClineLink(props: { href: string }) {
+/** The icon-only `↗` tail of a canvas cline: a 24px hit area, labelled for AT. */
+export function ClineLink(props: { href: string; label: string }) {
 	return (
 		<a
-			class="canvas-cline-link"
+			class="canvas-cline-open"
 			href={props.href}
 			target="_blank"
 			rel="noreferrer"
+			aria-label={props.label}
+			title={props.label}
 			onClick={(e) => {
 				e.stopPropagation();
 			}}
 		>
-			github <ArrowUpRight size={11} aria-hidden="true" />
+			<ArrowUpRight size={12} aria-hidden="true" />
 		</a>
 	);
 }

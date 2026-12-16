@@ -13,10 +13,13 @@ import Zap from "lucide-solid/icons/zap";
 import { Show } from "solid-js";
 import GithubIcon from "@/components/solid/github-icon";
 import { ClineLink, IssueChip, IssueGlyphIcon, UpstreamChip } from "@/components/solid/issue-chip";
-import { issue_state_text, upstream_view } from "@/utils/github-issue";
+import { issue_state_text, short_ref, upstream_view } from "@/utils/github-issue";
 import type { CameraLevel } from "./camera";
 import { type ClipShape, FOLD_KINDS, node_size_for } from "./layout";
 import type { NodeProjection } from "./projections";
+
+/** The released-mode upstream variant: its meta is just this label (it implies "closed", and the card has no room for the full line). */
+const AWAITING_RELEASE = "awaiting release";
 
 export type CanvasNodeProps = {
 	readonly task: Task;
@@ -45,6 +48,8 @@ export type CanvasNodeProps = {
 	readonly issue: TaskIssueRead | null;
 	/** D4-B — this task's cross-project upstream blockers (`project_graph_response.upstream[task.id]`). */
 	readonly upstream: UpstreamBlocker[];
+	/** The project's mapped repo owner — shortens same-owner refs in the chips and clines (D1-B/D4-B). */
+	readonly repoOwner: string | null;
 	readonly onSelect: (id: string) => void;
 	readonly onPointerDownNode: (id: string, event: PointerEvent) => void;
 };
@@ -132,8 +137,10 @@ export default function CanvasNode(props: CanvasNodeProps) {
 	};
 	// Mount-time clock — the upstream wait's day count is per session, not live-ticking.
 	const now = new Date();
+	const owner = () => props.repoOwner ?? null;
 	const issue = () => props.issue;
-	const upstream_views = () => props.upstream.map((b) => upstream_view(b, now)).toSorted((a, b) => b.days - a.days);
+	const upstream_views = () =>
+		props.upstream.map((b) => upstream_view(b, now, owner())).toSorted((a, b) => b.days - a.days);
 	const has_cline = () =>
 		!is_map() && props.level !== "neighborhood" && (issue() !== null || upstream_views().length > 0);
 
@@ -206,9 +213,9 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					<div class="canvas-node-body">
 						<div class="canvas-node-chips" data-testid="canvas-node-chips">
 							<StatusBadge kind="task" value={progress()} size="sm" data-testid="canvas-chip-status" />
-							<Show when={issue()}>{(i) => <IssueChip issue={i()} text={`${i().repo}#${String(i().number)}`} />}</Show>
+							<Show when={issue()}>{(i) => <IssueChip issue={i()} text={`#${String(i().number)}`} />}</Show>
 							<Show when={upstream_views().length > 0}>
-								<UpstreamChip blockers={props.upstream} now={now} />
+								<UpstreamChip blockers={props.upstream} now={now} contextOwner={owner()} />
 							</Show>
 							<EdgeChip blocked={props.blocked} ready={props.ready} waiting={props.projection?.waiting ?? false} />
 							<span class="canvas-node-icons">
@@ -233,28 +240,42 @@ export default function CanvasNode(props: CanvasNodeProps) {
 						</div>
 						<Show when={issue()}>
 							{(i) => (
-								<div class="canvas-cline" data-testid="canvas-issue-line">
+								<div
+									class="canvas-cline"
+									data-testid="canvas-issue-line"
+									title={`${i().repo}#${String(i().number)} · ${issue_state_text(i())} · ${String(i().comments)} comments`}
+								>
 									<span class="canvas-cline-glyph" title="github issue">
 										<GithubIcon size={12} aria-hidden="true" />
 									</span>
-									<span class="canvas-cline-text">
-										<span class="canvas-cline-mono">{`${i().repo}#${String(i().number)}`}</span>
+									<span class="canvas-cline-ref">
+										<span class="canvas-cline-mono">{short_ref(i().repo, i().number, owner())}</span>
+									</span>
+									<span class="canvas-cline-meta">
 										{` · ${issue_state_text(i())} · ${String(i().comments)} comments`}
 									</span>
-									<ClineLink href={i().url} />
+									<ClineLink href={i().url} label={`open ${i().repo}#${String(i().number)} on github`} />
 								</div>
 							)}
 						</Show>
 						<Show when={upstream_views()[0]}>
 							{(view) => (
-								<div class="canvas-cline" data-testid="canvas-upstream-line">
+								<div
+									class="canvas-cline"
+									data-testid="canvas-upstream-line"
+									title={`waiting on ${view().full_ref} · ${view().state_text}${view().label ? ` · ${view().label}` : ""}`}
+								>
 									<IssueGlyphIcon glyph={view().glyph} />
-									<span class="canvas-cline-text">
-										{"waiting on "}
-										<span class="canvas-cline-mono">{view().full_ref}</span>
-										{` · ${view().state_text}${view().label ? ` · ${view().label}` : ""}`}
+									<span class="canvas-cline-ref">
+										{view().label === AWAITING_RELEASE ? "" : "waiting on "}
+										<span class="canvas-cline-mono">{view().ref}</span>
 									</span>
-									<ClineLink href={view().url} />
+									<span class="canvas-cline-meta">
+										{view().label === AWAITING_RELEASE
+											? ` · ${AWAITING_RELEASE}`
+											: ` · ${view().state_text}${view().label ? ` · ${view().label}` : ""}`}
+									</span>
+									<ClineLink href={view().url} label={`open ${view().full_ref} on github`} />
 								</div>
 							)}
 						</Show>

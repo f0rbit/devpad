@@ -195,7 +195,7 @@ function HistoryTimelineContent(props: HistoryTimelineProps) {
 			fallback={
 				<Empty
 					size="sm"
-					description="Nothing yet. Actions you take on projects and tasks appear here."
+					description="nothing yet. actions you take on projects and tasks appear here."
 					data-testid="history-empty"
 				/>
 			}

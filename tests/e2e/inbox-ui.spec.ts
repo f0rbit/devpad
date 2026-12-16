@@ -161,10 +161,12 @@ test.describe("inbox ui (github mirrors)", () => {
 		await expect(warning).toContainText("20d");
 		await expect(warning).toHaveAttribute("title", /f0rbit\/ui#17/);
 
-		// The fresh blocker (ui#15, link created at seed time) keeps the info tone.
+		// The fresh blocker (ui#15, link created at seed time) keeps the info tone,
+		// as does the closed released-mode blocker (ui#26 · awaiting release).
 		const info = page.locator('[data-testid="upstream-chip"][data-tone="info"]');
-		await expect(info).toHaveCount(1);
-		await expect(info).toContainText("ui#15");
+		await expect(info).toHaveCount(2);
+		await expect(info.filter({ hasText: "ui#15" })).toHaveCount(1);
+		await expect(info.filter({ hasText: "ui#26" })).toContainText("awaiting release");
 	});
 
 	test("detached mirror: the editor is unlocked again and saves", async ({ page, context }) => {
@@ -172,9 +174,14 @@ test.describe("inbox ui (github mirrors)", () => {
 		const original = "Detached mirror keeps its issue link";
 		await gotoEditor(page, E2E_TASK_MIRROR_DETACHED);
 
-		// D2-A detached: a neutral note, normal inputs back, the issue link kept.
+		// D2-A detached: a one-line muted note in the editor header, normal inputs
+		// back, the issue ref a real link, the issue link kept.
 		await expect(page.getByTestId("task-detached-note")).toContainText(`ui#${String(E2E_TASK_MIRROR_DETACHED_NUMBER)}`);
 		await expect(page.getByTestId("task-detached-note")).toContainText("no longer synced");
+		await expect(page.getByTestId("task-detached-issue-link")).toHaveAttribute(
+			"href",
+			`https://github.com/f0rbit/ui/issues/${String(E2E_TASK_MIRROR_DETACHED_NUMBER)}`,
+		);
 		const title = page.locator("input#title");
 		await expect(title).toBeEditable();
 		await expect(page.locator('[data-testid="task-status-locked"]')).toHaveCount(0);
@@ -217,6 +224,11 @@ test.describe("inbox ui (github mirrors)", () => {
 		await expect(org_row).toContainText("org");
 		await expect(org_row).toContainText("suspended");
 		await expect(org_row).toContainText("sync paused until unsuspended on github");
+
+		// First-connect UX: the user installation has unlinked repos, so its list
+		// is auto-expanded on load (the org has none and stays collapsed).
+		await expect(user_row.getByTestId("github-repos-toggle")).toContainText("hide repos");
+		await expect(page.getByTestId("github-repos-expanded")).toBeVisible();
 
 		// Disconnect confirm opens on the org row; cancelling mutates nothing.
 		await clickWithRetry(

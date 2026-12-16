@@ -44,6 +44,12 @@ export const E2E_REPO_GROUNDWORK = "f0rbit/groundwork" as const;
 /** Unmapped repo — D8 (open_count 2). */
 export const E2E_REPO_HACKERTUI_ID = 7703 as const;
 export const E2E_REPO_HACKERTUI = "f0rbit/hackertui" as const;
+/**
+ * Mapped repo of the "first sync pending" project (census `repo-sync-pending`):
+ * in the app and linked, but never reconciled (`last_reconciled_at` null).
+ */
+export const E2E_REPO_FORBIT_ASTRO_ID = 7704 as const;
+export const E2E_REPO_FORBIT_ASTRO = "f0rbit/forbit-astro" as const;
 
 // ─── Mirrored tasks (project A, created_by "github", task_issue bound) ──────
 
@@ -84,6 +90,12 @@ export const E2E_TASK_MIRROR_STALE_NUMBER = 17 as const;
 /** Open mirror whose blocks link into project B is fresh — D4's info tone. */
 export const E2E_TASK_MIRROR_FRESH = "task_e2e-inbox-mirror-fresh" as const;
 export const E2E_TASK_MIRROR_FRESH_NUMBER = 15 as const;
+/**
+ * Closed mirror in `complete_on: "released"` mode that blocks a project B
+ * consumer — the census upstream chip's "awaiting release" variant (D4).
+ */
+export const E2E_TASK_MIRROR_RELEASED_BLOCKER = "task_e2e-inbox-mirror-released-blocker" as const;
+export const E2E_TASK_MIRROR_RELEASED_BLOCKER_NUMBER = 26 as const;
 
 /** Age of the stale blocks link (window-relative at seed time) — past the 14-day warning threshold. */
 export const E2E_INBOX_STALE_LINK_DAYS = 20 as const;
@@ -105,12 +117,32 @@ export const E2E_TASK_CONSUMER_STALE_TITLE = "Sync the canvas layout with upstre
 /** Project B task blocked by E2E_TASK_MIRROR_FRESH (fresh link) — D4 info. */
 export const E2E_TASK_CONSUMER_FRESH = "task_e2e-inbox-consumer-fresh" as const;
 export const E2E_TASK_CONSUMER_FRESH_TITLE = "Adopt the shared rank helper" as const;
+/** Project B task blocked by E2E_TASK_MIRROR_RELEASED_BLOCKER — D4 awaiting-release chip. */
+export const E2E_TASK_CONSUMER_RELEASED = "task_e2e-inbox-consumer-released" as const;
+export const E2E_TASK_CONSUMER_RELEASED_TITLE = "Ship the shared rank helper" as const;
 
 // ─── Blocks links (task_link; `created_at` is D4's staleness basis) ─────────
 
 export const E2E_LINK_STALE_ID = `link_${E2E_TASK_MIRROR_STALE}-blocks-${E2E_TASK_CONSUMER_STALE}` as const;
 export const E2E_LINK_FRESH_ID = `link_${E2E_TASK_MIRROR_FRESH}-blocks-${E2E_TASK_CONSUMER_FRESH}` as const;
 export const E2E_LINK_HUMAN_ID = `link_${E2E_TASK_HUMAN}-blocks-${E2E_TASK_HUMAN_BLOCKS}` as const;
+export const E2E_LINK_RELEASED_ID =
+	`link_${E2E_TASK_MIRROR_RELEASED_BLOCKER}-blocks-${E2E_TASK_CONSUMER_RELEASED}` as const;
+
+// ─── More projects (settings picker states; census-only) ───────────────────
+
+/**
+ * Project mapped to `f0rbit/forbit-astro`, which has never been reconciled —
+ * the settings picker's "first sync pending" line (census `repo-sync-pending`).
+ */
+export const E2E_INBOX_PENDING_PROJECT_ID = "e2e-inbox-sync-pending" as const;
+/**
+ * Project whose `repo_url` names a repo that is NOT in any github app
+ * installation — the picker's "not in your github app" warning
+ * (census `repo-not-in-app`).
+ */
+export const E2E_INBOX_UNLISTED_PROJECT_ID = "e2e-inbox-unlisted" as const;
+export const E2E_INBOX_UNLISTED_REPO = "f0rbit/ghost-repo" as const;
 
 // ─── Second user (D7's "no installations" state) ────────────────────────────
 

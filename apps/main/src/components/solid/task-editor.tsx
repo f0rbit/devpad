@@ -6,7 +6,6 @@ import type { HistoryAction, Project, TagWithTypedColor, TaskWithDetails, Upsert
 import { Banner, Button, CodeBlock, Collapsible, Input, Section, SegmentedControl, Select, Textarea } from "@f0rbit/ui";
 import ExternalLink from "lucide-solid/icons/external-link";
 import Lock from "lucide-solid/icons/lock";
-import PackageIcon from "lucide-solid/icons/package";
 import Unlink from "lucide-solid/icons/unlink";
 import { createSignal, For, Show, type JSX } from "solid-js";
 import { createStore } from "solid-js/store";
@@ -92,11 +91,6 @@ const TaskEditorContent = ({
 	const description_locked = () => locked_fields_list().includes("description");
 	const completion_locked = () => is_completion_locked(task);
 	const completed_mirror = () => completion_locked() && state.progress === "COMPLETED";
-	// D3-A "awaiting release": the issue is closed but completes on the next release.
-	const released_pending = () => {
-		const i = issue();
-		return i?.state === "closed" && i.complete_on === "released" && state.progress !== "COMPLETED";
-	};
 	const detached = () => issue()?.detached === true;
 
 	const saveTask = async () => {
@@ -155,10 +149,10 @@ const TaskEditorContent = ({
 	);
 
 	// D3-A: a locked task's progress control — todo · doing live, `done` locked
-	// (lock icon, or the package icon while the closed issue awaits a release).
-	// A function, never an eager const: JSX built but not rendered during SSR
-	// leaves hydration keys with no DOM node, and the island then throws
-	// "e is not a function" on the client.
+	// with the lock glyph (open and released mirrors both; completion never
+	// comes from this editor). A function, never an eager const: JSX built but
+	// not rendered during SSR leaves hydration keys with no DOM node, and the
+	// island then throws "e is not a function" on the client.
 	const build_locked_status_items = () => [
 		{ value: "UNSTARTED", label: "todo", disabled: completed_mirror() },
 		{ value: "IN_PROGRESS", label: "doing", disabled: completed_mirror() },
@@ -167,7 +161,7 @@ const TaskEditorContent = ({
 			disabled: true,
 			label: (
 				<span class="row row-sm">
-					{released_pending() ? <PackageIcon size={12} /> : <Lock size={12} />}
+					<Lock size={12} />
 					done
 				</span>
 			),
@@ -197,14 +191,13 @@ const TaskEditorContent = ({
 
 	const status_field: EditorField = completion_locked()
 		? {
-				label: "status",
+				label: "progress",
 				id: "status-locked",
 				wide: true,
-				note: released_pending() ? "closed · awaiting release" : undefined,
 				control: (
 					<div class="stack stack-sm">
 						<SegmentedControl
-							label="status"
+							label="progress"
 							size="sm"
 							data-testid="task-status-locked"
 							value={state.progress}
@@ -343,7 +336,9 @@ const TaskEditorContent = ({
 			) : undefined,
 			control: description_locked() ? (
 				<div class="task-locked-body" data-testid="task-locked-description">
-					{task?.task.description ?? ""}
+					<Show when={task?.task.description} fallback={<span class="text-faint">no description on github</span>}>
+						{(text) => text()}
+					</Show>
 				</div>
 			) : (
 				<Textarea
@@ -381,21 +376,19 @@ const TaskEditorContent = ({
 	);
 
 	// D2-A, detached: the mirror's repo left the app — fields are editable again,
-	// with a neutral note explaining why (testid `task-detached-note`).
+	// with a one-line muted note in the editor header explaining why (testid
+	// `task-detached-note`); the issue ref stays a real link.
 	const detached_note = (
 		<Show when={detached()}>
-			<Banner
-				tone="neutral"
-				data-testid="task-detached-note"
-				title={
-					<span class="row row-sm">
-						<Unlink size={14} />
-						{`${issue()?.repo ?? ""}#${String(issue()?.number ?? "")}`} is no longer synced (the repo left the app)
-					</span>
+			<span class="editor-shell-note" data-testid="task-detached-note">
+				<Unlink size={14} aria-hidden="true" />
+				<a href={issue()?.url ?? "#"} target="_blank" rel="noreferrer" data-testid="task-detached-issue-link">
+					{`${issue()?.repo ?? ""}#${String(issue()?.number ?? "")}`}
+				</a>
+				{
+					" is no longer synced (the repo left the app) — title and description are yours to edit; the issue link stays."
 				}
-			>
-				title and description are yours to edit; the issue link stays.
-			</Banner>
+			</span>
 		</Show>
 	);
 

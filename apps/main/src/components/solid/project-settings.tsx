@@ -334,7 +334,7 @@ function ProjectSettingsContent({
 							}}
 						/>
 					</FormField>
-					<FormField label={repo_picker_data() ? "github repo" : "github url"} id="github_url">
+					<FormField label={repo_picker_data() ? "github repo" : "github url"} id="github_url" class="form-grid-wide">
 						<Show
 							when={repo_picker_data()}
 							keyed

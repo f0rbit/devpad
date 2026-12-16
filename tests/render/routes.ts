@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { ApiClient } from "@devpad/api";
-import { project, session } from "@devpad/schema/database/schema";
+import { project, session, user } from "@devpad/schema/database/schema";
 import { err, ok, type Result } from "@f0rbit/corpus";
 import { z } from "zod";
 import {
@@ -32,6 +32,8 @@ import { E2E_DENSITY_PROJECT_ID } from "../e2e/fixtures/density-ids";
 import {
 	E2E_INBOX_CONSUMER_PROJECT_ID,
 	E2E_INBOX_MIRROR_PROJECT_ID,
+	E2E_INBOX_PENDING_PROJECT_ID,
+	E2E_INBOX_UNLISTED_PROJECT_ID,
 	E2E_SESSION_NO_INSTALLATIONS,
 	E2E_TASK_MIRROR_DETACHED,
 	E2E_TASK_MIRROR_OPEN,
@@ -296,6 +298,26 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 			only: ["/project/:project_id/settings"],
 			require: { "/project/:project_id/settings": ["repo-picker", "repo-sync-status", "repo-sync-now"] },
 		},
+		{
+			// The picker of a repo that has never been reconciled: the "first sync
+			// pending" line (census `repo-sync-pending`).
+			name: "inbox · settings pending",
+			app: "main",
+			tag: "inbox-pending",
+			params: { project_id: slug_of(E2E_INBOX_PENDING_PROJECT_ID) },
+			only: ["/project/:project_id/settings"],
+			require: { "/project/:project_id/settings": ["repo-picker", "repo-sync-status"] },
+		},
+		{
+			// The picker of a repo that is in NO github app installation: the
+			// "not in your github app" warning (census `repo-not-in-app`).
+			name: "inbox · settings unlisted",
+			app: "main",
+			tag: "inbox-unlisted",
+			params: { project_id: slug_of(E2E_INBOX_UNLISTED_PROJECT_ID) },
+			only: ["/project/:project_id/settings"],
+			require: { "/project/:project_id/settings": ["repo-picker", "repo-sync-status"] },
+		},
 		{ name: "blog post", app: "blog", tag: "post", params: { slug: seeded.post.slug, uuid: seeded.post.uuid } },
 		{ name: "media", app: "media", params: {} },
 		{
@@ -558,12 +580,49 @@ const project_slugs = async (): Promise<Record<string, string>> =>
 		return Object.fromEntries(rows.map((row) => [row.id, row.slug]));
 	});
 
+/**
+ * A third boot: the same bundle WITHOUT the GitHub App config — the
+ * not-configured environment (`/account`'s `github-not-configured` note).
+ * It has its own D1 with just the E2E user + a dedicated session, so
+ * `/account` authenticates and renders the not-configured empty state.
+ * The census `github-not-configured` state navigates here mid-shot.
+ */
+const NO_APP_SESSION_ID = "render-crawl-session-no-app";
+export const NO_APP_SESSION_COOKIE_VALUE = NO_APP_SESSION_ID;
+/** Fixed seed timestamp for the unconfigured boot's user row (no ambient clock). */
+const UNCONFIGURED_SEED_AT = "2026-01-01T00:00:00.000Z";
+/** Filled in by `boot_render_env` once the unconfigured main is booted. */
+export const UNCONFIGURED_ORIGIN: { value: string } = { value: "" };
+
+/** User + session only — the unconfigured D1 has no other fixtures. */
+const seed_unconfigured_session = async (handle: WorkerdHandle): Promise<void> => {
+	set_test_db(d1_test_db(handle.drizzle));
+	await with_test_db(async (db) => {
+		await db
+			.insert(user)
+			.values({
+				id: E2E_USER_ID,
+				name: "E2E Test User",
+				email: `${E2E_USER_ID}@test.example`,
+				email_verified: UNCONFIGURED_SEED_AT,
+				image_url: "https://example.com/x.png",
+				github_id: 900_000_002,
+			})
+			.onConflictDoNothing();
+		await db
+			.insert(session)
+			.values({ id: NO_APP_SESSION_ID, userId: E2E_USER_ID, expiresAt: SESSION_EXPIRES_AT, access_token: null })
+			.onConflictDoNothing();
+	});
+};
+
 export type RenderEnv = { main: WorkerdHandle; orchestrator: WorkerdHandle; seeded: Seeded };
 
 /**
  * Boot the orchestrator and main bundles and seed them: the pipelines fixture
  * into the orchestrator's D1, the E2E fixture set + the crawl session into
- * main's D1 (registered as the active `TestDb`), then the API-created params.
+ * main's D1 (registered as the active `TestDb`), then the API-created params,
+ * then the not-configured second main (user + session only).
  * `on_boot` receives each handle as soon as it exists so the caller can
  * dispose it even when a later step throws.
  */
@@ -595,5 +654,13 @@ export const boot_render_env = async (on_boot: (handle: WorkerdHandle) => void):
 	});
 
 	const via_api = await seed_through_api(main);
-	return { main, orchestrator, seeded: { ...via_api, project_slugs: await project_slugs() } };
+	// Read the slugs BEFORE the unconfigured seed repoints the active TestDb at its own D1.
+	const slugs = await project_slugs();
+	const unconfigured = await start_workerd({ worker: "main", outbound: outbound_for(orchestrator.url) });
+	if (!unconfigured.ok) throw new Error(`unconfigured main boot failed: ${JSON.stringify(unconfigured.error)}`);
+	on_boot(unconfigured.value);
+	await seed_unconfigured_session(unconfigured.value);
+	set_test_db(d1_test_db(main.drizzle));
+	UNCONFIGURED_ORIGIN.value = unconfigured.value.url;
+	return { main, orchestrator, seeded: { ...via_api, project_slugs: slugs } };
 };

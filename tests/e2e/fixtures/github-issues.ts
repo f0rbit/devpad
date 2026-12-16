@@ -14,7 +14,8 @@
  *     └─ github_repo_sync
  *          ├─ f0rbit/ui         → e2e-inbox-mirror (mapped, reconciled 4m ago, 12 open)
  *          ├─ f0rbit/groundwork  (unmapped, 4 open)  ── D8
- *          └─ f0rbit/hackertui   (unmapped, 2 open)  ── D8
+ *          ├─ f0rbit/hackertui   (unmapped, 2 open)  ── D8
+ *          └─ f0rbit/forbit-astro → e2e-inbox-sync-pending (mapped, never reconciled)
  *   installation 921102 (Organization f0rbit-labs, all, claimed, SUSPENDED) ── D7
  *
  *   e2e-inbox-mirror (project A, repo f0rbit/ui)
@@ -24,11 +25,17 @@
  *     ├─ mirror-detached (#12 closed, detached_at set, task UNLOCKED)              D2
  *     ├─ mirror-stale    (#17 open, blocks consumer-stale, link 20d old)           D4 warning
  *     ├─ mirror-fresh    (#15 open, blocks consumer-fresh, fresh link)             D4 info
+ *     ├─ mirror-released-blocker (#26 closed released, blocks consumer-released)   D4 awaiting release
  *     └─ human task      (kind:"human", instructions, blocks a local task)         D5
  *
  *   e2e-inbox-consumer (project B, no repo)
- *     ├─ consumer-stale  (blocked by mirror-stale)
- *     └─ consumer-fresh  (blocked by mirror-fresh)
+ *     ├─ consumer-stale   (blocked by mirror-stale)
+ *     ├─ consumer-fresh   (blocked by mirror-fresh)
+ *     └─ consumer-released (blocked by mirror-released-blocker)
+ *
+ *   e2e-inbox-sync-pending (project C, repo f0rbit/forbit-astro) — settings
+ *     "first sync pending". e2e-inbox-unlisted (project D, repo_url points at
+ *     the uninstalled f0rbit/ghost-repo) — settings "not in your github app".
  *
  * Timestamps are WINDOW-RELATIVE (computed at seed time), never fixed dates —
  * the D4 staleness basis is the blocks link's `created_at` (AD-19) and 20 days
@@ -53,11 +60,16 @@ import type { Database as DrizzleDatabase } from "@devpad/schema/database/types"
 import { eq, inArray } from "drizzle-orm";
 import {
 	E2E_INBOX_CONSUMER_PROJECT_ID,
+	E2E_INBOX_PENDING_PROJECT_ID,
+	E2E_INBOX_UNLISTED_PROJECT_ID,
 	E2E_INSTALLATION_ORG_ID,
 	E2E_INSTALLATION_USER_ID,
 	E2E_LINK_FRESH_ID,
 	E2E_LINK_HUMAN_ID,
+	E2E_LINK_RELEASED_ID,
 	E2E_LINK_STALE_ID,
+	E2E_REPO_FORBIT_ASTRO,
+	E2E_REPO_FORBIT_ASTRO_ID,
 	E2E_REPO_GROUNDWORK,
 	E2E_REPO_GROUNDWORK_ID,
 	E2E_REPO_HACKERTUI,
@@ -66,6 +78,7 @@ import {
 	E2E_REPO_UI_ID,
 	E2E_SESSION_NO_INSTALLATIONS,
 	E2E_TASK_CONSUMER_FRESH,
+	E2E_TASK_CONSUMER_RELEASED,
 	E2E_TASK_CONSUMER_STALE,
 	E2E_TASK_HUMAN,
 	E2E_TASK_HUMAN_BLOCKS,
@@ -78,6 +91,7 @@ import {
 	E2E_TASK_MIRROR_OPEN,
 	E2E_TASK_MIRROR_OPEN_FOOTER,
 	E2E_TASK_MIRROR_RELEASED,
+	E2E_TASK_MIRROR_RELEASED_BLOCKER,
 	E2E_TASK_MIRROR_STALE,
 	E2E_USER_NO_INSTALLATIONS,
 	E2E_USER_ID,
@@ -91,6 +105,7 @@ export {
 	E2E_INSTALLATION_USER_ID,
 	E2E_LINK_FRESH_ID,
 	E2E_LINK_HUMAN_ID,
+	E2E_LINK_RELEASED_ID,
 	E2E_LINK_STALE_ID,
 	E2E_REPO_GROUNDWORK,
 	E2E_REPO_GROUNDWORK_ID,
@@ -101,6 +116,8 @@ export {
 	E2E_SESSION_NO_INSTALLATIONS,
 	E2E_TASK_CONSUMER_FRESH,
 	E2E_TASK_CONSUMER_FRESH_TITLE,
+	E2E_TASK_CONSUMER_RELEASED,
+	E2E_TASK_CONSUMER_RELEASED_TITLE,
 	E2E_TASK_CONSUMER_STALE,
 	E2E_TASK_CONSUMER_STALE_TITLE,
 	E2E_TASK_HUMAN,
@@ -143,6 +160,7 @@ const MIRROR_TASK_IDS = [
 	E2E_TASK_MIRROR_DETACHED,
 	E2E_TASK_MIRROR_STALE,
 	E2E_TASK_MIRROR_FRESH,
+	E2E_TASK_MIRROR_RELEASED_BLOCKER,
 ] as const;
 
 export async function seed_github_issue_fixtures(db: DrizzleDatabase): Promise<void> {
@@ -249,6 +267,43 @@ export async function seed_github_issue_fixtures(db: DrizzleDatabase): Promise<v
 		deleted: false,
 	} as never);
 
+	// ── Settings-picker projects (census `repo-sync-pending` / `repo-not-in-app`) ─
+	await db.insert(project).values({
+		id: E2E_INBOX_PENDING_PROJECT_ID,
+		owner_id: E2E_USER_ID,
+		name: E2E_INBOX_PENDING_PROJECT_ID,
+		project_id: E2E_INBOX_PENDING_PROJECT_ID,
+		description: "E2E fixture: mapped to a repo that has never been reconciled.",
+		repo_url: `https://github.com/${E2E_REPO_FORBIT_ASTRO}`,
+		repo_id: E2E_REPO_FORBIT_ASTRO_ID,
+		visibility: "PRIVATE",
+		status: "DEVELOPMENT",
+		created_at: days_ago(30),
+		updated_at: SEED_NOW,
+		created_by: "user",
+		modified_by: "user",
+		protected: false,
+		deleted: false,
+	} as never);
+
+	await db.insert(project).values({
+		id: E2E_INBOX_UNLISTED_PROJECT_ID,
+		owner_id: E2E_USER_ID,
+		name: E2E_INBOX_UNLISTED_PROJECT_ID,
+		project_id: E2E_INBOX_UNLISTED_PROJECT_ID,
+		description: "E2E fixture: repo_url names a repo outside every github app installation.",
+		repo_url: `https://github.com/f0rbit/ghost-repo`,
+		repo_id: null,
+		visibility: "PRIVATE",
+		status: "DEVELOPMENT",
+		created_at: days_ago(30),
+		updated_at: SEED_NOW,
+		created_by: "user",
+		modified_by: "user",
+		protected: false,
+		deleted: false,
+	} as never);
+
 	// ── Mirrored tasks (created_by "github" — the mirror owns their fields) ─
 	const base_task = {
 		owner_id: E2E_USER_ID,
@@ -327,6 +382,16 @@ export async function seed_github_issue_fixtures(db: DrizzleDatabase): Promise<v
 		rank: "i5",
 	} as never);
 
+	await db.insert(task).values({
+		...base_task,
+		id: E2E_TASK_MIRROR_RELEASED_BLOCKER,
+		title: "Publish the shared rank helper to npm",
+		kind: "task",
+		completion_policy: "manual",
+		progress: "UNSTARTED",
+		rank: "i8",
+	} as never);
+
 	// ── Local tasks: the human blocker's target (project A) + the two project B consumers ─
 	const local_task = { ...base_task, created_by: "user" as const, modified_by: "user" as const };
 
@@ -371,6 +436,16 @@ export async function seed_github_issue_fixtures(db: DrizzleDatabase): Promise<v
 		completion_policy: "manual",
 		progress: "UNSTARTED",
 		rank: "i1",
+	} as never);
+
+	await db.insert(task).values({
+		...consumer_task,
+		id: E2E_TASK_CONSUMER_RELEASED,
+		title: "Ship the shared rank helper",
+		kind: "task",
+		completion_policy: "manual",
+		progress: "UNSTARTED",
+		rank: "i2",
 	} as never);
 
 	// ── Mirror bindings (task_issue; issue numbers unique per repo) ────────
@@ -489,6 +564,24 @@ export async function seed_github_issue_fixtures(db: DrizzleDatabase): Promise<v
 		closed_at: null,
 	} as never);
 
+	await db.insert(task_issue).values({
+		task_id: E2E_TASK_MIRROR_RELEASED_BLOCKER,
+		...base_issue,
+		number: 26,
+		url: `https://github.com/${E2E_REPO_UI}/issues/26`,
+		node_id: "node_e2e-inbox-mirror-released-blocker",
+		state: "closed",
+		state_reason: "completed",
+		labels: ["release"],
+		author_login: "octocat",
+		author_association: "NONE",
+		comments: 0,
+		gh_updated_at: days_ago(2),
+		detached_at: null,
+		complete_on: "released",
+		closed_at: days_ago(2),
+	} as never);
+
 	// ── Repo sync state (D8) ──────────────────────────────────────────────
 	await db.insert(github_repo_sync).values({
 		repo_id: E2E_REPO_UI_ID,
@@ -535,6 +628,22 @@ export async function seed_github_issue_fixtures(db: DrizzleDatabase): Promise<v
 		created_at: days_ago(30),
 	} as never);
 
+	// The "first sync pending" repo: linked but never reconciled.
+	await db.insert(github_repo_sync).values({
+		repo_id: E2E_REPO_FORBIT_ASTRO_ID,
+		installation_id: E2E_INSTALLATION_USER_ID,
+		repo: E2E_REPO_FORBIT_ASTRO,
+		project_id: E2E_INBOX_PENDING_PROJECT_ID,
+		etag: null,
+		since: null,
+		backfilled_at: null,
+		backfill_page: null,
+		last_reconciled_at: null,
+		removed_at: null,
+		open_count: 6,
+		created_at: days_ago(30),
+	} as never);
+
 	// ── Blocks links (`created_at` is D4's staleness basis) ───────────────
 	await db.insert(task_link).values({
 		id: E2E_LINK_STALE_ID,
@@ -567,6 +676,21 @@ export async function seed_github_issue_fixtures(db: DrizzleDatabase): Promise<v
 	} as never);
 
 	await db.insert(task_link).values({
+		id: E2E_LINK_RELEASED_ID,
+		src_id: E2E_TASK_MIRROR_RELEASED_BLOCKER,
+		dst_id: E2E_TASK_CONSUMER_RELEASED,
+		kind: "blocks",
+		ref: null,
+		note: null,
+		created_at: days_ago(3),
+		updated_at: days_ago(3),
+		created_by: "user",
+		modified_by: "user",
+		protected: false,
+		deleted: false,
+	} as never);
+
+	await db.insert(task_link).values({
 		id: E2E_LINK_HUMAN_ID,
 		src_id: E2E_TASK_HUMAN,
 		dst_id: E2E_TASK_HUMAN_BLOCKS,
@@ -587,7 +711,9 @@ async function delete_github_issue_fixtures(db: DrizzleDatabase): Promise<void> 
 	await db
 		.delete(github_repo_sync)
 		.where(inArray(github_repo_sync.installation_id, [E2E_INSTALLATION_USER_ID, E2E_INSTALLATION_ORG_ID]));
-	await db.delete(task_link).where(inArray(task_link.id, [E2E_LINK_STALE_ID, E2E_LINK_FRESH_ID, E2E_LINK_HUMAN_ID]));
+	await db
+		.delete(task_link)
+		.where(inArray(task_link.id, [E2E_LINK_STALE_ID, E2E_LINK_FRESH_ID, E2E_LINK_RELEASED_ID, E2E_LINK_HUMAN_ID]));
 	await db
 		.delete(task)
 		.where(
@@ -597,10 +723,13 @@ async function delete_github_issue_fixtures(db: DrizzleDatabase): Promise<void> 
 				E2E_TASK_HUMAN_BLOCKS,
 				E2E_TASK_CONSUMER_STALE,
 				E2E_TASK_CONSUMER_FRESH,
+				E2E_TASK_CONSUMER_RELEASED,
 			]),
 		);
 	await db.delete(project).where(eq(project.id, E2E_INBOX_MIRROR_PROJECT_ID));
 	await db.delete(project).where(eq(project.id, E2E_INBOX_CONSUMER_PROJECT_ID));
+	await db.delete(project).where(eq(project.id, E2E_INBOX_PENDING_PROJECT_ID));
+	await db.delete(project).where(eq(project.id, E2E_INBOX_UNLISTED_PROJECT_ID));
 	await db
 		.delete(github_installation)
 		.where(inArray(github_installation.installation_id, [E2E_INSTALLATION_USER_ID, E2E_INSTALLATION_ORG_ID]));
