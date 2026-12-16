@@ -148,6 +148,7 @@ import type {
 	ReviewItem,
 	ThreadMarker,
 	UpsertHook,
+	UpstreamBlocker,
 } from "@devpad/schema/validation";
 import { project_graph_response } from "@devpad/schema/validation";
 
@@ -213,7 +214,14 @@ type ReadyResponse = { items: TaskRead[]; next_cursor: string | null };
 /** `rollups` is keyed by task id — see `packages/core/src/services/graph/rollup.ts`'s `RollupCounts`; a childless task is simply absent. */
 export type RollupCounts = { direct_done: number; direct_total: number; subtree_done: number; subtree_total: number };
 /** Keyed by task id — see `packages/core/src/services/graph/edge-summary.ts`'s `EdgeSummary`; single source of truth for the outline's row-level ⛓/ready/⚡/stale chips. */
-export type EdgeSummary = { blocked_count: number; ready: boolean; hook: boolean; stale: boolean };
+export type EdgeSummary = {
+	blocked_count: number;
+	ready: boolean;
+	hook: boolean;
+	stale: boolean;
+	/** devpad inbox (task 1.8, AD-19) — cross-project upstream blockers (see `UpstreamBlocker`). */
+	upstream: UpstreamBlocker[];
+};
 type TreeResponse = {
 	task: TaskRead;
 	descendants: TaskRead[];

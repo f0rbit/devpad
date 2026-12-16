@@ -109,6 +109,8 @@ app.get("/installations", async (c) => {
 			repo_count: entry.repo_count,
 			mapped_count: entry.mapped_count,
 			unmapped_count: entry.unmapped_count,
+			// task 1.8 (AD-19) — the GitHub settings page, built per account_type.
+			manage_url: installations.settings_url(entry.installation),
 		})),
 	);
 });
@@ -143,8 +145,10 @@ app.delete("/installations/:id", async (c) => {
 	return c.json({
 		unclaimed: true,
 		detached: result.value.detached,
-		// The real uninstall happens on GitHub — devpad only detaches its own mirrors.
-		uninstall_url: `https://github.com/settings/installations/${String(installation_id)}`,
+		// The real uninstall happens on GitHub — devpad only detaches its own
+		// mirrors. task 1.8: built by the ONE shared helper so org
+		// installations get the organizations path, not the user form.
+		uninstall_url: installations.settings_url(result.value.installation),
 	});
 });
 

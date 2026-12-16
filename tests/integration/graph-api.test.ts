@@ -70,8 +70,20 @@ describe("graph API — ownership, pagination, guarded writes", () => {
 		if (!result.ok) throw new Error(`tree failed: ${result.error.message}`);
 
 		// parent has an incomplete child — not ready; child is a fresh, unblocked leaf — ready.
-		expect(result.value.edge_summary[parent.id]).toEqual({ blocked_count: 0, ready: false, hook: false, stale: false });
-		expect(result.value.edge_summary[child.id]).toEqual({ blocked_count: 0, ready: true, hook: false, stale: false });
+		expect(result.value.edge_summary[parent.id]).toEqual({
+			blocked_count: 0,
+			ready: false,
+			hook: false,
+			stale: false,
+			upstream: [],
+		});
+		expect(result.value.edge_summary[child.id]).toEqual({
+			blocked_count: 0,
+			ready: true,
+			hook: false,
+			stale: false,
+			upstream: [],
+		});
 	});
 
 	test("POST /tasks/link then GET /tasks/:id/near shows the edge, DELETE /tasks/link/:id removes it", async () => {

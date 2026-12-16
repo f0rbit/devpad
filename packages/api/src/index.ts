@@ -114,7 +114,7 @@ export type {
 } from "@devpad/schema/types";
 export { GITHUB_OWNED_TASK_FIELDS } from "@devpad/schema/types";
 export type { GithubOwnedTaskField } from "@devpad/schema/types";
-export type { DecideCheckpointRequest, ReviewItem, ReviewItemKind } from "@devpad/schema/validation";
+export type { DecideCheckpointRequest, ReviewItem, ReviewItemKind, UpstreamBlocker } from "@devpad/schema/validation";
 export type {
 	ApplyResponse,
 	AuthMode,

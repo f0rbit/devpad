@@ -261,7 +261,7 @@ app.get("/:id/tree", requireAuth, async (c) => {
 	const rollups_result = await graph.rollups_for(db, all_ids);
 	if (!rollups_result.ok) return c.json({ error: rollups_result.error.kind }, 500);
 
-	const edge_summary_result = await graph.edge_summary_for(db, all_ids);
+	const edge_summary_result = await graph.edge_summary_for(db, all_ids, auth_user.id);
 	if (!edge_summary_result.ok) return c.json({ error: edge_summary_result.error.kind }, 500);
 
 	// devpad inbox (AD-19, task 1.7) — ownership rides every read (root +

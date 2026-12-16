@@ -1,4 +1,4 @@
-import type { TaskLink, TaskRead } from "@devpad/schema";
+import type { TaskLink, TaskRead, UpstreamBlocker } from "@devpad/schema";
 import { task, task_link } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
@@ -8,6 +8,7 @@ import { errors, type ServiceError } from "../errors.js";
 import { getProjectById } from "../projects.js";
 import { attach_ownership } from "./task-issues.js";
 import { type RollupCounts, rollups_for } from "./rollup.js";
+import { upstream_blockers_for } from "./edge-summary.js";
 
 /**
  * Whole-project graph read (v2.5, canvas home task P2.2). The canvas draws
@@ -35,6 +36,8 @@ export type ProjectGraph = {
 	tasks: TaskRead[];
 	links: TaskLink[];
 	rollups: Record<string, RollupCounts>;
+	/** devpad inbox (task 1.8, AD-19) — cross-project upstream blockers, keyed by the blocked task id. */
+	upstream: Partial<Record<string, UpstreamBlocker[]>>;
 };
 
 /**
@@ -100,5 +103,9 @@ export async function project_graph(
 	const tasks_result = await attach_ownership(db, task_rows, app_slug);
 	if (!tasks_result.ok) return tasks_result;
 
-	return ok({ tasks: tasks_result.value, links, rollups: rollups_result.value });
+	// devpad inbox (task 1.8, AD-19) — cross-project upstream blockers keyed
+	// by the blocked task id, scoped to the caller's own source tasks.
+	const upstream = await upstream_blockers_for(db, task_ids, owner_id);
+
+	return ok({ tasks: tasks_result.value, links, rollups: rollups_result.value, upstream });
 }

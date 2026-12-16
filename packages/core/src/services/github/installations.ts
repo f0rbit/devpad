@@ -425,6 +425,21 @@ export const repos_for_installation = async (
 export type DisconnectOutcome = { installation: GithubInstallation; detached: number };
 
 /**
+ * The GitHub settings page for one installation (task 1.8, AD-19) — the ONE
+ * helper for both `manage_url` on every installation read and the disconnect
+ * response's `uninstall_url`, so the org path can never drift from the user
+ * path. The UI never builds GitHub URLs itself.
+ */
+export const settings_url = (installation: {
+	installation_id: number;
+	account_type: GithubAccountType;
+	account_login: string;
+}): string =>
+	installation.account_type === "Organization"
+		? `https://github.com/organizations/${installation.account_login}/settings/installations/${String(installation.installation_id)}`
+		: `https://github.com/settings/installations/${String(installation.installation_id)}`;
+
+/**
  * Devpad-side disconnect (AD-10): unclaim (`user_id`/`claimed_at` cleared)
  * and detach the mirrors — the mirrors become ordinary devpad tasks and the
  * issue links are kept. Nothing is uninstalled on GitHub; the route answers

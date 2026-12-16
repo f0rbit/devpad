@@ -828,10 +828,29 @@ export const project_graph_rollup_counts = z.object({
 	subtree_done: z.number().int(),
 	subtree_total: z.number().int(),
 });
+
+// devpad inbox (task 1.8, AD-19) — the cross-project blockers a project's
+// tasks wait on: `blocks` edges whose SOURCE is a mirrored issue in another
+// project (D4's "ui#23 · awaiting release" chip). `linked_at` is the link's
+// `created_at` — the staleness basis, since the wire has no issue-updated
+// time. Same-project blockers stay ordinary in-project links.
+export const upstream_blocker = z.object({
+	task_id: z.string().min(1),
+	repo: z.string().min(1),
+	number: z.number().int().positive(),
+	url: z.string().min(1),
+	state: z.enum(TASK_ISSUE_STATES),
+	state_reason: z.string().nullable(),
+	complete_on: z.enum(TASK_ISSUE_COMPLETE_ON),
+	linked_at: z.string().min(1),
+});
+export type UpstreamBlocker = z.infer<typeof upstream_blocker>;
+
 export const project_graph_response = z.object({
 	tasks: z.array(project_graph_task),
 	links: z.array(project_graph_link),
 	rollups: z.record(z.string(), project_graph_rollup_counts),
+	upstream: z.record(z.string(), z.array(upstream_blocker)),
 });
 export type ProjectGraphResponse = z.infer<typeof project_graph_response>;
 

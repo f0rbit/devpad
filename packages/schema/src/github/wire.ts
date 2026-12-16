@@ -34,6 +34,10 @@ export const github_installation_wire = z.object({
 	repo_count: z.number().int(),
 	mapped_count: z.number().int(),
 	unmapped_count: z.number().int(),
+	// devpad inbox (task 1.8) — the GitHub settings page for this
+	// installation, built per account_type by the ONE shared helper
+	// (`installations.settings_url`); the UI never builds GitHub URLs itself.
+	manage_url: z.string().min(1),
 });
 
 export const github_installation_list_wire = z.array(github_installation_wire);

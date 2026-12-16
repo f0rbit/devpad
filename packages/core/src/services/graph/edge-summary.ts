@@ -7,11 +7,13 @@
  * (mirrors `rollups_for`'s shape/style — one indexed map, D1-param-chunked
  * via `batchedQuery`, never N+1) that the tree/list wire contract embeds.
  */
-import { hook, task, task_link } from "@devpad/schema/database/schema";
+import { hook, task, task_issue, task_link } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
+import type { UpstreamBlocker } from "@devpad/schema/validation";
 import { hook_trigger } from "@devpad/schema/validation";
 import { ok, type Result } from "@f0rbit/corpus";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { batchedQuery } from "../batch.js";
 import type { ServiceError } from "../errors.js";
 
@@ -24,6 +26,12 @@ export type EdgeSummary = {
 	hook: boolean;
 	/** `completed_via === 'policy'` AND a child was added/reopened since — sticky-completion semantics went stale. */
 	stale: boolean;
+	/**
+	 * devpad inbox (task 1.8, AD-19) — the CROSS-project blockers: `blocks`
+	 * edges whose source is a mirrored issue in another project. Same-project
+	 * blockers stay ordinary in-project links and never appear here.
+	 */
+	upstream: UpstreamBlocker[];
 };
 
 type OwnRow = {
@@ -53,6 +61,8 @@ async function blocked_counts_for(db: Database, task_ids: string[]): Promise<Rec
 					),
 				),
 		task_link.dst_id,
+		// kind + link.deleted + task.deleted + progress = 4 non-id bound params.
+		4,
 	);
 	const counts: Record<string, number> = {};
 	for (const row of rows) {
@@ -72,6 +82,8 @@ async function ids_with_incomplete_children(db: Database, task_ids: string[]): P
 				.from(task)
 				.where(and(condition, eq(task.deleted, false), ne(task.progress, "COMPLETED"))),
 		task.parent_id,
+		// deleted + progress = 2 non-id bound params.
+		2,
 	);
 	return new Set(rows.map((r) => r.parent_id).filter((id): id is string => id != null));
 }
@@ -97,6 +109,8 @@ async function hook_subscribed_ids(db: Database, own_rows: OwnRow[]): Promise<Se
 				.from(hook)
 				.where(and(condition, eq(hook.enabled, true), eq(hook.deleted, false))),
 		hook.project_id,
+		// enabled + deleted = 2 non-id bound params.
+		2,
 	);
 
 	const selectors_by_project = new Map<string, { subject_kind?: string }[]>();
@@ -129,10 +143,110 @@ const is_ready = (row: OwnRow, blocked_count: number, has_incomplete_children: b
 const is_stale = (row: OwnRow, has_incomplete_children: boolean): boolean =>
 	row.completed_via === "policy" && has_incomplete_children;
 
+/**
+ * task_link rows stamp `CURRENT_TIMESTAMP` (`YYYY-MM-DD HH:MM:SS`, UTC) while
+ * newer writes may carry an ISO string — normalise to ISO so `linked_at`
+ * sorts and renders like every other wire timestamp (same shape the inbox's
+ * `changed_at` normalisation applies).
+ */
+const to_iso = (raw: string): string =>
+	/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw) ? `${raw.replace(" ", "T")}Z` : raw;
+
+type BlockerRow = {
+	task_id: string | null;
+	repo: string;
+	number: number;
+	url: string;
+	state: "open" | "closed";
+	state_reason: string | null;
+	complete_on: "closed" | "released";
+	linked_created_at: string;
+};
+
+/**
+ * devpad inbox (task 1.8, AD-19) — the ONE batched reader for cross-project
+ * upstream blockers: `task_link.kind='blocks'`, alive, `dst_id` in the set,
+ * source task alive and not COMPLETED, joined to its mirror on the source.
+ * Only blockers the caller may see are returned — the source task must be
+ * the caller's OWN (an eq on the already-joined source row: one bound param,
+ * same scoping the owned-set subquery gives without a second scan). Same
+ * project on both ends is excluded — those are ordinary in-project links.
+ *
+ * Mirrors stay upstream even once detached (the issue still exists upstream
+ * and still blocks) and in released mode (closed + `complete_on='released'`
+ * clears only when the consumer's work ships) — the predicates never mention
+ * either; the caller decides presentation.
+ */
+export async function upstream_blockers_for(
+	db: Database,
+	task_ids: string[],
+	owner_id: string | null,
+): Promise<Partial<Record<string, UpstreamBlocker[]>>> {
+	if (task_ids.length === 0 || owner_id === null) return {};
+
+	const src_task = alias(task, "upstream_src");
+	const dst_task = alias(task, "upstream_dst");
+	const rows = await batchedQuery<BlockerRow>(
+		task_ids,
+		(condition) =>
+			db
+				.select({
+					task_id: task_link.dst_id,
+					repo: task_issue.repo,
+					number: task_issue.number,
+					url: task_issue.url,
+					state: task_issue.state,
+					state_reason: task_issue.state_reason,
+					complete_on: task_issue.complete_on,
+					linked_created_at: task_link.created_at,
+				})
+				.from(task_link)
+				.innerJoin(src_task, eq(src_task.id, task_link.src_id))
+				.innerJoin(task_issue, eq(task_issue.task_id, task_link.src_id))
+				.innerJoin(dst_task, eq(dst_task.id, task_link.dst_id))
+				.where(
+					and(
+						condition,
+						eq(task_link.kind, "blocks"),
+						eq(task_link.deleted, false),
+						eq(src_task.deleted, false),
+						ne(src_task.progress, "COMPLETED"),
+						eq(src_task.owner_id, owner_id),
+						// Cross-project only — a source task with no project is
+						// outside every project, so `IS NOT` keeps it visible.
+						sql`${src_task.project_id} IS NOT ${dst_task.project_id}`,
+					),
+				),
+		task_link.dst_id,
+		// kind + link.deleted + src.deleted + progress + owner = 5 non-id bound
+		// params (`IS NOT` compares columns, no bound values).
+		5,
+	);
+
+	const upstream: Partial<Record<string, UpstreamBlocker[]>> = {};
+	for (const row of rows) {
+		if (row.task_id === null) continue;
+		const entry: UpstreamBlocker = {
+			task_id: row.task_id,
+			repo: row.repo,
+			number: row.number,
+			url: row.url,
+			state: row.state,
+			state_reason: row.state_reason,
+			complete_on: row.complete_on,
+			linked_at: to_iso(row.linked_created_at),
+		};
+		const existing = upstream[row.task_id];
+		upstream[row.task_id] = existing ? [...existing, entry] : [entry];
+	}
+	return upstream;
+}
+
 /** Batch-reads the edge summary for a set of task ids — single source of truth for every ⛓/ready/⚡/stale chip. */
 export async function edge_summary_for(
 	db: Database,
 	task_ids: string[],
+	owner_id: string | null = null,
 ): Promise<Result<Partial<Record<string, EdgeSummary>>, ServiceError>> {
 	if (task_ids.length === 0) return ok({});
 
@@ -153,10 +267,14 @@ export async function edge_summary_for(
 		task.id,
 	);
 
-	const [blocked_counts, incomplete_children_ids, hook_ids] = await Promise.all([
+	// task 1.8 — `owner_id` scopes the upstream blockers to the caller's own
+	// source tasks; without an identity (internal callers) the field reads
+	// empty, never another tenant's blockers.
+	const [blocked_counts, incomplete_children_ids, hook_ids, upstream] = await Promise.all([
 		blocked_counts_for(db, task_ids),
 		ids_with_incomplete_children(db, task_ids),
 		hook_subscribed_ids(db, own_rows),
+		upstream_blockers_for(db, task_ids, owner_id),
 	]);
 
 	const now = new Date().toISOString();
@@ -169,6 +287,7 @@ export async function edge_summary_for(
 			ready: is_ready(row, blocked_count, has_incomplete_children, now),
 			hook: hook_ids.has(row.id),
 			stale: is_stale(row, has_incomplete_children),
+			upstream: upstream[row.id] ?? [],
 		};
 	}
 	return ok(summary);
