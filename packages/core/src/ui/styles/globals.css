@@ -265,8 +265,10 @@
    AI PROVENANCE
    ========================================================================== */
 
+/* inline-flex, not flex: a block-level flex box inside an inline status line
+   (the task editor's "updated …" span) forces the glyph onto its own line. */
 .ai-provenance {
-	display: flex;
+	display: inline-flex;
 	align-items: center;
 	flex-shrink: 0;
 }
