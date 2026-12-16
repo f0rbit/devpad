@@ -6,6 +6,7 @@ import {
 	type ProjectViewLayoutInput,
 	type Task,
 	type TaskLink,
+	type UpstreamBlocker,
 } from "@devpad/schema";
 import { Breadcrumb, type BreadcrumbItem, Kbd, Popover, SegmentedControl } from "@f0rbit/ui";
 import { curveBumpX, curveBumpY, line } from "d3-shape";
@@ -32,6 +33,8 @@ import { build_spatial_index } from "./spatial-index";
 export type CanvasSurfaceProps = {
 	readonly projectId: string;
 	readonly projectName: string;
+	/** The project's mapped repo owner (`project.repo_url`'s first path segment) — shortens same-owner upstream refs (D4-B). */
+	readonly repoOwner: string | null;
 	readonly initial: ProjectGraphResponse;
 };
 
@@ -96,14 +99,29 @@ type EdgeChips = { readonly blocked: boolean; readonly ready: boolean };
 const NO_EDGE_CHIPS: EdgeChips = { blocked: false, ready: false };
 
 /**
+ * `upstream` is a wire `Record<task_id, UpstreamBlocker[]>` — a task with no
+ * blockers is usually absent entirely, so reads go through this null-safe
+ * accessor (Partial<Record> semantics per the AGENTS.md "Record lies" gotcha).
+ */
+const upstream_of = (upstream: ProjectGraphResponse["upstream"], id: string): UpstreamBlocker[] =>
+	id in upstream ? upstream[id] : [];
+
+/**
  * Client-side simplification of `packages/core/src/services/graph/edge-summary.ts`'s
  * `blocked_count`/`ready` — the canvas already holds the WHOLE project graph
  * (tasks + links), so this derives straight from that instead of adding a
  * fourth batched fetch alongside `projections.ts`. Deliberately drops the
  * `hook`/`stale` fields the outline's `EdgeSummary` also carries — those need
  * server-side hook-table/completed_via data this surface doesn't load.
+ * `upstream` (D4-B) doesn't get its own chip here (the node card shows the
+ * UpstreamChip) but blocks the same way: a consumer is never `ready` while it
+ * waits on another repo.
  */
-function edge_chips_for(tasks: readonly Task[], links: readonly TaskLink[]): Map<string, EdgeChips> {
+function edge_chips_for(
+	tasks: readonly Task[],
+	links: readonly TaskLink[],
+	upstream: ProjectGraphResponse["upstream"],
+): Map<string, EdgeChips> {
 	const incomplete_ids = new Set(tasks.filter((t) => t.progress !== "COMPLETED").map((t) => t.id));
 	const blocked_by = new Map<string, number>();
 	for (const link of links) {
@@ -120,12 +138,14 @@ function edge_chips_for(tasks: readonly Task[], links: readonly TaskLink[]): Map
 	const result = new Map<string, EdgeChips>();
 	for (const task of tasks) {
 		const blocked_count = blocked_by.get(task.id) ?? 0;
+		const waiting_on_upstream = task.id in upstream && upstream[task.id].length > 0;
 		const has_incomplete_children = parents_with_open_children.has(task.id);
 		const ready =
 			task.progress !== "COMPLETED" &&
 			(!task.start_time || task.start_time <= now) &&
 			!has_incomplete_children &&
-			blocked_count === 0;
+			blocked_count === 0 &&
+			!waiting_on_upstream;
 		result.set(task.id, { blocked: blocked_count > 0, ready });
 	}
 	return result;
@@ -254,7 +274,9 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	});
 
 	const layout = createMemo(() => layout_graph(data().tasks, data().links, undefined, layoutViewport()));
-	const edgeChips = createMemo(() => edge_chips_for(data().tasks, data().links));
+	const edgeChips = createMemo(() => edge_chips_for(data().tasks, data().links, data().upstream));
+	/** Graph rows carry the AD-19 ownership facts — layout nodes hold the plain `Task`, so the chip props read them from here. */
+	const graphTaskById = createMemo(() => new Map(data().tasks.map((t) => [t.id, t])));
 	const connectionCounts = createMemo(() => {
 		const counts = new Map<string, number>();
 		for (const link of data().links) {
@@ -783,6 +805,8 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 							programmatic={placedLayout().programmaticIds.has(node.task.id)}
 							blocked={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).blocked}
 							ready={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).ready}
+							issue={graphTaskById().get(node.task.id)?.issue ?? null}
+							upstream={upstream_of(data().upstream, node.task.id)}
 							connections={connectionCounts().get(node.task.id) ?? 0}
 							labelled={map_pill_labelled(node.task, pillsLabelled(), selectedId() === node.task.id)}
 							showPlacementCue={placementCueIds().has(node.task.id)}

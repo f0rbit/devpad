@@ -1,6 +1,6 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
-import type { Task } from "@devpad/schema";
+import type { TaskRead } from "@devpad/api";
 import { Button, Empty, Input, Kbd, Tree } from "@f0rbit/ui";
 import Plus from "lucide-solid/icons/plus";
 import { createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
@@ -19,7 +19,7 @@ const GraphLens = lazy(() => import("../lenses/graph-lens"));
 const MilestoneLens = lazy(() => import("../lenses/milestone-lens"));
 
 export type OutlineProps = {
-	project: { id: string; name: string };
+	project: { id: string; name: string; repoOwner: string | null };
 	ownerId: string;
 	initial: Omit<OutlineStoreInput, "ownerId" | "projectId">;
 };
@@ -240,7 +240,7 @@ function OutlineContent(props: OutlineProps) {
 		containerRef?.focus();
 	};
 
-	const selectedTask = (): Task | null => {
+	const selectedTask = (): TaskRead | null => {
 		const id = store.selected();
 		return id ? (store.tasks[id] ?? null) : null;
 	};
@@ -360,7 +360,10 @@ function OutlineContent(props: OutlineProps) {
 			<div class="outline-toasts">
 				<For each={store.toasts()}>
 					{(t) => (
-						<div class={`outline-toast outline-toast-${t.kind}${t.leaving ? " outline-toast-leaving" : ""}`}>
+						<div
+							class={`outline-toast outline-toast-${t.kind}${t.leaving ? " outline-toast-leaving" : ""}`}
+							data-testid={t.testid}
+						>
 							{t.message}
 						</div>
 					)}

@@ -1,5 +1,5 @@
 import { DUE_STATE, due_state_of, StatusBadge, TASK_PROGRESS } from "@devpad/core/ui";
-import type { SdlcStage, Task } from "@devpad/schema";
+import type { TaskIssueRead, Task, SdlcStage, UpstreamBlocker } from "@devpad/schema";
 import { Badge, MiniChart, ProgressRing } from "@f0rbit/ui";
 import Bot from "lucide-solid/icons/bot";
 import FileText from "lucide-solid/icons/file-text";
@@ -11,6 +11,9 @@ import Target from "lucide-solid/icons/target";
 import Watch from "lucide-solid/icons/watch";
 import Zap from "lucide-solid/icons/zap";
 import { Show } from "solid-js";
+import GithubIcon from "@/components/solid/github-icon";
+import { ClineLink, IssueChip, IssueGlyphIcon, UpstreamChip } from "@/components/solid/issue-chip";
+import { issue_state_text, upstream_view } from "@/utils/github-issue";
 import type { CameraLevel } from "./camera";
 import { type ClipShape, FOLD_KINDS, node_size_for } from "./layout";
 import type { NodeProjection } from "./projections";
@@ -38,6 +41,10 @@ export type CanvasNodeProps = {
 	readonly showPlacementCue: boolean;
 	/** Lazily fetched only for visible node/detail-LOD nodes (see `projections.ts`) — null until loaded, undefined if never requested. */
 	readonly projection: NodeProjection | null | undefined;
+	/** D1-B — the task's mirror binding (`project_graph_task.issue`); null when unmirrored. */
+	readonly issue: TaskIssueRead | null;
+	/** D4-B — this task's cross-project upstream blockers (`project_graph_response.upstream[task.id]`). */
+	readonly upstream: UpstreamBlocker[];
 	readonly onSelect: (id: string) => void;
 	readonly onPointerDownNode: (id: string, event: PointerEvent) => void;
 };
@@ -123,6 +130,10 @@ export default function CanvasNode(props: CanvasNodeProps) {
 		const stage = props.task.stage;
 		return stage ? `${props.task.kind} · ${STAGE_LABEL[stage]}` : props.task.kind;
 	};
+	// Mount-time clock — the upstream wait's day count is per session, not live-ticking.
+	const now = new Date();
+	const issue = () => props.issue;
+	const upstream_views = () => props.upstream.map((b) => upstream_view(b, now)).toSorted((a, b) => b.days - a.days);
 
 	return (
 		<>
@@ -190,6 +201,10 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					<div class="canvas-node-body">
 						<div class="canvas-node-chips" data-testid="canvas-node-chips">
 							<StatusBadge kind="task" value={progress()} size="sm" data-testid="canvas-chip-status" />
+							<Show when={issue()}>{(i) => <IssueChip issue={i()} text={`${i().repo}#${String(i().number)}`} />}</Show>
+							<Show when={upstream_views().length > 0}>
+								<UpstreamChip blockers={props.upstream} now={now} />
+							</Show>
 							<EdgeChip blocked={props.blocked} ready={props.ready} waiting={props.projection?.waiting ?? false} />
 							<span class="canvas-node-icons">
 								<Show when={props.projection?.docsStatus}>
@@ -211,6 +226,33 @@ export default function CanvasNode(props: CanvasNodeProps) {
 								</Show>
 							</span>
 						</div>
+						<Show when={issue()}>
+							{(i) => (
+								<div class="canvas-cline" data-testid="canvas-issue-line">
+									<span class="canvas-cline-glyph" title="github issue">
+										<GithubIcon size={12} aria-hidden="true" />
+									</span>
+									<span class="canvas-cline-text">
+										<span class="canvas-cline-mono">{`${i().repo}#${String(i().number)}`}</span>
+										{` · ${issue_state_text(i())} · ${String(i().comments)} comments`}
+									</span>
+									<ClineLink href={i().url} />
+								</div>
+							)}
+						</Show>
+						<Show when={upstream_views()[0]}>
+							{(view) => (
+								<div class="canvas-cline" data-testid="canvas-upstream-line">
+									<IssueGlyphIcon glyph={view().glyph} />
+									<span class="canvas-cline-text">
+										{"waiting on "}
+										<span class="canvas-cline-mono">{view().full_ref}</span>
+										{` · ${view().state_text}${view().label ? ` · ${view().label}` : ""}`}
+									</span>
+									<ClineLink href={view().url} />
+								</div>
+							)}
+						</Show>
 					</div>
 				</Show>
 			</article>

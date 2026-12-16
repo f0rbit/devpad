@@ -1,8 +1,9 @@
 import { rank_between } from "@devpad/schema";
-import type { Task } from "@devpad/schema";
+import type { Task, TaskRead } from "@devpad/schema";
 import { createSignal } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
 import { track } from "@/lib/pulse";
+import { is_completion_locked } from "@/utils/task-status";
 import {
 	buildOutlineNodes,
 	childrenOf,
@@ -24,20 +25,35 @@ const prefersReducedMotion = (): boolean =>
 	typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export type ToastKind = "info" | "error" | "hook";
-export type Toast = { id: string; message: string; kind: ToastKind; leaving: boolean };
+export type Toast = { id: string; message: string; kind: ToastKind; leaving: boolean; testid?: string };
 
 export type OutlineStoreInput = {
 	ownerId: string;
 	projectId: string;
-	zoomTask: Task | null;
+	zoomTask: TaskRead | null;
+	/** Plain rows — the ancestors read isn't one of AD-19's enriched reads. */
 	ancestors: Task[];
-	nodes: Task[];
+	nodes: TaskRead[];
 	rollups: Partial<Record<string, RollupCounts>>;
 	edgeSummary: Partial<Record<string, EdgeSummary>>;
 };
 
 const collectIds = (nodes: OutlineTreeNode[]): string[] =>
 	nodes.flatMap((n) => [n.id, ...(n.children ? collectIds(n.children) : [])]);
+
+type OwnershipFacts = { issue: TaskRead["issue"]; locked_fields: TaskRead["locked_fields"] };
+
+/**
+ * Some write envelopes return the plain task row (done/reopen) and some carry
+ * the AD-19 ownership facts alongside it (upsert/find). A refresh must never
+ * drop the mirror binding — the issue chip and the locked-done guard both
+ * read it from the cached row.
+ */
+const keep_ownership = (previous: TaskRead | undefined, row: Task, ownership?: OwnershipFacts): TaskRead => ({
+	...row,
+	issue: ownership ? ownership.issue : (previous?.issue ?? null),
+	locked_fields: ownership ? ownership.locked_fields : (previous?.locked_fields ?? []),
+});
 
 /** Walks the already-built (windowed + compacted) tree in display order — the exact order j/k navigates. */
 function flattenVisible(nodes: OutlineTreeNode[], expanded: ReadonlySet<string>): string[] {
@@ -84,7 +100,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			}),
 		);
 	};
-	const [zoomTask, setZoomTask] = createSignal<Task | null>(input.zoomTask);
+	const [zoomTask, setZoomTask] = createSignal<TaskRead | null>(input.zoomTask);
 	const [ancestors, setAncestors] = createSignal<Task[]>(input.ancestors);
 
 	const initialNodes = buildOutlineNodes(input.zoomTask?.id ?? null, tasks, new Set(), new Set(), WINDOW_SIZE);
@@ -100,9 +116,9 @@ export function createOutlineStore(input: OutlineStoreInput) {
 	const nodes = () => buildOutlineNodes(zoomTask()?.id ?? null, tasks, compactOpen(), windowOpen(), WINDOW_SIZE);
 	const visibleIds = () => flattenVisible(nodes(), expanded());
 
-	const toast = (message: string, kind: ToastKind = "info") => {
+	const toast = (message: string, kind: ToastKind = "info", testid?: string) => {
 		const id = crypto.randomUUID();
-		setToasts((prev) => [...prev, { id, message, kind, leaving: false }]);
+		setToasts((prev) => [...prev, { id, message, kind, leaving: false, testid }]);
 		setTimeout(() => {
 			setToasts((prev) => prev.map((t) => (t.id === id ? { ...t, leaving: true } : t)));
 			setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== id)), TOAST_EXIT_MS);
@@ -172,13 +188,22 @@ export function createOutlineStore(input: OutlineStoreInput) {
 		if (!task || pending().has(id)) return;
 		if (hasChildren(id, tasks)) return; // parent rows advance via zoom, not the status dot
 
+		// D3: a github-mirrored task's done is github's, not the UI's — never
+		// send /done, just say where completion comes from. UNSTARTED →
+		// IN_PROGRESS stays user-owned.
+		if (task.progress === "IN_PROGRESS" && is_completion_locked(task)) {
+			const ref = task.issue ? `#${String(task.issue.number)}` : "its issue";
+			toast(`done comes from github: close ${ref}, or merge a PR with "Fixes ${ref}".`, "info", "mirror-done-hint");
+			return;
+		}
+
 		if (task.progress === "UNSTARTED") {
 			await withPending(id, () => api.startTask(id, input.ownerId)).then((result) => {
 				if (!result.ok) {
 					toast(`couldn't start "${task.title}": ${result.error.message}`, "error");
 					return;
 				}
-				setTasks(id, "progress", "IN_PROGRESS");
+				setTasks(id, keep_ownership(tasks[id], result.value.task, result.value));
 			});
 			return;
 		}
@@ -189,7 +214,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			if (!result.ok) {
 				if (result.error.status_code === 409) {
 					const reload = await api.reloadTask(id);
-					if (reload.ok && reload.value) setTasks(id, reload.value.task);
+					if (reload.ok && reload.value) setTasks(id, keep_ownership(tasks[id], reload.value.task, reload.value));
 					toast(`"${task.title}" changed elsewhere — reloaded`, "error");
 					return;
 				}
@@ -197,7 +222,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 				return;
 			}
 
-			setTasks(id, result.value.completed);
+			setTasks(id, keep_ownership(tasks[id], result.value.completed));
 			flash(id);
 			bumpRollupUpChain(id);
 			markNotReady(id);
@@ -210,7 +235,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			// updates instantly, with one summary toast instead of a beat per hop.
 			if (prefersReducedMotion()) {
 				result.value.bubbled.forEach((step) => {
-					setTasks(step.task.id, step.task);
+					setTasks(step.task.id, keep_ownership(tasks[step.task.id], step.task));
 					bumpRollupUpChain(step.task.id);
 					markNotReady(step.task.id);
 				});
@@ -222,7 +247,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 				result.value.bubbled.forEach((step, i) => {
 					setTimeout(
 						() => {
-							setTasks(step.task.id, step.task);
+							setTasks(step.task.id, keep_ownership(tasks[step.task.id], step.task));
 							flash(step.task.id);
 							bumpRollupUpChain(step.task.id);
 							markNotReady(step.task.id);
@@ -247,7 +272,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			toast(`couldn't reopen "${task.title}": ${result.error.message}`, "error");
 			return;
 		}
-		setTasks(id, result.value.reopened);
+		setTasks(id, keep_ownership(tasks[id], result.value.reopened));
 	};
 
 	const startRename = (id: string) => setRenamingId(id);
@@ -262,7 +287,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			toast(`rename failed: ${result.error.message}`, "error");
 			return;
 		}
-		setTasks(id, result.value.task);
+		setTasks(id, keep_ownership(tasks[id], result.value.task, result.value));
 	};
 
 	const addChild = async (parentId: string | null, title: string) => {
@@ -281,7 +306,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			toast(`couldn't add "${trimmed}": ${result.error.message}`, "error");
 			return;
 		}
-		setTasks(result.value.task.id, result.value.task);
+		setTasks(result.value.task.id, keep_ownership(undefined, result.value.task, result.value));
 		if (parentId) expand(parentId);
 		setSelected(result.value.task.id);
 		track("outline_task_created", { project_id: input.projectId, task_id: result.value.task.id });
@@ -343,7 +368,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			toast(`couldn't reorder "${task.title}": ${result.error.message}`, "error");
 			return;
 		}
-		setTasks(id, result.value.task);
+		setTasks(id, keep_ownership(tasks[id], result.value.task, result.value));
 	};
 
 	return {
