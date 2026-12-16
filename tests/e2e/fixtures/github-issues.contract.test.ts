@@ -4,8 +4,10 @@
  * bun:sqlite, and the inbox fixture's delete/insert order must hold with FKs
  * enforced (the render crawl seeds D1 with FKs ON).
  *
- * Not part of `test:unit` (that script only covers `packages/` + `apps/`); run it
- * directly: `bun test tests/e2e/fixtures/github-issues.contract.test.ts`
+ * Runs under `test:unit` (the script's path list includes
+ * `tests/e2e/fixtures/`, the only test file there). Needs the `@devpad/schema`
+ * dist built (CI builds it before `test:unit`; locally `bun run build:api`
+ * first — the BUN_MIGRATIONS_DIR gotcha).
  */
 import { github_installation, github_repo_sync, task, task_issue } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";

@@ -10,6 +10,7 @@
  *   seeds them (fixtures, the crawl session, API-created params).
  */
 import { readFileSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { ApiClient } from "@devpad/api";
 import { project, session } from "@devpad/schema/database/schema";
@@ -28,6 +29,14 @@ import { E2E_CANVAS_PROJECT_ID } from "../e2e/fixtures/canvas-ids";
 import { E2E_CANVAS_P3_PROJECT_ID } from "../e2e/fixtures/canvas-p3-ids";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "../e2e/fixtures/canvas-staging";
 import { E2E_DENSITY_PROJECT_ID } from "../e2e/fixtures/density-ids";
+import {
+	E2E_INBOX_CONSUMER_PROJECT_ID,
+	E2E_INBOX_MIRROR_PROJECT_ID,
+	E2E_SESSION_NO_INSTALLATIONS,
+	E2E_TASK_MIRROR_DETACHED,
+	E2E_TASK_MIRROR_OPEN,
+	E2E_TASK_MIRROR_RELEASED,
+} from "../e2e/fixtures/github-issues-ids";
 import { E2E_OUTLINE_PROJECT_ID, E2E_TASK_CHILD_1, E2E_TASK_MILESTONE } from "../e2e/fixtures/outline-ids";
 import {
 	E2E_EXTERNAL_PROJECT_ID,
@@ -177,7 +186,9 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 				goal_id: seeded.goal_id,
 			},
 			// The populated pulse fixture project: the overview renders its KPI strip, not the SDK empty state.
-			require: { [PULSE_ROUTE]: ["pulse-kpis"] },
+			// /account has no params, so this (the first main context) is the one that plans it — the github
+			// section + installation rows are the 5.7 /account page's proof.
+			require: { [PULSE_ROUTE]: ["pulse-kpis"], "/account": ["github-section", "github-installation"] },
 		},
 		{
 			name: "pipeline · awaiting approval",
@@ -231,6 +242,60 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 		),
 		// child-1 carries a description and non-default progress/priority, so the editor's fields are checkable.
 		{ name: "todo", app: "main", tag: "task", params: { todo_id: E2E_TASK_CHILD_1 } },
+		// devpad-inbox (task 5.7): the mirror/consumer project homes and the mirrored editors.
+		// The chips are NOT crawl requires: the bare PROJECT_HOME renders the canvas, whose map
+		// LOD hides issue/upstream chips, and a require applies to every variant of a template —
+		// the chips are proven by the census node-LOD states and the e2e spec instead.
+		{
+			name: "inbox · mirror",
+			app: "main",
+			tag: "inbox-up",
+			params: { project_id: slug_of(E2E_INBOX_MIRROR_PROJECT_ID) },
+			only: [PROJECT_HOME],
+		},
+		{
+			name: "inbox · consumer",
+			app: "main",
+			tag: "inbox",
+			params: { project_id: slug_of(E2E_INBOX_CONSUMER_PROJECT_ID) },
+			only: [PROJECT_HOME],
+		},
+		{
+			name: "todo mirror",
+			app: "main",
+			tag: "mirror",
+			params: { todo_id: E2E_TASK_MIRROR_OPEN },
+			only: ["/todo/:todo_id"],
+			require: {
+				"/todo/:todo_id": ["task-locked-title", "task-locked-edit-link", "task-status-locked", "task-status-caption"],
+			},
+		},
+		{
+			name: "todo mirror-released",
+			app: "main",
+			tag: "mirror-released",
+			params: { todo_id: E2E_TASK_MIRROR_RELEASED },
+			only: ["/todo/:todo_id"],
+			require: { "/todo/:todo_id": ["task-locked-title", "task-status-caption"] },
+		},
+		{
+			name: "todo mirror-detached",
+			app: "main",
+			tag: "mirror-detached",
+			params: { todo_id: E2E_TASK_MIRROR_DETACHED },
+			only: ["/todo/:todo_id"],
+			require: { "/todo/:todo_id": ["task-detached-note"] },
+		},
+		{
+			// The mapped repo's picker with its live sync-state line ("synced 4m ago · 12 open
+			// issues mirrored" + sync now) — D8's settings surface.
+			name: "inbox · settings",
+			app: "main",
+			tag: "inbox",
+			params: { project_id: slug_of(E2E_INBOX_MIRROR_PROJECT_ID) },
+			only: ["/project/:project_id/settings"],
+			require: { "/project/:project_id/settings": ["repo-picker", "repo-sync-status", "repo-sync-now"] },
+		},
 		{ name: "blog post", app: "blog", tag: "post", params: { slug: seeded.post.slug, uuid: seeded.post.uuid } },
 		{ name: "media", app: "media", params: {} },
 		{
@@ -301,8 +366,36 @@ const SESSION_COOKIE = `${SESSION_COOKIE_NAME}=${CRAWL_SESSION_ID}`;
 const NO_GITHUB_SESSION_ID = "render-crawl-session-no-github";
 export const NO_GITHUB_SESSION_COOKIE_VALUE = NO_GITHUB_SESSION_ID;
 export const NO_GITHUB_SESSION_COOKIE = `${SESSION_COOKIE_NAME}=${NO_GITHUB_SESSION_ID}`;
+/**
+ * The zero-installation user's session (github-issues fixture) — the census
+ * `github-not-connected` state swaps this cookie in, the same way `no-github`
+ * swaps the token-less session.
+ */
+export const NO_INSTALLATIONS_SESSION_COOKIE_VALUE = E2E_SESSION_NO_INSTALLATIONS;
 const SESSION_EXPIRES_AT = 4_070_908_800; // 2099-01-01T00:00:00Z
 const GITHUB_API = "https://api.github.com";
+
+/**
+ * devpad-inbox (plan 5.7): the census/crawl boot configures a throwaway GitHub
+ * App — dummy id/slug/client id plus a per-process generated PKCS#8 key, never
+ * committed — passed as `start_workerd` per-caller overrides so
+ * `test:integration:workerd` keeps its current env. Without it `install_url`
+ * doesn't exist and /account's connected states can't render. "Not configured"
+ * is proven by the local e2e harness instead, which has no App.
+ */
+const { privateKey: github_app_private_key } = generateKeyPairSync("rsa", {
+	modulusLength: 2048,
+	privateKeyEncoding: { type: "pkcs8", format: "pem" },
+	publicKeyEncoding: { type: "spki", format: "pem" },
+});
+const GITHUB_APP_OVERRIDES: Readonly<Record<string, string>> = {
+	GITHUB_APP_ID: "1916",
+	GITHUB_APP_SLUG: "devpad-render-crawl",
+	GITHUB_APP_CLIENT_ID: "Iv1rendercrawl01",
+	GITHUB_APP_PRIVATE_KEY: github_app_private_key,
+	GITHUB_APP_WEBHOOK_SECRET: "render-crawl-webhook-secret",
+	GITHUB_APP_CLIENT_SECRET: "render-crawl-client-secret",
+};
 
 /** The one repo the crawl user's GitHub account lists: `/project/create`'s importer has something to import. */
 export const IMPORT_REPO = {
@@ -481,7 +574,11 @@ export const boot_render_env = async (on_boot: (handle: WorkerdHandle) => void):
 	on_boot(orchestrator);
 	await seed_pipeline_fixtures(orchestrator.drizzle);
 
-	const booted = await start_workerd({ worker: "main", outbound: outbound_for(orchestrator.url) });
+	const booted = await start_workerd({
+		worker: "main",
+		outbound: outbound_for(orchestrator.url),
+		overrides: GITHUB_APP_OVERRIDES,
+	});
 	if (!booted.ok) throw new Error(`main boot failed: ${JSON.stringify(booted.error)}`);
 	const main = booted.value;
 	on_boot(main);

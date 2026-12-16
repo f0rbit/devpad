@@ -16,11 +16,13 @@
 import type { Locator, Page } from "playwright";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "../e2e/fixtures/canvas-staging";
 import { E2E_OUTLINE_PROJECT_ID, E2E_TASK_CHILD_1_DESCRIPTION, E2E_TASK_CHILD_2 } from "../e2e/fixtures/outline-ids";
+import { E2E_TASK_MIRROR_OPEN } from "../e2e/fixtures/github-issues-ids";
 import {
 	type AppName,
 	canvas_context_name,
 	IMPORT_REPO,
 	NO_GITHUB_SESSION_COOKIE_VALUE,
+	NO_INSTALLATIONS_SESSION_COOKIE_VALUE,
 	PROJECT_HOME,
 	RUN_ROUTE,
 	SESSION_COOKIE_NAME,
@@ -154,13 +156,16 @@ const canvas_detail_selected = async (page: Page): Promise<void> => {
 
 // ─── outline lenses ──────────────────────────────────────────────────
 
-const select_outline_row = async (page: Page): Promise<void> => {
-	const row = page.locator(`[data-task-id="${E2E_TASK_CHILD_2}"]`).first();
+/** Select an outline row (first `client:load` click retried once), leaving keyboard focus on the container. */
+const select_row = async (page: Page, task_id: string): Promise<void> => {
+	const row = page.locator(`[data-task-id="${task_id}"]`).first();
 	await with_retry(
 		() => row.click(),
-		(timeout) => visible(page.locator(`[data-task-id="${E2E_TASK_CHILD_2}"].outline-row-selected`), timeout),
+		(timeout) => visible(page.locator(`[data-task-id="${task_id}"].outline-row-selected`), timeout),
 	);
 };
+
+const select_outline_row = (page: Page): Promise<void> => select_row(page, E2E_TASK_CHILD_2);
 
 const open_lens = async (page: Page, key: "g" | "m", testid: string): Promise<void> => {
 	await select_outline_row(page);
@@ -182,6 +187,18 @@ const CANVAS_STAGING: StateTarget = {
 	app: "main",
 	template: PROJECT_HOME,
 	context: canvas_context_name(E2E_CANVAS_STAGING_PROJECT_ID),
+};
+
+// ─── devpad inbox (task 5.7) ─────────────────────────────────────────
+
+const INBOX_UP: StateTarget = { app: "main", template: PROJECT_HOME, context: "inbox · mirror" };
+const INBOX_UP_LIST: StateTarget = { ...INBOX_UP, variant: "?view=list" };
+const INBOX_CANVAS: StateTarget = { app: "main", template: PROJECT_HOME, context: "inbox · consumer" };
+const ACCOUNT: StateTarget = { app: "main", template: "/account" };
+const INBOX_SETTINGS: StateTarget = {
+	app: "main",
+	template: "/project/:project_id/settings",
+	context: "inbox · settings",
 };
 
 export const CENSUS_STATES: readonly CensusState[] = [
@@ -263,8 +280,10 @@ export const CENSUS_STATES: readonly CensusState[] = [
 	{
 		// A hydrated island's <textarea>/<select> ignore an SSR `value` attribute: the editor
 		// must still show child-1's stored description and selects after hydration.
+		// Pinned to the `todo` context: the locked-mirror editors have no `textarea#description`
+		// (AGENTS.md, UI lessons phase 5).
 		name: "editor-fields",
-		on: { app: "main", template: "/todo/:todo_id" },
+		on: { app: "main", template: "/todo/:todo_id", context: "todo" },
 		act: async (page) => {
 			await visible(page.getByTestId("task-editor"));
 			const fields: readonly (readonly [string, string])[] = [
@@ -308,6 +327,8 @@ export const CENSUS_STATES: readonly CensusState[] = [
 		on: { app: "main", template: "/todo" },
 		act: async (page) => {
 			await visible(page.getByTestId("waiting-card"));
+			// The github-inbox fixture's kind:"human" task rides the same aggregate (D5-A).
+			await visible(page.locator('[data-testid="waiting-card"][data-kind="human_task"]'));
 			await page.getByTestId("waiting-on-you").scrollIntoViewIfNeeded();
 		},
 	},
@@ -347,6 +368,137 @@ export const CENSUS_STATES: readonly CensusState[] = [
 				.addCookies([{ name: SESSION_COOKIE_NAME, value: NO_GITHUB_SESSION_COOKIE_VALUE, url: page.url() }]);
 			await page.reload();
 			await visible(page.getByTestId("github-connect"));
+		},
+	},
+	// ─── devpad inbox (task 5.7) ─────────────────────────────────────
+	{
+		// D1-B at node LOD: the full-ref issue chip and the cline line on the mirrored node.
+		name: "canvas-issue-node",
+		on: INBOX_UP,
+		desktop_only: true,
+		act: async (page) => {
+			await canvas_level(page, "node");
+			await visible(page.locator('[data-canvas-node]:visible [data-testid="issue-chip"]:visible'));
+			await visible(page.locator('[data-canvas-node]:visible [data-testid="canvas-issue-line"]:visible'));
+		},
+	},
+	{
+		// D4-B at node LOD: the consumer node's "waiting on <ref> · state · Nd" cline.
+		name: "canvas-upstream-node",
+		on: INBOX_CANVAS,
+		desktop_only: true,
+		act: async (page) => {
+			await canvas_level(page, "node");
+			await visible(page.locator('[data-canvas-node]:visible [data-testid="upstream-chip"]:visible'));
+			await visible(page.locator('[data-canvas-node]:visible [data-testid="canvas-upstream-line"]:visible'));
+		},
+	},
+	{
+		// D3: space on an IN_PROGRESS locked mirror raises the hint toast and never sends /done.
+		name: "mirror-done-hint",
+		on: INBOX_UP_LIST,
+		viewport: true,
+		act: async (page) => {
+			await select_row(page, E2E_TASK_MIRROR_OPEN);
+			await page.keyboard.press(" ");
+			await visible(page.getByTestId("mirror-done-hint"));
+		},
+	},
+	{
+		// D7 connected: the section header's "add account" (install_url needs the App configured).
+		name: "github-add-account",
+		on: ACCOUNT,
+		act: async (page) => {
+			await visible(page.getByTestId("github-section"));
+			await visible(page.getByTestId("github-add-account"));
+			await visible(page.locator('[data-testid="github-installation"][data-login="f0rbit"]'));
+			await visible(page.locator('[data-testid="github-installation"][data-login="f0rbit-labs"]'));
+		},
+	},
+	{
+		// D8: expanding the user installation lists the unmapped groundwork/hackertui rows.
+		name: "github-repos-expanded",
+		on: ACCOUNT,
+		act: async (page) => {
+			const toggle = page
+				.locator('[data-testid="github-installation"][data-login="f0rbit"]')
+				.getByTestId("github-repos-toggle");
+			await with_retry(
+				() => toggle.click(),
+				(timeout) => visible(page.locator('[data-testid="github-repo-row"][data-repo="f0rbit/groundwork"]'), timeout),
+			);
+			await visible(page.locator('[data-testid="github-repo-row"][data-repo="f0rbit/hackertui"]'));
+		},
+	},
+	{
+		// D7: the disconnect confirm, opened on the suspended org row. Cancel only —
+		// the census never disconnects (and each shot gets a fresh context anyway).
+		name: "github-disconnect-modal",
+		on: ACCOUNT,
+		viewport: true,
+		act: async (page) => {
+			const disconnect = page
+				.locator('[data-testid="github-installation"][data-login="f0rbit-labs"]')
+				.getByRole("button", { name: "disconnect" });
+			await with_retry(
+				() => disconnect.click(),
+				(timeout) => visible(page.getByTestId("github-disconnect-modal"), timeout),
+			);
+			await visible(page.getByRole("dialog").getByRole("button", { name: "cancel" }));
+		},
+	},
+	{
+		// The callback Banner, query-driven (the page strips the query via replaceState on mount,
+		// but the Banner stays rendered — its visibility is the state).
+		name: "github-connected-banner",
+		on: ACCOUNT,
+		query: { github: "connected" },
+		act: (page) => visible(page.locator('[data-testid="github-callback-banner"][data-code="connected"]')),
+	},
+	{
+		name: "github-error-not-org-admin",
+		on: ACCOUNT,
+		query: { github_error: "not_org_admin" },
+		act: (page) => visible(page.locator('[data-testid="github-callback-banner"][data-code="not_org_admin"]')),
+	},
+	{
+		name: "github-error-already-claimed",
+		on: ACCOUNT,
+		query: { github_error: "installation_already_claimed" },
+		act: (page) =>
+			visible(page.locator('[data-testid="github-callback-banner"][data-code="installation_already_claimed"]')),
+	},
+	{
+		name: "github-error-identity-mismatch",
+		on: ACCOUNT,
+		query: { github_error: "github_identity_mismatch" },
+		act: (page) =>
+			visible(page.locator('[data-testid="github-callback-banner"][data-code="github_identity_mismatch"]')),
+	},
+	{
+		// The zero-installation user's session (cookie swap, same pattern as `no-github`):
+		// App configured, no installations → the explainer plus the connect primary.
+		name: "github-not-connected",
+		on: ACCOUNT,
+		act: async (page) => {
+			await page
+				.context()
+				.addCookies([{ name: SESSION_COOKIE_NAME, value: NO_INSTALLATIONS_SESSION_COOKIE_VALUE, url: page.url() }]);
+			await page.reload();
+			await visible(page.getByTestId("github-not-connected"));
+			await visible(page.getByTestId("github-connect-button"));
+		},
+	},
+	{
+		// D8 settings: the picker with its live sync-state line ("synced 4m ago · 12 open issues
+		// mirrored" + sync now). A native <select> popup can't be screenshotted, so "open" here
+		// is the picker fully rendered with its status line, not a dropdown capture.
+		name: "repo-picker-open",
+		on: INBOX_SETTINGS,
+		act: async (page) => {
+			await visible(page.getByTestId("repo-picker"));
+			await visible(page.getByTestId("repo-sync-status"));
+			await visible(page.getByTestId("repo-sync-now"));
 		},
 	},
 ];
