@@ -8,6 +8,7 @@ import { register_pipelines_commands } from "./commands/pipelines";
 import { action_projects_create } from "./commands/projects";
 import { register_graph_commands } from "./graph-commands";
 import { register_github_commands } from "./github-commands";
+import { inbox_deps, register_inbox_commands } from "./inbox/commands";
 import { register_interface_commands } from "./interface-commands";
 import { register_login_commands, resolve_api_key } from "./login";
 import { register_plans_commands } from "./plans-commands";
@@ -718,8 +719,14 @@ register_reviews_commands(program, getApiClient);
 // devpad-inbox (task 2.5, AD-14) — `upstream file`.
 register_upstream_commands(program, getApiClient);
 
-// devpad-inbox (task 3.2, AD-15) — `devpad login|logout`.
+// devpad-inbox (task 3.2, AD-15) — `devpad login|logout` and the `inbox` group.
 register_login_commands(program);
+
+const inbox = program.command("inbox").description("Machine-side inbox: daemon, picker, digest");
+register_inbox_commands(
+	inbox,
+	inbox_deps(() => getApiClient()),
+);
 
 // Pipelines subcommand group — `init` is fully local (no API key);
 // `artifacts upload` runs locally against the corpus backend;
