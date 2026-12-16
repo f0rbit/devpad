@@ -2008,6 +2008,24 @@ button.outline-row {
 	}
 }
 
+/* ── devpad-inbox: waiting ────────────────────────────────────────────── */
+
+/* Needs-you card (D5-A): instructions clamp at 2 lines, faint blocks line. */
+.waiting-card-instructions {
+	color: var(--fg-muted);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+.waiting-card-blocks {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--fg-faint);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
 /* ── canvas home ─────────────────────────────────────────────────────── */
 
 /* Description + repo link above the view toggle; status/visibility sit beside the title (ProjectLayout). */
@@ -2092,24 +2110,6 @@ button.outline-row {
 .canvas-hud > * {
 	pointer-events: auto;
 }
-/* ── devpad-inbox: waiting ────────────────────────────────────────────── */
-
-/* Needs-you card (D5-A): instructions clamp at 2 lines, faint blocks line. */
-.waiting-card-instructions {
-	color: var(--fg-muted);
-	font-size: 13px;
-	overflow-wrap: anywhere;
-}
-
-.waiting-card-blocks {
-	display: flex;
-	align-items: center;
-	gap: 4px;
-	color: var(--fg-faint);
-	font-size: 13px;
-	overflow-wrap: anywhere;
-}
-
 
 .canvas-hud-top {
 	top: 12px;
@@ -3004,4 +3004,93 @@ button.outline-row {
 
 .form-page-title-aside {
 	font-weight: normal;
+}
+
+/* ── devpad-inbox: github ─────────────────────────────────────────────── */
+
+/* Org avatars are square (D7-A). The library Avatar is round via @layer
+   components, so an unlayered override wins without specificity games. */
+.github-avatar-square {
+	border-radius: var(--radius-sm);
+}
+
+/* Expanded repo list under an installation row (D8-A). */
+.github-repo-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 2px 0 4px 1rem;
+}
+
+.github-repo-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.github-repo-row-grow {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: 1;
+	min-width: 0;
+}
+
+.github-repo-mono {
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	line-height: var(--text-sm-lh);
+	overflow-wrap: anywhere;
+}
+
+.github-repo-meta {
+	color: var(--fg-subtle);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
+	overflow-wrap: anywhere;
+}
+
+.github-repo-select {
+	width: 11rem;
+	flex-shrink: 0;
+}
+
+/* Inline accent links inside notes/banners (uninstall on github, add it on
+   github, connect github on your account). */
+.github-inline-link {
+	color: var(--accent);
+	text-decoration: none;
+}
+
+.github-inline-link:hover {
+	text-decoration: underline;
+}
+
+/* Picker sync-state line (settings): icon + text + optional "sync now". */
+.github-status-line {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 0;
+	color: var(--fg-subtle);
+	font-size: var(--text-xs);
+	line-height: var(--text-xs-lh);
+	overflow-wrap: anywhere;
+}
+
+.github-fallback-note {
+	margin: 0;
+}
+
+/* Phones: the repo row stacks so the link select is a full-width tap target. */
+@media (max-width: 480px) {
+	.github-repo-row {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.github-repo-select {
+		width: 100%;
+	}
 }
