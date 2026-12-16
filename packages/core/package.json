@@ -60,6 +60,7 @@
 		"./ui/buffer-html": "./src/ui/buffer-html.ts",
 		"./ui/doc-render-css": "./src/ui/styles/doc-render-css.ts",
 		"./ui/island-boundary": "./src/ui/island-boundary.tsx",
+		"./ui/github-icon": "./src/ui/github-icon.tsx",
 		"./ui/middleware": "./src/ui/middleware.ts"
 	},
 	"scripts": {

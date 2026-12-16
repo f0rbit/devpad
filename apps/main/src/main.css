@@ -2008,6 +2008,24 @@ button.outline-row {
 .canvas-hud > * {
 	pointer-events: auto;
 }
+/* ── devpad-inbox: waiting ────────────────────────────────────────────── */
+
+/* Needs-you card (D5-A): instructions clamp at 2 lines, faint blocks line. */
+.waiting-card-instructions {
+	color: var(--fg-muted);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
+.waiting-card-blocks {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--fg-faint);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+
 
 .canvas-hud-top {
 	top: 12px;
