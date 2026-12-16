@@ -31,14 +31,25 @@ export const VISIBILITY_OPTIONS = [
 ] as const;
 
 /**
- * Get the next progress state when advancing a task
+ * A task is completion-locked when it is mirrored from a GitHub issue
+ * (`locked_fields` non-empty, server-decided): github owns `done` (AD-7),
+ * so the UI can never step such a task into COMPLETED — todo ↔ doing stays.
  */
-export function getNextProgress(currentProgress: Progress): Progress | null {
+export function is_completion_locked(task: { locked_fields?: readonly string[] } | null | undefined): boolean {
+	return (task?.locked_fields?.length ?? 0) > 0;
+}
+
+/**
+ * Get the next progress state when advancing a task. A locked task never
+ * steps into COMPLETED (github owns that transition); UNSTARTED → IN_PROGRESS
+ * stays user-owned.
+ */
+export function getNextProgress(currentProgress: Progress, locked = false): Progress | null {
 	switch (currentProgress) {
 		case "UNSTARTED":
 			return "IN_PROGRESS";
 		case "IN_PROGRESS":
-			return "COMPLETED";
+			return locked ? null : "COMPLETED";
 		case "COMPLETED":
 			return null; // Cannot progress further
 		default:
@@ -47,11 +58,17 @@ export function getNextProgress(currentProgress: Progress): Progress | null {
 }
 
 /**
- * Check if a task can be progressed (not already completed)
+ * Check if a task can be progressed (not already completed, and for a locked
+ * task only while it has room left before the github-owned `done`)
  */
-export function canProgress(progress: Progress): boolean {
-	return progress !== "COMPLETED";
+export function canProgress(progress: Progress, locked = false): boolean {
+	return getNextProgress(progress, locked) !== null;
 }
+
+export type ProgressCallbacks = {
+	onSuccess?: (progress: Progress) => void;
+	onError?: (error: ApiResultError) => void;
+};
 
 /**
  * Update task progress via API
@@ -78,22 +95,23 @@ export async function updateTaskProgress(
 }
 
 /**
- * Advance task to next progress state
+ * Advance task to next progress state. A completion-locked task stops at
+ * IN_PROGRESS: no request is sent past it (github owns `done`, AD-7).
  */
 export async function advanceTaskProgress(
 	taskId: string,
 	ownerId: string,
 	currentProgress: Progress,
-	onSuccess?: (progress: Progress) => void,
-	onError?: (error: ApiResultError) => void,
+	callbacks: ProgressCallbacks = {},
+	locked = false,
 ): Promise<void> {
-	const nextProgress = getNextProgress(currentProgress);
+	const nextProgress = getNextProgress(currentProgress, locked);
 	if (!nextProgress) {
 		log.warning("Cannot advance task progress: already at final state");
 		return;
 	}
 
-	await updateTaskProgress(taskId, ownerId, nextProgress, onSuccess, onError);
+	await updateTaskProgress(taskId, ownerId, nextProgress, callbacks.onSuccess, callbacks.onError);
 }
 
 const plural = (n: number, unit: string): string => `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
@@ -147,6 +165,8 @@ export function getProgressIconType(progress: Progress, type: "box" | "circle"):
 /**
  * Check if progress icon should be clickable
  */
-export function isProgressClickable(progress: Progress): boolean {
-	return progress !== "COMPLETED";
+export function isProgressClickable(progress: Progress, locked = false): boolean {
+	if (progress === "COMPLETED") return false;
+	if (locked && progress === "IN_PROGRESS") return false;
+	return true;
 }

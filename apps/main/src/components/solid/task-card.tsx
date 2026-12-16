@@ -1,6 +1,7 @@
 import { AiProvenance, due_state_of, StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { Project, Task, TaskWithDetails, UpsertTag } from "@devpad/schema";
+import { Tooltip } from "@f0rbit/ui";
 import Circle from "lucide-solid/icons/circle";
 import CircleCheck from "lucide-solid/icons/circle-check";
 import CircleDot from "lucide-solid/icons/circle-dot";
@@ -13,7 +14,13 @@ import { createSignal, For, onMount, Show } from "solid-js";
 import { TagBadge } from "@/components/solid/tag-editor";
 import { log } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
-import { advanceTaskProgress, formatDueDate, getProgressIconType, isProgressClickable } from "@/utils/task-status";
+import {
+	advanceTaskProgress,
+	formatDueDate,
+	getProgressIconType,
+	isProgressClickable,
+	is_completion_locked,
+} from "@/utils/task-status";
 
 type Props = {
 	task: TaskWithDetails;
@@ -67,8 +74,12 @@ export const TaskCard = (props: Props) => {
 		.filter(Boolean) as UpsertTag[];
 
 	const progress = async () => {
-		await advanceTaskProgress(task.id, task.owner_id, task.progress, (newProgress) =>
-			props.update?.(task.id, { progress: newProgress }),
+		await advanceTaskProgress(
+			task.id,
+			task.owner_id,
+			task.progress,
+			{ onSuccess: (newProgress) => props.update?.(task.id, { progress: newProgress }) },
+			is_completion_locked(fetched_task),
 		);
 	};
 
@@ -88,6 +99,8 @@ export const TaskCard = (props: Props) => {
 							run_task(progress(), { component: "task-card", action: "advance" });
 						}}
 						type="box"
+						locked={is_completion_locked(fetched_task)}
+						issue_number={fetched_task.issue?.number ?? null}
 					/>
 				</span>
 				<span>
@@ -141,13 +154,19 @@ export function TaskProgress({
 	progress,
 	onClick,
 	type,
+	locked = false,
+	issue_number = null,
 }: {
 	progress: TaskWithDetails["task"]["progress"];
 	onClick: () => void;
 	type: "box" | "circle";
+	/** The task's completion is github-owned (AD-7): IN_PROGRESS can't be clicked through to done. */
+	locked?: boolean;
+	/** Issue number for the locked tooltip: "close #n on github to finish". */
+	issue_number?: number | null;
 }) {
 	const iconType = getProgressIconType(progress, type);
-	const clickable = isProgressClickable(progress);
+	const clickable = isProgressClickable(progress, locked);
 
 	// Map icon types to components
 	const IconComponent = (() => {
@@ -177,9 +196,22 @@ export function TaskProgress({
 		);
 	}
 
-	return (
-		<span class="task-progress-done">
-			<IconComponent size={16} />
-		</span>
-	);
+	const icon = <IconComponent size={16} />;
+
+	// Locked and still open on github: the click is a dead end until the issue closes.
+	if (locked && progress !== "COMPLETED") {
+		const hint =
+			issue_number != null
+				? `close #${String(issue_number)} on github to finish`
+				: "close the issue on github to finish";
+		return (
+			<Tooltip content={hint}>
+				<span class="task-progress-done" data-testid="task-progress-locked">
+					{icon}
+				</span>
+			</Tooltip>
+		);
+	}
+
+	return <span class="task-progress-done">{icon}</span>;
 }

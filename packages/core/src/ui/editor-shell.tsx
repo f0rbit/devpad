@@ -16,6 +16,8 @@ export type EditorField = {
 	id?: string;
 	/** Span the whole metadata row (descriptions, tags, multi-selects). */
 	wide?: boolean;
+	/** Faint note beside the label (e.g. lock icon + "from github"). */
+	note?: JSX.Element;
 	control: JSX.Element;
 };
 
@@ -33,6 +35,16 @@ export type EditorShellProps = {
 	titleLabel?: string;
 	/** `id` of the title input, for forms addressed by id. */
 	titleId?: string;
+	/** `data-testid` of whichever title element renders (input or locked heading). */
+	titleTestId?: string;
+	/**
+	 * Read-only title mode (devpad-inbox D2-A): the title renders as a heading
+	 * (`title` is display-only) and `titleLocked` renders beside it as a label
+	 * line — e.g. lock icon + "from repo#n · edit on github". No input.
+	 */
+	titleLocked?: JSX.Element;
+	/** Note shown above the header (e.g. a neutral Banner for a detached mirror). */
+	note?: JSX.Element;
 	fields?: readonly EditorField[];
 	/** Status line, e.g. "last saved 2 min ago · by you". */
 	status?: JSX.Element;
@@ -55,20 +67,36 @@ export function EditorShell(props: EditorShellProps) {
 
 	return (
 		<div class={["editor-shell", props.class ?? ""].filter(Boolean).join(" ")} data-testid={props["data-testid"]}>
+			<Show when={props.note}>{props.note}</Show>
 			<Show when={props.error}>{props.error}</Show>
 
 			<div class="editor-shell-header">
-				<input
-					type="text"
-					id={props.titleId}
-					class="editor-shell-title"
-					aria-label={props.titleLabel ?? "title"}
-					placeholder={props.titlePlaceholder ?? "untitled"}
-					value={props.title}
-					onInput={(e) => {
-						props.onTitleInput(e.currentTarget.value);
-					}}
-				/>
+				<Show
+					when={props.titleLocked}
+					fallback={
+						<input
+							type="text"
+							id={props.titleId}
+							class="editor-shell-title"
+							aria-label={props.titleLabel ?? "title"}
+							placeholder={props.titlePlaceholder ?? "untitled"}
+							value={props.title}
+							data-testid={props.titleTestId}
+							onInput={(e) => {
+								props.onTitleInput(e.currentTarget.value);
+							}}
+						/>
+					}
+				>
+					{(locked_note) => (
+						<div class="editor-shell-title-row">
+							<h2 class="editor-shell-title-locked" data-testid={props.titleTestId}>
+								{props.title}
+							</h2>
+							<span class="editor-shell-title-lock">{locked_note()}</span>
+						</div>
+					)}
+				</Show>
 
 				<Show when={(props.fields?.length ?? 0) > 0}>
 					<div class="editor-shell-meta">
@@ -76,7 +104,10 @@ export function EditorShell(props: EditorShellProps) {
 							{(field) => (
 								<div class={field.wide ? "editor-shell-field editor-shell-field--wide" : "editor-shell-field"}>
 									<label class="editor-shell-label" for={field.id}>
-										{field.label}
+										<span>{field.label}</span>
+										<Show when={field.note}>
+											<span class="editor-shell-field-note">{field.note}</span>
+										</Show>
 									</label>
 									{field.control}
 								</div>
