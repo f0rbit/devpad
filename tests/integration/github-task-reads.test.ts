@@ -31,6 +31,7 @@ const MIRROR_ISSUE: TaskIssueRead = {
 	labels: ["bug", "help wanted"],
 	comments: 3,
 	author_login: "octo-author",
+	trusted_author: false,
 	complete_on: "closed",
 	detached: false,
 };
@@ -44,6 +45,7 @@ const DETACHED_ISSUE: TaskIssueRead = {
 	labels: [],
 	comments: 0,
 	author_login: null,
+	trusted_author: false,
 	complete_on: "released",
 	detached: true,
 };
@@ -294,5 +296,82 @@ describe("issue + ownership metadata on task reads (task 1.7)", () => {
 		expect(mirror?.locked_fields).toEqual(["title", "description"]);
 		expect(by_id(detached_task_id)?.issue).toEqual(DETACHED_ISSUE);
 		expect(by_id(plain_task_id)?.issue).toBeNull();
+	});
+});
+
+// AD-16 — `trusted_author` is the server's decision (the CLI's auto gate
+// reads it verbatim). The integration server's App slug is `devpad-dev`.
+describe("trusted_author on mirrored issues (AD-16)", () => {
+	const CASES: Array<{ name: string; association: string | null; login: string; trusted: boolean }> = [
+		{ name: "OWNER", association: "OWNER", login: "octo-owner", trusted: true },
+		{ name: "MEMBER", association: "MEMBER", login: "octo-member", trusted: true },
+		{ name: "COLLABORATOR", association: "COLLABORATOR", login: "octo-collab", trusted: true },
+		{ name: "CONTRIBUTOR", association: "CONTRIBUTOR", login: "octo-contrib", trusted: false },
+		{ name: "NONE", association: "NONE", login: "octo-stranger", trusted: false },
+		{ name: "missing association, stranger", association: null, login: "octo-stranger", trusted: false },
+		{ name: "the devpad App bot", association: "NONE", login: "devpad-dev[bot]", trusted: true },
+		{ name: "the App bot, case-insensitive", association: null, login: "DevPad-Dev[bot]", trusted: true },
+		{ name: "another App's bot", association: "NONE", login: "dependabot[bot]", trusted: false },
+	];
+
+	test("every association/login case is decided server-side, on get and list reads", async () => {
+		const seeded: Array<{ task_id: string; expected: boolean; name: string }> = [];
+		try {
+			for (const [index, tc] of CASES.entries()) {
+				const created = await t.client.tasks.create({
+					title: `trust case ${tc.name}`,
+					project_id: mirror_project.id,
+					owner_id: TEST_USER_ID,
+					progress: "UNSTARTED",
+				});
+				if (!created.ok) throw new Error(`Failed to create task: ${created.error.message}`);
+				t.cleanup.registerTask(created.value);
+				const task_id = created.value.task.id;
+				await with_test_db(async (db) => {
+					await db.insert(task_issue).values({
+						task_id,
+						installation_id,
+						repo_id,
+						repo: "octo-lab/widgets",
+						number: 900 + index,
+						url: `https://github.com/octo-lab/widgets/issues/${String(900 + index)}`,
+						node_id: `I_trust_${String(index)}`,
+						state: "open",
+						state_reason: null,
+						labels: [],
+						author_login: tc.login,
+						author_association: tc.association,
+						comments: 0,
+						complete_on: "closed",
+						synced_at: new Date().toISOString(),
+					});
+				});
+				seeded.push({ task_id, expected: tc.trusted, name: tc.name });
+			}
+
+			for (const row of seeded) {
+				const found = await t.client.tasks.find(row.task_id);
+				expect(found.ok).toBe(true);
+				if (!found.ok || !found.value) continue;
+				expect([row.name, found.value.issue?.trusted_author]).toEqual([row.name, row.expected]);
+			}
+
+			const listed = await t.client.tasks.getByProject(mirror_project.id);
+			expect(listed.ok).toBe(true);
+			if (!listed.ok) return;
+			for (const row of seeded) {
+				const item = listed.value.find((candidate) => candidate.task.id === row.task_id);
+				expect([row.name, item?.issue?.trusted_author]).toEqual([row.name, row.expected]);
+			}
+		} finally {
+			await with_test_db(async (db) => {
+				await db.delete(task_issue).where(
+					inArray(
+						task_issue.task_id,
+						seeded.map((row) => row.task_id),
+					),
+				);
+			});
+		}
 	});
 });

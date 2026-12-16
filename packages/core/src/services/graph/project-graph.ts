@@ -50,9 +50,9 @@ export type ProjectGraph = {
  */
 export async function project_graph(
 	db: Database,
-	input: { project_id: string; owner_id: string },
+	input: { project_id: string; owner_id: string; app_slug?: string | null },
 ): Promise<Result<ProjectGraph, ProjectGraphError>> {
-	const { project_id, owner_id } = input;
+	const { project_id, owner_id, app_slug = null } = input;
 
 	const project_result = await getProjectById(db, project_id);
 	if (!project_result.ok) return project_result;
@@ -97,7 +97,7 @@ export async function project_graph(
 	// devpad inbox (AD-19, task 1.7) — the canvas draws ownership on every
 	// node: the mirror binding + lock ride the SAME read, via the batched
 	// `issues_for` reader (one chunked IN query, never N+1).
-	const tasks_result = await attach_ownership(db, task_rows);
+	const tasks_result = await attach_ownership(db, task_rows, app_slug);
 	if (!tasks_result.ok) return tasks_result;
 
 	return ok({ tasks: tasks_result.value, links, rollups: rollups_result.value });

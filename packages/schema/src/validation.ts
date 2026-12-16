@@ -803,6 +803,9 @@ export const task_issue_read = z.object({
 	labels: issue_labels,
 	comments: z.number().int().nonnegative(),
 	author_login: z.string().nullable(),
+	// Server-decided (AD-16): `author_association` is OWNER/MEMBER/COLLABORATOR,
+	// or the author is the devpad App's own bot. Clients never recompute this.
+	trusted_author: z.boolean(),
 	complete_on: z.enum(TASK_ISSUE_COMPLETE_ON),
 	detached: z.boolean(),
 });

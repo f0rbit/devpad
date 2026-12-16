@@ -16,13 +16,34 @@ import { err, ok, type Result } from "@f0rbit/corpus";
 import { batchedQuery } from "../batch.js";
 import type { ServiceError } from "../errors.js";
 
+/** GitHub `author_association` values whose issues may drive auto mode (AD-16). */
+export const TRUSTED_AUTHOR_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"] as const;
+
+/**
+ * The single trust decision for a mirrored issue's author: a repo insider by
+ * association, or the devpad GitHub App's own bot (`<slug>[bot]`, the author
+ * of issues filed through file-upstream). With no App slug (unconfigured, or
+ * a caller that does not serve the wire) only the association counts, so a
+ * missing slug can only ever fail closed. GitHub logins are case-insensitive.
+ */
+export function is_trusted_author(
+	association: string | null,
+	author_login: string | null,
+	app_slug: string | null,
+): boolean {
+	if (association !== null && (TRUSTED_AUTHOR_ASSOCIATIONS as readonly string[]).includes(association.toUpperCase()))
+		return true;
+	if (app_slug === null || author_login === null) return false;
+	return author_login.toLowerCase() === `${app_slug.toLowerCase()}[bot]`;
+}
+
 /**
  * The ownership facts for one task: the mirror binding projected onto the
  * wire shape (`TaskIssueRead` — no installation/repo ids or sync bookkeeping,
  * just what the UI needs) plus the GitHub-owned lock. `detached` mirrors
  * keep the `issue` link but unlock every field.
  */
-export function ownership_meta_of(row: TaskIssue): TaskOwnershipMeta {
+export function ownership_meta_of(row: TaskIssue, app_slug: string | null): TaskOwnershipMeta {
 	return {
 		issue: {
 			repo: row.repo,
@@ -33,6 +54,7 @@ export function ownership_meta_of(row: TaskIssue): TaskOwnershipMeta {
 			labels: row.labels,
 			comments: row.comments,
 			author_login: row.author_login,
+			trusted_author: is_trusted_author(row.author_association, row.author_login, app_slug),
 			complete_on: row.complete_on,
 			detached: row.detached_at !== null,
 		},
@@ -48,6 +70,7 @@ export function ownership_meta_of(row: TaskIssue): TaskOwnershipMeta {
 export async function issues_for(
 	db: Database,
 	task_ids: string[],
+	app_slug: string | null = null,
 ): Promise<Result<Record<string, TaskOwnershipMeta>, ServiceError>> {
 	const metas: Record<string, TaskOwnershipMeta> = {};
 	for (const id of task_ids) metas[id] = { issue: null, locked_fields: [] };
@@ -59,7 +82,7 @@ export async function issues_for(
 		task_issue.task_id,
 	);
 	for (const row of rows) {
-		metas[row.task_id] = ownership_meta_of(row);
+		metas[row.task_id] = ownership_meta_of(row, app_slug);
 	}
 	return ok(metas);
 }
@@ -68,10 +91,12 @@ export async function issues_for(
 export async function attach_ownership<T extends { id: string }>(
 	db: Database,
 	tasks: T[],
+	app_slug: string | null = null,
 ): Promise<Result<(T & TaskOwnershipMeta)[], ServiceError>> {
 	const metas = await issues_for(
 		db,
 		tasks.map((t) => t.id),
+		app_slug,
 	);
 	if (!metas.ok) return err(metas.error);
 	return ok(tasks.map((t) => ({ ...t, ...metas.value[t.id] })));

@@ -18,6 +18,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { service_channel, type AppContext } from "../../bindings.js";
+import { app_slug_of } from "../../lib/app-slug.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { filter_to_scope, is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
@@ -84,7 +85,7 @@ app.get("/", requireAuth, async (c) => {
 	const query = c.req.query();
 
 	if (query.id) {
-		const result = await tasks.getTask(db, query.id);
+		const result = await tasks.getTask(db, query.id, app_slug_of(c.get("config")));
 		if (!result.ok) return c.json({ error: result.error.kind }, 500);
 		if (!result.value) return c.json(null, 404);
 		if (result.value.task.owner_id !== auth_user.id) return c.json(null, 401);
@@ -93,18 +94,18 @@ app.get("/", requireAuth, async (c) => {
 	}
 
 	if (query.tag) {
-		const result = await tasks.getTasksByTag(db, query.tag);
+		const result = await tasks.getTasksByTag(db, query.tag, app_slug_of(c.get("config")));
 		if (!result.ok) return c.json({ error: result.error.kind }, 500);
 		return c.json(filter_to_scope(scope, result.value, (t) => t.task.project_id));
 	}
 
 	if (query.project) {
-		const result = await tasks.getProjectTasks(db, query.project);
+		const result = await tasks.getProjectTasks(db, query.project, app_slug_of(c.get("config")));
 		if (!result.ok) return c.json({ error: result.error.kind }, 500);
 		return c.json(filter_to_scope(scope, result.value, (t) => t.task.project_id));
 	}
 
-	const result = await tasks.getUserTasks(db, auth_user.id);
+	const result = await tasks.getUserTasks(db, auth_user.id, app_slug_of(c.get("config")));
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
 	return c.json(filter_to_scope(scope, result.value, (t) => t.task.project_id));
 });
@@ -148,7 +149,7 @@ app.patch("/", requireAuth, zValidator("json", upsert_todo), async (c) => {
 	}
 
 	const auth_channel = service_channel(c.get("auth_channel"));
-	const result = await tasks.upsertTask(db, data, tag_list, auth_user.id, auth_channel);
+	const result = await tasks.upsertTask(db, data, tag_list, auth_user.id, auth_channel, app_slug_of(c.get("config")));
 	if (!result.ok) {
 		if (result.error.kind === "forbidden") return c.json({ error: result.error.message }, 401);
 		if (result.error.kind === "protected")
@@ -228,7 +229,7 @@ app.get("/ready", requireAuth, async (c) => {
 
 	// devpad inbox (AD-19, task 1.7) — ownership rides every read.
 	const in_scope = filter_to_scope(project_scope_of(c), result.value.items, (t) => t.project_id);
-	const with_meta = await graph.attach_ownership(db, in_scope);
+	const with_meta = await graph.attach_ownership(db, in_scope, app_slug_of(c.get("config")));
 	if (!with_meta.ok) return c.json({ error: with_meta.error.kind }, 500);
 	return c.json({ items: with_meta.value, next_cursor: result.value.next_cursor });
 });
@@ -265,7 +266,7 @@ app.get("/:id/tree", requireAuth, async (c) => {
 
 	// devpad inbox (AD-19, task 1.7) — ownership rides every read (root +
 	// descendants in ONE batched read; [0] is the root, the rest the subtree).
-	const with_meta = await graph.attach_ownership(db, [root, ...result.value]);
+	const with_meta = await graph.attach_ownership(db, [root, ...result.value], app_slug_of(c.get("config")));
 	if (!with_meta.ok) return c.json({ error: with_meta.error.kind }, 500);
 	const [root_meta] = with_meta.value;
 
@@ -326,7 +327,7 @@ app.get("/:id/near", requireAuth, async (c) => {
 	if (!rollups_result.ok) return c.json({ error: rollups_result.error.kind }, 500);
 
 	// devpad inbox (AD-19, task 1.7) — ownership rides every read.
-	const with_meta = await graph.attach_ownership(db, tasks_in_scope);
+	const with_meta = await graph.attach_ownership(db, tasks_in_scope, app_slug_of(c.get("config")));
 	if (!with_meta.ok) return c.json({ error: with_meta.error.kind }, 500);
 
 	return c.json({ ...result.value, tasks: with_meta.value, links: links_in_scope, rollups: rollups_result.value });

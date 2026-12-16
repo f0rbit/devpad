@@ -32,6 +32,7 @@ const NOT_FOLD_KIND = notInArray(task.kind, ["milestone", "goal"]);
 async function fetchTasksWithDetails(
 	db: Database,
 	where_conditions: (SQL | undefined)[],
+	app_slug: string | null,
 ): Promise<Result<Task[], ServiceError>> {
 	const fetched_tasks = await db
 		.select()
@@ -85,7 +86,7 @@ async function fetchTasksWithDetails(
 	// devpad inbox (AD-19, task 1.7) — the mirror binding + GitHub-owned lock
 	// ride every read; `issues_for` is the batched reader (one indexed IN
 	// query, never N+1).
-	const metas_result = await issues_for(db, task_ids);
+	const metas_result = await issues_for(db, task_ids, app_slug);
 	if (!metas_result.ok) return err(metas_result.error);
 	for (const t of tasks) {
 		const meta = metas_result.value[t.task.id];
@@ -119,15 +120,33 @@ async function derive_goal_ids(db: Database, tasks: Task[]): Promise<void> {
 	}
 }
 
-export async function getUserTasks(db: Database, user_id: string): Promise<Result<Task[], ServiceError>> {
-	return fetchTasksWithDetails(db, [eq(task.owner_id, user_id)]);
+/**
+ * The readers below take `app_slug` (the devpad GitHub App's slug) so a
+ * mirrored issue's `trusted_author` can count the App's own bot. Callers that
+ * serve the wire pass it; the `null` default (internal reads) only ever
+ * fails closed — association-only trust.
+ */
+export async function getUserTasks(
+	db: Database,
+	user_id: string,
+	app_slug: string | null = null,
+): Promise<Result<Task[], ServiceError>> {
+	return fetchTasksWithDetails(db, [eq(task.owner_id, user_id)], app_slug);
 }
 
-export async function getProjectTasks(db: Database, project_id: string): Promise<Result<Task[], ServiceError>> {
-	return fetchTasksWithDetails(db, [eq(task.project_id, project_id)]);
+export async function getProjectTasks(
+	db: Database,
+	project_id: string,
+	app_slug: string | null = null,
+): Promise<Result<Task[], ServiceError>> {
+	return fetchTasksWithDetails(db, [eq(task.project_id, project_id)], app_slug);
 }
 
-export async function getTasksByTag(db: Database, tag_id: string): Promise<Result<Task[], ServiceError>> {
+export async function getTasksByTag(
+	db: Database,
+	tag_id: string,
+	app_slug: string | null = null,
+): Promise<Result<Task[], ServiceError>> {
 	const task_tag_relations = await db
 		.select({ task_id: task_tag.task_id })
 		.from(task_tag)
@@ -138,22 +157,26 @@ export async function getTasksByTag(db: Database, tag_id: string): Promise<Resul
 
 	if (task_ids.length <= D1_PARAM_LIMIT) {
 		// inarray-small: bounded by the D1_PARAM_LIMIT guard above
-		return fetchTasksWithDetails(db, [inArray(task.id, task_ids)]);
+		return fetchTasksWithDetails(db, [inArray(task.id, task_ids)], app_slug);
 	}
 
 	const all_tasks: Task[] = [];
 	for (let i = 0; i < task_ids.length; i += D1_PARAM_LIMIT) {
 		const chunk = task_ids.slice(i, i + D1_PARAM_LIMIT);
 		// inarray-small: manually chunked at D1_PARAM_LIMIT above
-		const result = await fetchTasksWithDetails(db, [inArray(task.id, chunk)]);
+		const result = await fetchTasksWithDetails(db, [inArray(task.id, chunk)], app_slug);
 		if (!result.ok) return result;
 		all_tasks.push(...result.value);
 	}
 	return ok(all_tasks);
 }
 
-export async function getTask(db: Database, task_id: string): Promise<Result<Task | null, ServiceError>> {
-	const tasks_result = await fetchTasksWithDetails(db, [eq(task.id, task_id)]);
+export async function getTask(
+	db: Database,
+	task_id: string,
+	app_slug: string | null = null,
+): Promise<Result<Task | null, ServiceError>> {
+	const tasks_result = await fetchTasksWithDetails(db, [eq(task.id, task_id)], app_slug);
 	if (!tasks_result.ok) return tasks_result;
 	return ok(tasks_result.value[0] || null);
 }
@@ -240,6 +263,7 @@ export async function upsertTask(
 	tags: UpsertTag[],
 	owner_id: string,
 	auth_channel: "user" | "api" = "user",
+	app_slug: string | null = null,
 ): Promise<Result<Task | null, ServiceError | GraphConflictError>> {
 	const previous_result = data.id ? await getTask(db, data.id) : null;
 	const previous = previous_result?.ok ? (previous_result.value?.task ?? null) : null;
@@ -447,5 +471,5 @@ export async function upsertTask(
 		await upsertTaskTags(db, new_todo.id, tag_ids);
 	}
 
-	return getTask(db, new_todo.id);
+	return getTask(db, new_todo.id, app_slug);
 }
