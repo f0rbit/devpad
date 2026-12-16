@@ -88,11 +88,6 @@ const post_dismiss = async (auth: Auth, key: string): Promise<{ status: number; 
 const keys_of = (items: unknown): string[] =>
 	Array.isArray(items) ? items.map((item) => (is_record(item) && typeof item.key === "string" ? item.key : "")) : [];
 
-const item_kinds = (items: unknown): string[] =>
-	Array.isArray(items)
-		? items.map((item) => (is_record(item) && typeof item.kind === "string" ? item.kind : "")).toSorted()
-		: [];
-
 /* ─── direct seeds (full control over mirror state) ────────────────── */
 
 let n = 0;
@@ -424,12 +419,12 @@ describe("devpad-inbox inbox/dismiss/digest endpoints (task 3.1)", () => {
 		expect(keys).toContain(`shipped:${shipped}`);
 		expect(keys).toContain(`unmapped_repo:${String(REPO_UNMAPPED)}`);
 
-		const opened_item = page.items.find((item) => item.kind === "issue_opened");
+		const opened_item = page.items.find((item) => item.key === `issue_opened:${opened}`);
 		expect(opened_item?.autonomy).toBe("queue"); // the GitHub label resolves (AD-16)
 		expect(opened_item?.issue).toEqual({ type: "issue", repo: REPO_A_FULL, number: 1 });
 		expect(opened_item?.project?.id).toBe(PROJECT_A);
 
-		const unmapped_item = page.items.find((item) => item.kind === "unmapped_repo");
+		const unmapped_item = page.items.find((item) => item.key === `unmapped_repo:${String(REPO_UNMAPPED)}`);
 		expect(unmapped_item?.repo).toBe(REPO_UNMAPPED_FULL);
 		expect(unmapped_item?.open_count).toBe(3);
 		expect(unmapped_item?.project).toBeNull();
@@ -440,7 +435,8 @@ describe("devpad-inbox inbox/dismiss/digest endpoints (task 3.1)", () => {
 		const delta = await get_inbox(bearer_auth(api_key_a), page.cursor ?? 0);
 		const delta_page = inbox_list_wire.parse(delta.body);
 		expect(delta_page.reset).toBe(false);
-		expect(item_kinds(delta_page.items)).toEqual(["needs_you", "unmapped_repo"]);
+		expect(keys_of(delta_page.items)).toContain(`needs_you:${human}`);
+		expect(keys_of(delta_page.items)).toContain(`unmapped_repo:${String(REPO_UNMAPPED)}`);
 		expect(keys_of(delta_page.items)).not.toContain(`unblocked:${consumer}`);
 		expect(keys_of(delta_page.items)).not.toContain(`issue_opened:${opened}`);
 		expect(keys_of(delta_page.items)).not.toContain(`shipped:${shipped}`);

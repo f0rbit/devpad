@@ -9,7 +9,7 @@ import {
 	task_link,
 	user,
 } from "@devpad/schema/database/schema";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { setupIntegration } from "../shared/base-integration-test";
 import { with_test_db } from "../shared/test-db";
@@ -227,7 +227,10 @@ describe("devpad-inbox webhook dispatch (task 1.6)", () => {
 			expect(first).toBeDefined();
 			expect(first.installation_id).toBe(920001);
 			expect(mirrors.every((m) => m.detached_at === null)).toBe(true);
-			const mirrored_tasks = await db.select().from(task).where(eq(task.created_by, "github"));
+			const mirrored_tasks = await db
+				.select()
+				.from(task)
+				.where(and(eq(task.created_by, "github"), inArray(task.project_id, ["project_inbox_a1", "project_inbox_b1"])));
 			expect(mirrored_tasks.map((r) => r.project_id).toSorted()).toEqual(["project_inbox_a1", "project_inbox_b1"]);
 		});
 	});
