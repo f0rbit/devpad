@@ -1,22 +1,32 @@
 /**
- * Installation lifecycle (devpad-inbox task 1.5, AD-1/AD-10). The fixed
- * contract task 1.6's webhook dispatch builds on:
+ * Installation lifecycle (devpad-inbox task 1.5, AD-1/AD-10/AD-22). The
+ * fixed contract task 1.6's webhook dispatch builds on:
  *
  * - `resolve(db, installation_id)` → claimed | unclaimed | suspended |
  *   deleted | unknown, with the row when it exists.
  * - `apply_installation_event(db, provider, payload)` — Zod-parses the raw
  *   webhook payload and applies `installation` (created/deleted/suspend/
  *   unsuspend/new_permissions_accepted), `installation_repositories`
- *   (added/removed) and the repo-level `repository` (renamed) events.
+ *   (added/removed, both state-checked) and the repo-level `repository`
+ *   (renamed/transferred) events.
+ *
+ * Phase 6 (AD-22): every sync-row write goes through `bind_repo_sync` (the
+ * ONE upsert — a reinstall or transfer moves the row to the live
+ * installation and drops the previous claimant's mapping); `repository.
+ * transferred` is a handled lifecycle action; removal is idempotent and
+ * state-checked so a replayed `removed` event is a typed no-op (L3); claim
+ * release (`release_claim`) detaches mirrors and clears every sync row's
+ * claim-scoped mapping in one atomic unit.
  *
  * Claiming is task 1.5's install-claim flow (`install_claim.verify_and_claim`);
  * `installation.created` only ever upserts an UNCLAIMED row — it never
- * overwrites an existing claim.
+ * overwrites an existing claim, and (fairness, 6.3) never pages the
+ * provider's repo list for an unclaimed row.
  */
 
 import { ok, type Result } from "@f0rbit/corpus";
 import { z } from "zod";
-import { and, count, eq, inArray, isNull, sql, sum } from "drizzle-orm";
+import { and, count, eq, inArray, isNotNull, isNull, lt, sql, sum } from "drizzle-orm";
 import type { GithubInstallation, GithubRepoSync } from "@devpad/schema";
 import {
 	GITHUB_ACCOUNT_TYPES,
@@ -29,8 +39,10 @@ import {
 import type { Database } from "@devpad/schema/database/types";
 import { createLogger } from "../../utils/logger.js";
 import { errors, type ServiceError } from "../errors.js";
+import { run_atomic } from "../graph/atomic.js";
 import type { GitHubAppProvider } from "./app-provider.js";
 import { detach_mirrors, now_iso } from "./mirror.js";
+import { bind_repo_sync } from "./repo-map.js";
 
 const log = createLogger("github:installations");
 
@@ -68,7 +80,13 @@ const account_schema = z.object({ id: z.number(), login: z.string(), type: z.str
 
 const installation_ref_schema = z.object({ id: z.number().int().positive() });
 
-const repo_ref_schema = z.object({ id: z.number().int().positive(), name: z.string(), full_name: z.string() });
+const repo_ref_schema = z.object({
+	id: z.number().int().positive(),
+	name: z.string(),
+	full_name: z.string(),
+	// Present on installation repo payloads; absent ones stay "unknown".
+	private: z.boolean().nullish(),
+});
 
 const installation_event_schema = z.object({
 	action: z.enum(["created", "deleted", "suspend", "unsuspend", "new_permissions_accepted"]),
@@ -91,7 +109,11 @@ const installation_repositories_schema = z.object({
 const repository_event_schema = z.object({
 	action: z.string(),
 	installation: installation_ref_schema,
-	repository: repo_ref_schema,
+	repository: repo_ref_schema.extend({
+		// `repository.transferred` carries the NEW owner; the rename path
+		// ignores it.
+		owner: z.object({ login: z.string() }).nullish(),
+	}),
 });
 
 export type InstallationEventOutcome = { status: "applied"; event: string } | { status: "ignored"; reason: string };
@@ -170,8 +192,8 @@ const apply_installation_lifecycle = async (
 				.update(github_installation)
 				.set({ deleted_at: now_iso() })
 				.where(eq(github_installation.installation_id, installation.id));
-			const detached = await detach_mirrors(db, { installation_id: installation.id });
-			if (!detached.ok) return detached;
+			const released = await release_claim(db, installation.id, "uninstalled");
+			if (!released.ok) return released;
 			return ok({ status: "applied", event: "installation.deleted" });
 		}
 		case "suspend": {
@@ -198,19 +220,28 @@ const apply_installation_lifecycle = async (
 	}
 };
 
-/** AD-10 — seed `github_repo_sync` from the payload's repositories, or paged `GET /installation/repositories` for `all`. Best effort: a provider failure skips seeding; `repo_map.resolve` re-seeds per event later. */
+/** AD-10 + 6.3 fairness — payload repos are seeded for any row (bookkeeping), but `GET /installation/repositories` is paged only for a CLAIMED row; unclaimed rows are inert, and the claim re-seeds at claim time. Best effort: a provider failure skips seeding; `repo_map.resolve` re-seeds per event later. */
 const seed_created_repos = async (
 	db: Database,
 	provider: GitHubAppProvider,
 	installation_id: number,
 	selection: string,
-	payload_repos: Array<{ id: number; name: string; full_name: string }> | undefined,
+	payload_repos: Array<{ id: number; name: string; full_name: string; private?: boolean | null }> | undefined,
 ): Promise<void> => {
-	if (payload_repos !== undefined && payload_repos.length > 0) {
-		for (const repo of payload_repos) await seed_repo_sync(db, installation_id, repo, null);
+	if (payload_repos !== undefined) {
+		for (const repo of payload_repos) {
+			await bind_repo_sync(db, {
+				repo_id: repo.id,
+				repo: repo.full_name,
+				installation_id,
+				private: repo.private ?? null,
+			});
+		}
 		return;
 	}
 	if (selection !== "all") return;
+	const row = await select_installation(db, installation_id);
+	if (row === null || row.user_id === null) return;
 	const repos = await provider.installation_repos(String(installation_id));
 	if (!repos.ok) {
 		// Degrades visibly: `repo_map.resolve` re-seeds per event, but ops should see it.
@@ -218,8 +249,78 @@ const seed_created_repos = async (
 		return;
 	}
 	for (const repo of repos.value) {
-		await seed_repo_sync(db, installation_id, { id: repo.id, name: repo.full_name, full_name: repo.full_name }, null);
+		await bind_repo_sync(db, {
+			repo_id: repo.id,
+			repo: repo.full_name,
+			installation_id,
+			private: repo.private ?? null,
+		});
 	}
+};
+
+// ---------------------------------------------------------------------------
+// claim release + purge (AD-22/AD-23 contracts, task 6.2)
+// ---------------------------------------------------------------------------
+
+export type ReleaseReason = "disconnect" | "uninstalled" | "membership_lost";
+
+export type ReleaseOutcome = { released: boolean; detached: number; reason: ReleaseReason };
+
+/**
+ * THE claim-release contract (AD-22): clears the claim (`user_id`,
+ * `claimed_at`, `claimed_login`, `membership_checked_at`), detaches every
+ * active mirror, and clears every sync row's claim-scoped mapping and
+ * cursors — all in one `run_atomic`. `disconnect`, `installation.deleted`
+ * and a lost org-membership re-check (6.3) all call it. Idempotent: an
+ * already-unclaimed row only detaches.
+ */
+export const release_claim = async (
+	db: Database,
+	installation_id: number,
+	reason: ReleaseReason,
+): Promise<Result<ReleaseOutcome, ServiceError>> =>
+	run_atomic(db, async (): Promise<Result<ReleaseOutcome, ServiceError>> => {
+		const updated = await db
+			.update(github_installation)
+			.set({ user_id: null, claimed_at: null, claimed_login: null, membership_checked_at: null })
+			.where(
+				and(
+					eq(github_installation.installation_id, installation_id),
+					isNull(github_installation.deleted_at),
+					isNotNull(github_installation.user_id),
+				),
+			)
+			.returning({ installation_id: github_installation.installation_id });
+		const detached = await detach_mirrors(db, { installation_id });
+		if (!detached.ok) return detached;
+		await db
+			.update(github_repo_sync)
+			.set({ project_id: null, etag: null, since: null, backfilled_at: null, backfill_page: null })
+			.where(eq(github_repo_sync.installation_id, installation_id));
+		return ok({ released: updated.length > 0, detached: detached.value.detached, reason });
+	});
+
+export const UNCLAIMED_INSTALLATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * 6.3's cron calls this once per tick: unclaimed rows are inert bookkeeping,
+ * and rows GitHub's `installation.created` created for strangers must not
+ * persist forever. Rows that ever carried a mirror are kept — detached
+ * `task_issue` rows reference the installation and keep their history.
+ */
+export const purge_unclaimed = async (db: Database, now: Date): Promise<Result<{ purged: number }, ServiceError>> => {
+	const cutoff = new Date(now.getTime() - UNCLAIMED_INSTALLATION_TTL_MS).toISOString();
+	const purged = await db
+		.delete(github_installation)
+		.where(
+			and(
+				isNull(github_installation.user_id),
+				lt(github_installation.created_at, cutoff),
+				sql`NOT EXISTS (SELECT 1 FROM task_issue WHERE task_issue.installation_id = ${github_installation.installation_id})`,
+			),
+		)
+		.returning({ installation_id: github_installation.installation_id });
+	return ok({ purged: purged.length });
 };
 
 // ---------------------------------------------------------------------------
@@ -230,22 +331,12 @@ type RepositoriesEvent = z.infer<typeof installation_repositories_schema>;
 type RepositoryEvent = z.infer<typeof repository_event_schema>;
 
 /**
- * Insert-or-refresh one per-repo sync row WITHOUT clobbering its project
- * mapping (unlike `repo_map.keep_repo_sync_current`, which is the webhook
- * path's resolver and owns `project_id`). A re-added repo also un-removes.
+ * `installation_repositories.added` rebinds through `bind_repo_sync` (a
+ * reinstall moves the row and drops the old mapping) and un-removes rows
+ * this installation had removed. `removed` is STATE-CHECKED and idempotent
+ * (L3): it acts only when the row is still bound to THIS installation and
+ * not already removed — a replayed removal is a typed no-op.
  */
-const seed_repo_sync = async (
-	db: Database,
-	installation_id: number,
-	repo: { id: number; name: string; full_name: string },
-	removed_at: string | null,
-): Promise<void> => {
-	await db
-		.insert(github_repo_sync)
-		.values({ repo_id: repo.id, installation_id, repo: repo.full_name, project_id: null, removed_at })
-		.onConflictDoUpdate({ target: github_repo_sync.repo_id, set: { repo: repo.full_name, removed_at } });
-};
-
 const apply_repositories_event = async (
 	db: Database,
 	payload: RepositoriesEvent,
@@ -254,27 +345,153 @@ const apply_repositories_event = async (
 	if (existing === null) return ok({ status: "ignored", reason: "unknown_installation" });
 
 	if (payload.action === "added") {
-		for (const repo of payload.repositories_added) await seed_repo_sync(db, payload.installation.id, repo, null);
+		for (const repo of payload.repositories_added) {
+			await bind_repo_sync(db, {
+				repo_id: repo.id,
+				repo: repo.full_name,
+				installation_id: payload.installation.id,
+				private: repo.private ?? null,
+			});
+			await db
+				.update(github_repo_sync)
+				.set({ removed_at: null })
+				.where(
+					and(
+						eq(github_repo_sync.repo_id, repo.id),
+						eq(github_repo_sync.installation_id, payload.installation.id),
+						sql`${github_repo_sync.removed_at} IS NOT NULL`,
+					),
+				);
+		}
 		return ok({ status: "applied", event: "installation_repositories.added" });
 	}
 
 	for (const repo of payload.repositories_removed) {
-		await seed_repo_sync(db, payload.installation.id, repo, now_iso());
-		const detached = await detach_mirrors(db, { repo_id: repo.id });
-		if (!detached.ok) return detached;
+		const rows = await db
+			.select({ removed_at: github_repo_sync.removed_at })
+			.from(github_repo_sync)
+			.where(and(eq(github_repo_sync.repo_id, repo.id), eq(github_repo_sync.installation_id, payload.installation.id)));
+		if (rows.length === 0 || rows[0].removed_at !== null) continue;
+		await bind_repo_sync(db, {
+			repo_id: repo.id,
+			repo: repo.full_name,
+			installation_id: payload.installation.id,
+			private: repo.private ?? null,
+		});
+		// the removal + its detach are ONE atomic unit — a crash between them
+		// rolls both back, so GitHub's retry redoes the whole removal
+		const atomic = await run_atomic(db, async (): Promise<Result<null, InstallationEventError>> => {
+			await db
+				.update(github_repo_sync)
+				.set({ removed_at: now_iso() })
+				.where(
+					and(
+						eq(github_repo_sync.repo_id, repo.id),
+						eq(github_repo_sync.installation_id, payload.installation.id),
+						isNull(github_repo_sync.removed_at),
+					),
+				);
+			const detached = await detach_mirrors(db, { installation_id: payload.installation.id, repo_id: repo.id });
+			if (!detached.ok) return detached;
+			return ok(null);
+		});
+		if (!atomic.ok) return atomic;
 	}
 	return ok({ status: "applied", event: "installation_repositories.removed" });
 };
 
+/**
+ * Repo-level lifecycle. `renamed` rebinds the name; `transferred` (task
+ * 6.2, H2) converges regardless of which installation receives the event:
+ *
+ * - the sync row still points at the RECEIVING installation and the payload
+ *   owner is no longer that installation's account → the repo left: mark it
+ *   removed (state-checked, idempotent) and detach the installation's
+ *   mirrors for it — same as `installation_repositories.removed`;
+ * - the receiving installation differs from the sync row's → take the repo
+ *   over (`bind_repo_sync` moves it and drops the old mapping) and detach
+ *   every OTHER installation's active mirrors for that repo.
+ */
 const apply_repository_event = async (
 	db: Database,
 	payload: RepositoryEvent,
 ): Promise<Result<InstallationEventOutcome, InstallationEventError>> => {
-	if (payload.action !== "renamed") return ok({ status: "ignored", reason: `repository_${payload.action}` });
+	if (payload.action !== "renamed" && payload.action !== "transferred") {
+		return ok({ status: "ignored", reason: `repository_${payload.action}` });
+	}
 	const existing = await select_installation(db, payload.installation.id);
 	if (existing === null) return ok({ status: "ignored", reason: "unknown_installation" });
-	await seed_repo_sync(db, payload.installation.id, payload.repository, null);
-	return ok({ status: "applied", event: "repository.renamed" });
+	const repository = payload.repository;
+
+	if (payload.action === "renamed") {
+		await bind_repo_sync(db, {
+			repo_id: repository.id,
+			repo: repository.full_name,
+			installation_id: payload.installation.id,
+			private: repository.private ?? null,
+		});
+		return ok({ status: "applied", event: "repository.renamed" });
+	}
+
+	const rows = await db
+		.select({ installation_id: github_repo_sync.installation_id })
+		.from(github_repo_sync)
+		.where(eq(github_repo_sync.repo_id, repository.id));
+	const bound_installation = rows.length === 0 ? null : rows[0].installation_id;
+	const owner_login = repository.owner?.login.toLowerCase() ?? null;
+	const mine = owner_login !== null && owner_login === existing.account_login.toLowerCase();
+
+	if (bound_installation === payload.installation.id) {
+		if (!mine) {
+			// the repo left this installation's account: state-checked removal
+			// (idempotent — a replayed transfer is a no-op); removal + detach are
+			// ONE atomic unit so a crash between them rolls both back
+			const atomic = await run_atomic(db, async (): Promise<Result<null, InstallationEventError>> => {
+				const removal = await db
+					.update(github_repo_sync)
+					.set({ removed_at: now_iso() })
+					.where(
+						and(
+							eq(github_repo_sync.repo_id, repository.id),
+							eq(github_repo_sync.installation_id, payload.installation.id),
+							isNull(github_repo_sync.removed_at),
+						),
+					)
+					.returning({ repo_id: github_repo_sync.repo_id });
+				if (removal.length > 0) {
+					const detached = await detach_mirrors(db, {
+						installation_id: payload.installation.id,
+						repo_id: repository.id,
+					});
+					if (!detached.ok) return detached;
+				}
+				return ok(null);
+			});
+			if (!atomic.ok) return atomic;
+			return ok({ status: "applied", event: "repository.transferred" });
+		}
+		await bind_repo_sync(db, {
+			repo_id: repository.id,
+			repo: repository.full_name,
+			installation_id: payload.installation.id,
+			private: repository.private ?? null,
+		});
+		return ok({ status: "applied", event: "repository.transferred" });
+	}
+
+	// The receiving installation differs from the sync row's: take the repo
+	// over ONLY when the payload says it now belongs to THIS installation's
+	// account — a stale delivery from the sending installation is a no-op.
+	if (!mine) return ok({ status: "ignored", reason: "repository_transferred_not_receiver" });
+	await bind_repo_sync(db, {
+		repo_id: repository.id,
+		repo: repository.full_name,
+		installation_id: payload.installation.id,
+		private: repository.private ?? null,
+	});
+	const detached = await detach_mirrors(db, { repo_id: repository.id, not_installation_id: payload.installation.id });
+	if (!detached.ok) return detached;
+	return ok({ status: "applied", event: "repository.transferred" });
 };
 
 // ---------------------------------------------------------------------------
@@ -334,7 +551,8 @@ const select_installation = async (db: Database, installation_id: number): Promi
 		.select()
 		.from(github_installation)
 		.where(and(eq(github_installation.installation_id, installation_id), isNull(github_installation.deleted_at)));
-	return rows[0] ?? null;
+	if (rows.length === 0) return null;
+	return rows[0];
 };
 
 /** Includes deleted rows — the `created` branch must never collide with a tombstone PK. */
@@ -343,7 +561,8 @@ const select_installation_any = async (db: Database, installation_id: number): P
 		.select()
 		.from(github_installation)
 		.where(eq(github_installation.installation_id, installation_id));
-	return rows[0] ?? null;
+	if (rows.length === 0) return null;
+	return rows[0];
 };
 
 // ---------------------------------------------------------------------------
@@ -404,7 +623,8 @@ const owned_installation = async (
 				isNull(github_installation.deleted_at),
 			),
 		);
-	return rows[0] ?? null;
+	if (rows.length === 0) return null;
+	return rows[0];
 };
 
 /** One installation's live repos (removed ones drop out), ordered by repo name. */
@@ -422,7 +642,30 @@ export const repos_for_installation = async (
 	return ok(rows.toSorted((a, b) => a.repo.localeCompare(b.repo)));
 };
 
-export type DisconnectOutcome = { installation: GithubInstallation; detached: number };
+export type DisconnectOutcome = { installation: GithubInstallation; detached: number; released: boolean };
+
+/**
+ * Devpad-side disconnect (AD-10/AD-22): `release_claim` unclaims, detaches
+ * the mirrors and clears every sync row's mapping — the mirrors become
+ * ordinary devpad tasks and the issue links are kept. Nothing is uninstalled
+ * on GitHub; the route answers with the GitHub settings URL where the real
+ * uninstall happens.
+ */
+export const disconnect = async (
+	db: Database,
+	user_id: string,
+	installation_id: number,
+): Promise<Result<DisconnectOutcome, ServiceError>> => {
+	const installation = await owned_installation(db, user_id, installation_id);
+	if (installation === null) return errors.notFound("github_installation", String(installation_id));
+	const released = await release_claim(db, installation_id, "disconnect");
+	if (!released.ok) return released;
+	return ok({
+		installation: { ...installation, user_id: null, claimed_at: null, claimed_login: null },
+		detached: released.value.detached,
+		released: released.value.released,
+	});
+};
 
 /**
  * The GitHub settings page for one installation (task 1.8, AD-19) — the ONE
@@ -438,27 +681,3 @@ export const settings_url = (installation: {
 	installation.account_type === "Organization"
 		? `https://github.com/organizations/${installation.account_login}/settings/installations/${String(installation.installation_id)}`
 		: `https://github.com/settings/installations/${String(installation.installation_id)}`;
-
-/**
- * Devpad-side disconnect (AD-10): unclaim (`user_id`/`claimed_at` cleared)
- * and detach the mirrors — the mirrors become ordinary devpad tasks and the
- * issue links are kept. Nothing is uninstalled on GitHub; the route answers
- * with the GitHub settings URL where the real uninstall happens.
- */
-export const disconnect = async (
-	db: Database,
-	user_id: string,
-	installation_id: number,
-): Promise<Result<DisconnectOutcome, ServiceError>> => {
-	const installation = await owned_installation(db, user_id, installation_id);
-	if (installation === null) return errors.notFound("github_installation", String(installation_id));
-	const updated = await db
-		.update(github_installation)
-		.set({ user_id: null, claimed_at: null })
-		.where(and(eq(github_installation.installation_id, installation_id), eq(github_installation.user_id, user_id)))
-		.returning();
-	if (updated.length === 0) return errors.notFound("github_installation", String(installation_id));
-	const detached = await detach_mirrors(db, { installation_id });
-	if (!detached.ok) return detached;
-	return ok({ installation: { ...installation, user_id: null, claimed_at: null }, detached: detached.value.detached });
-};

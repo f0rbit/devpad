@@ -1,7 +1,7 @@
 /**
- * The verified install claim (devpad-inbox task 1.5, AD-3). GitHub
- * documents that the `installation_id` on the setup redirect is
- * attacker-controllable, so a claim is only ever made after:
+ * The verified install claim (devpad-inbox task 1.5, AD-3; hardened by
+ * phase 6, AD-23). GitHub documents that the `installation_id` on the setup
+ * redirect is attacker-controllable, so a claim is only ever made after:
  *
  * 1. the signed state + nonce cookie + live session user all agree
  *    (mirroring the media-connect state contract — HKDF off the existing
@@ -9,7 +9,15 @@
  * 2. the OAuth `code` is exchanged for a user-to-server token that is used
  *    IN MEMORY ONLY and never persisted, logged or reported anywhere;
  * 3. the token proves the GitHub identity, the installation's presence in
- *    `GET /user/installations`, and (for organizations) the admin role.
+ *    `GET /user/installations`, and (for organizations) the admin role
+ *    with an ACTIVE membership state — a pending invite is rejected.
+ *
+ * AD-23 additions: the claimant's GitHub login is recorded (`claimed_login`
+ * from `GET /user`), org claims stamp `membership_checked_at` (the claim is
+ * itself a verification), every repo is re-bound through `bind_repo_sync`
+ * keeping a mapping only when `tenant_project` accepts it for the NEW
+ * claimant, and the user token is REVOKED (best effort,
+ * `DELETE /applications/{client_id}/token`) on every exit.
  *
  * After a claim the only stored facts are the `github_installation` row's
  * own columns — the user token is dropped when this function returns.
@@ -28,7 +36,7 @@ import {
 } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { createLogger } from "../../utils/logger.js";
-import { keep_repo_sync_current } from "./repo-map.js";
+import { bind_repo_sync, tenant_project } from "./repo-map.js";
 import { upsert_installation_row } from "./installations.js";
 import type { GitHubAppProvider, GitHubAppError } from "./app-provider.js";
 
@@ -201,7 +209,7 @@ export const verify_and_claim = async (
 	input: ClaimInput,
 ): Promise<Result<ClaimOutcome, ClaimError>> => {
 	if (input.session_user === null) return claim_error("session_mismatch", "the claim callback needs a browser session");
-	const session_user = input.session_user;
+	const session_user: NonNullable<AuthUser> = input.session_user;
 
 	const state = await verify_install_state(input.encryption_key, input.state, {
 		nonce: input.nonce_cookie,
@@ -214,18 +222,56 @@ export const verify_and_claim = async (
 	if (input.code === undefined || input.code.length === 0)
 		return claim_error("token_exchange_failed", "GitHub did not return an authorization code");
 
-	// The user-to-server token exists ONLY inside this function — it is used
-	// for the three verification calls below and never stored anywhere.
+	// The user-to-server token exists ONLY inside this function — every
+	// verification call below runs through `verify_claim_tail`, and the
+	// token is revoked (best effort) on EVERY exit, success or failure.
 	const exchanged = await provider.user_token_from_code(input.code);
 	if (!exchanged.ok) return provider_failure("token_exchange_failed", exchanged.error);
 	const token = exchanged.value;
 
-	const github_user = await provider.user(token);
+	const verified = await verify_claim_tail(db, provider, {
+		session_user,
+		token,
+		installation_id: input.installation_id,
+	});
+	await revoke_user_token(provider, token);
+	return verified;
+};
+
+/** L2 — the token is revoked right after verification, best effort: a
+ * failure is logged WITHOUT the token value and never fails the claim. */
+const revoke_user_token = async (provider: GitHubAppProvider, token: string): Promise<void> => {
+	const revoked = await provider.user_token_revoke(token);
+	if (!revoked.ok) {
+		log.warn("user token revoke failed (best effort — token value never logged)", {
+			kind: revoked.error.kind,
+			status: "status" in revoked.error ? revoked.error.status : undefined,
+		});
+	}
+};
+
+type VerifyClaimTailInput = {
+	session_user: NonNullable<AuthUser>;
+	token: string;
+	installation_id: string | undefined;
+};
+
+/** The post-token verification: identity, installation accessibility,
+ * org-admin (role AND active state — a pending invite is NOT admin, L1),
+ * the row upsert, the guarded claim and the tenant-aware repo re-bind. */
+const verify_claim_tail = async (
+	db: Database,
+	provider: GitHubAppProvider,
+	input: VerifyClaimTailInput,
+): Promise<Result<ClaimOutcome, ClaimError>> => {
+	const session_user = input.session_user;
+
+	const github_user = await provider.user(input.token);
 	if (!github_user.ok) return provider_failure("provider_failed", github_user.error);
 	if (github_user.value.id !== session_user.github_id)
 		return claim_error("github_identity_mismatch", "the GitHub identity does not match this devpad account");
 
-	const accessible = await provider.user_installations(token);
+	const accessible = await provider.user_installations(input.token);
 	if (!accessible.ok) return provider_failure("provider_failed", accessible.error);
 	const installation_id = Number(input.installation_id);
 	if (
@@ -238,7 +284,8 @@ export const verify_and_claim = async (
 	}
 
 	// Fresh facts straight from GitHub — the `installation.created` webhook
-	// may not have arrived yet.
+	// may not have arrived yet, or the unclaimed row may already have been
+	// purged (7-day TTL): the row is upserted from these facts either way.
 	const facts = await provider.installation_get(String(installation_id));
 	if (!facts.ok) return provider_failure("provider_failed", facts.error);
 	const installation = facts.value;
@@ -246,13 +293,17 @@ export const verify_and_claim = async (
 
 	const account_type = GITHUB_ACCOUNT_TYPES.find((type) => type === installation.account?.type);
 	if (account_type === undefined) return claim_error("provider_failed", "unsupported account type");
+	let is_org = false;
 	if (account_type === "User") {
 		if (installation.account.id !== session_user.github_id)
 			return claim_error("github_identity_mismatch", "the installation account does not match this GitHub user");
 	} else {
-		const membership = await provider.org_membership(token, installation.account.login);
-		if (!membership.ok || membership.value.role !== "admin")
-			return claim_error("not_org_admin", "claiming an organization installation needs the org admin role");
+		is_org = true;
+		const membership = await provider.org_membership(input.token, installation.account.login);
+		// L1 — `role === "admin" && state === "active"`; a PENDING invite is
+		// rejected exactly like a non-admin.
+		if (!membership.ok || membership.value.role !== "admin" || membership.value.state !== "active")
+			return claim_error("not_org_admin", "claiming an organization installation needs the active org admin role");
 	}
 
 	// Token checks are done — the row work below never needs it again.
@@ -277,8 +328,19 @@ export const verify_and_claim = async (
 		const claimed = await guarded_claim(db, row.installation_id, session_user.id);
 		if (!claimed.ok) return claimed;
 	}
+	// AD-23 — record the claimant's GitHub login (from `GET /user`) and, for
+	// organizations, stamp the membership check: the claim IS a verification,
+	// so the 24h re-check starts from here.
+	const now_iso = new Date().toISOString();
+	await db
+		.update(github_installation)
+		.set({
+			claimed_login: github_user.value.login,
+			...(is_org ? { membership_checked_at: now_iso } : {}),
+		})
+		.where(eq(github_installation.installation_id, row.installation_id));
 
-	await seed_claim_repos(db, provider, row.installation_id);
+	await seed_claim_repos(db, provider, row, session_user.id);
 	const refreshed = await select_installation(db, row.installation_id);
 	return refreshed === null
 		? claim_error("provider_failed", "the claimed installation row disappeared")
@@ -319,27 +381,42 @@ const select_installation = async (db: Database, installation_id: number): Promi
 };
 
 /**
- * Seeds `github_repo_sync` from the provider's repo listing (best effort —
- * `repo_map.resolve` re-seeds per event). Existing rows keep their project
- * mapping and only un-remove; the mapping resolver owns `project_id`.
+ * Seeds/re-binds `github_repo_sync` from the provider's repo listing (the
+ * claim-time paging — an unclaimed `all` installation never pages upstream,
+ * only a claim does). EVERY repo is re-bound through `bind_repo_sync` (the
+ * ONE sync-row upsert), and a pre-existing `project_id` is kept ONLY when
+ * `tenant_project` accepts it for the NEW claimant (H3): a mapping left by
+ * a previous owner never survives the claim.
  */
-const seed_claim_repos = async (db: Database, provider: GitHubAppProvider, installation_id: number): Promise<void> => {
-	const repos = await provider.installation_repos(String(installation_id));
+const seed_claim_repos = async (
+	db: Database,
+	provider: GitHubAppProvider,
+	row: GithubInstallation,
+	user_id: string,
+): Promise<void> => {
+	const repos = await provider.installation_repos(String(row.installation_id));
 	if (!repos.ok) {
-		log.warn("claim repo seed skipped — provider failed", { installation_id, kind: repos.error.kind });
+		log.warn("claim repo seed skipped — provider failed", {
+			installation_id: row.installation_id,
+			kind: repos.error.kind,
+		});
 		return;
 	}
+	const tenant_input = { installation_id: row.installation_id, user_id };
 	for (const repo of repos.value) {
-		const existing = await db
+		const existing_rows = await db
 			.select({ project_id: github_repo_sync.project_id })
 			.from(github_repo_sync)
 			.where(eq(github_repo_sync.repo_id, repo.id));
-		await keep_repo_sync_current(
-			db,
-			installation_id,
-			{ id: repo.id, name: repo.full_name.split("/")[1] ?? repo.full_name, full_name: repo.full_name },
-			existing[0]?.project_id ?? null,
-		);
+		const existing_project_id = existing_rows.length === 0 ? null : existing_rows[0].project_id;
+		const tenant = existing_project_id === null ? null : await tenant_project(db, tenant_input, existing_project_id);
+		await bind_repo_sync(db, {
+			repo_id: repo.id,
+			repo: repo.full_name,
+			installation_id: row.installation_id,
+			private: repo.private ?? null,
+			project_id: tenant === null ? null : tenant.id,
+		});
 	}
 };
 

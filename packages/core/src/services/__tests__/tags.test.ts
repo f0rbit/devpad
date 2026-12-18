@@ -209,9 +209,9 @@ describe("tags", () => {
 	});
 
 	describe("linkTaskToTag", () => {
-		test("returns true on success", async () => {
+		test("returns true on success and records the channel", async () => {
 			const db = createMockDb();
-			const result = await linkTaskToTag(db, "task_1", "tag_1");
+			const result = await linkTaskToTag(db, "task_1", "tag_1", "user");
 			expect(result.ok).toBe(true);
 			if (result.ok) {
 				expect(result.value).toBe(true);

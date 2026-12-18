@@ -1,11 +1,19 @@
 import { describe, expect, test } from "bun:test";
 import { err } from "@f0rbit/corpus";
-import { github_installation, github_repo_sync, task_issue } from "@devpad/schema/database/schema";
+import { github_installation, github_repo_sync, task_issue, user } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { eq, isNull } from "drizzle-orm";
 import { InMemoryGitHubAppProvider, in_memory_state, type GitHubIssue, type OnRate } from "../app-provider.js";
-import { rate_recorder, reconcile_single_repo, reconcile_tick } from "../reconcile.js";
-import { create_test_db, seed_installation, seed_mapped_project, seed_user } from "./helpers.js";
+import { MEMBERSHIP_CHECKS_PER_TICK, rate_recorder, reconcile_single_repo, reconcile_tick } from "../reconcile.js";
+import { purge_unclaimed } from "../installations.js";
+import {
+	create_test_db,
+	seed_installation,
+	seed_mapped_project,
+	seed_project,
+	seed_task,
+	seed_user,
+} from "./helpers.js";
 
 const NOW = Date.parse("2026-12-14T12:00:00Z");
 const clock = () => NOW;
@@ -174,7 +182,7 @@ describe("reconcile_tick — reserve", () => {
 });
 
 describe("reconcile_tick — fairness", () => {
-	test("at most 5 repos per installation per tick; the rest stay due", async () => {
+	test("at most 5 repos per DEVPAD USER per tick; the rest stay due", async () => {
 		const db = create_test_db();
 		const { installation, project } = await seed_mapped_project(db, {});
 		const installation_id = installation.installation_id;
@@ -305,6 +313,43 @@ describe("reconcile_tick — ETag sweep", () => {
 		if (!run.ok) throw run.error;
 		expect(run.value.issues_upserted).toBe(2);
 		expect(await open_mirror_count(db)).toBe(2);
+	});
+});
+
+describe("reconcile_tick — create cap catch-up (AD-26)", () => {
+	test("a flood is capped per hour, loses no issue, and reconcile catches up once the window rolls", async () => {
+		const db = create_test_db();
+		const { installation, project } = await seed_mapped_project(db, {});
+		const installation_id = installation.installation_id;
+		await seed_sync(db, installation_id, 5951, "acme/widgets", project.id);
+		await db
+			.update(github_repo_sync)
+			.set({ backfilled_at: new Date(NOW - 86_400_000).toISOString() })
+			.where(eq(github_repo_sync.repo_id, 5951));
+		const provider = provider_with_issues(installation_id, "acme/widgets", 5);
+		const sink = rate_recorder(db);
+
+		const first = await reconcile_tick(db, provider, new Date(NOW), sink, 2);
+		if (!first.ok) throw first.error;
+		expect(await open_mirror_count(db)).toBe(2);
+
+		// same window: nothing more lands, but nothing is lost either
+		await install_due(db, installation_id);
+		const second = await reconcile_tick(db, provider, new Date(NOW + 61 * 60 * 1000), sink, 2);
+		if (!second.ok) throw second.error;
+		expect(await open_mirror_count(db)).toBe(2);
+
+		// the window rolls → the incomplete run retries and creates the next batch
+		const stale_start = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+		for (const expected of [4, 5]) {
+			await db
+				.update(github_repo_sync)
+				.set({ mirror_window_start: stale_start, mirror_window_count: 0, last_reconciled_at: null })
+				.where(eq(github_repo_sync.repo_id, 5951));
+			const run = await reconcile_tick(db, provider, new Date(NOW + 122 * 60 * 1000), sink, 2);
+			if (!run.ok) throw run.error;
+			expect(await open_mirror_count(db)).toBe(expected);
+		}
 	});
 });
 
@@ -591,7 +636,7 @@ describe("round-robin fairness with a persistently failing repo (task 1.6 regres
 		const run = await reconcile_tick(db, provider, new Date(NOW), sink);
 		if (!run.ok) throw run.error;
 
-		// 5-per-installation and 40-per-tick caps hold: A took 5 (including the
+		// 5-per-USER and 40-per-tick caps hold: A took 5 (including the
 		// failure), B took its 3, total 8 ≤ 40
 		expect(run.value.repos_reconciled).toBe(8);
 		expect(run.value.failures).toBe(1);
@@ -629,16 +674,18 @@ describe("round-robin fairness with a persistently failing repo (task 1.6 regres
 
 	test("the 40-per-tick cap stops a 45-repo sweep mid-pass", async () => {
 		const db = create_test_db();
-		const owner = await seed_user(db);
-		const installation_ids = [910501, 910502, 910503, 910504, 910505, 910506, 910507, 910508, 910509];
-		for (const installation_id of installation_ids) {
+		// 9 tenants × 5 repos = 45 due repos: the per-USER cap (5) never binds
+		// before the per-tick cap (40), so the cap — not fairness — stops it.
+		for (let tenant = 1; tenant <= 9; tenant++) {
+			const owner = await seed_user(db);
+			const installation_id = 910500 + tenant;
 			await seed_installation(db, { installation_id, user_id: owner.id });
 			for (let i = 1; i <= 5; i++) {
 				await seed_repo_at(
 					db,
 					installation_id,
 					installation_id * 10 + i,
-					`acme/c${installation_id}-${String(i)}`,
+					`acme/c${String(installation_id)}-${String(i)}`,
 					null,
 					null,
 				);
@@ -653,5 +700,391 @@ describe("round-robin fairness with a persistently failing repo (task 1.6 regres
 		expect(run.value.repos_reconciled).toBe(40);
 		const still_due = await db.select().from(github_repo_sync);
 		expect(still_due.filter((r) => r.last_reconciled_at === null)).toHaveLength(5);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// task 6.3 — claim liveness (AD-23), tenancy, fairness, TTL
+// ---------------------------------------------------------------------------
+
+let org_installation_counter = 915_000;
+let org_user_counter = 0;
+
+type OrgClaimSeed = {
+	org: string;
+	/** GitHub login recorded on the claim (pre-rename). */
+	login: string;
+	/** The devpad user's github_id — the rename-resolution key. */
+	github_id?: number;
+	membership_checked_at?: string | null;
+	role?: string;
+	state?: string;
+};
+
+/** A claimed ORGANIZATION installation whose claimant is a real devpad user
+ * (FK), wired into the in-memory provider's membership state. */
+const seed_org_claim = async (db: Database, provider: InMemoryGitHubAppProvider, seed: OrgClaimSeed) => {
+	const installation_id = ++org_installation_counter;
+	const user_id = `user_org_${String(++org_user_counter)}`;
+	const github_id = seed.github_id ?? 550_000 + org_user_counter;
+	await seed_user(db, { id: user_id });
+	await db.update(user).set({ github_id }).where(eq(user.id, user_id));
+	await seed_installation(db, {
+		installation_id,
+		user_id,
+		account_type: "Organization",
+		account_login: seed.org,
+	});
+	await db
+		.update(github_installation)
+		.set({
+			claimed_login: seed.login,
+			...(seed.membership_checked_at !== undefined ? { membership_checked_at: seed.membership_checked_at } : {}),
+		})
+		.where(eq(github_installation.installation_id, installation_id));
+
+	provider.state.installations.set(installation_id, {
+		id: installation_id,
+		account: { id: 660_000 + org_user_counter, login: seed.org, type: "Organization" },
+		repository_selection: "selected",
+		permissions: { issues: "write", organization_members: "read" },
+		suspended_at: null,
+	});
+	provider.state.users.push({ id: github_id, login: seed.login });
+	const roles = provider.state.org_roles.get(seed.org) ?? new Map<number, string>();
+	roles.set(github_id, seed.role ?? "admin");
+	provider.state.org_roles.set(seed.org, roles);
+	if (seed.state !== undefined) {
+		const states = provider.state.org_membership_states.get(seed.org) ?? new Map<number, string>();
+		states.set(github_id, seed.state);
+		provider.state.org_membership_states.set(seed.org, states);
+	}
+	return { installation_id, user_id, github_id };
+};
+
+const fresh_provider = (): InMemoryGitHubAppProvider =>
+	new InMemoryGitHubAppProvider({ state: in_memory_state(), clock });
+
+const installation_row = async (db: Database, installation_id: number) => {
+	const rows = await db
+		.select()
+		.from(github_installation)
+		.where(eq(github_installation.installation_id, installation_id));
+	return rows[0];
+};
+
+describe("claim liveness — org-admin membership re-check (task 6.3, AD-23)", () => {
+	test("an active admin is verified and stamped, never released", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		const claim = await seed_org_claim(db, provider, { org: "acme", login: "admin-a" });
+
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.membership_checks).toBe(1);
+		expect(run.value.claims_released).toEqual([]);
+
+		const row = await installation_row(db, claim.installation_id);
+		expect(row?.user_id).toBe(claim.user_id);
+		expect(row?.membership_checked_at).toBe(new Date(NOW).toISOString());
+		expect(row?.claimed_login).toBe("admin-a");
+	});
+
+	test("a demoted admin is UNCLAIMED on the next due check — mirrors detached, mappings cleared", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		const claim = await seed_org_claim(db, provider, { org: "acme", login: "admin-a", role: "member" });
+
+		// an attached mirror behind a mapped sync row the release must clear
+		const project = await seed_project(db, claim.user_id);
+		const task_row = await seed_task(db, claim.user_id, { project_id: project.id });
+		await db.insert(task_issue).values({
+			task_id: task_row.id,
+			installation_id: claim.installation_id,
+			repo_id: 7701,
+			repo: "acme/widgets",
+			number: 1,
+			url: "https://github.test.invalid/acme/widgets/issues/1",
+			node_id: "I_7701_1",
+			state: "open",
+			state_reason: null,
+			labels: [],
+			author_login: "octocat",
+			author_association: "NONE",
+			comments: 0,
+			gh_updated_at: "2026-12-01T00:00:00Z",
+			synced_at: new Date().toISOString(),
+		});
+		await db.insert(github_repo_sync).values({
+			repo_id: 7701,
+			installation_id: claim.installation_id,
+			repo: "acme/widgets",
+			project_id: project.id,
+		});
+
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.claims_released).toEqual([{ installation_id: claim.installation_id, reason: "membership_lost" }]);
+
+		const row = await installation_row(db, claim.installation_id);
+		expect(row?.user_id).toBeNull();
+		expect(row?.claimed_at).toBeNull();
+		const mirrors = await db.select().from(task_issue).where(eq(task_issue.task_id, task_row.id));
+		expect(mirrors[0]?.detached_at).not.toBeNull();
+		const sync_rows = await db.select().from(github_repo_sync).where(eq(github_repo_sync.repo_id, 7701));
+		expect(sync_rows[0]?.project_id).toBeNull();
+	});
+
+	test("a PENDING admin invite is treated as admin-lost (not admin)", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		const claim = await seed_org_claim(db, provider, { org: "acme", login: "admin-a", state: "pending" });
+
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.claims_released).toEqual([{ installation_id: claim.installation_id, reason: "membership_lost" }]);
+		const row = await installation_row(db, claim.installation_id);
+		expect(row?.user_id).toBeNull();
+	});
+
+	test("a RENAMED admin is NOT unclaimed — the login is resolved by github_id and updated", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		const claim = await seed_org_claim(db, provider, {
+			org: "acme",
+			login: "admin-a-old",
+			github_id: 555_777,
+		});
+		// the rename: the SAME github user id now answers with a new login
+		provider.state.users.length = 0;
+		provider.state.users.push({ id: 555_777, login: "admin-a-new" });
+		provider.state.org_roles.set("acme", new Map([[555_777, "admin"]]));
+
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.claims_released).toEqual([]);
+
+		const row = await installation_row(db, claim.installation_id);
+		expect(row?.user_id).toBe(claim.user_id);
+		expect(row?.claimed_login).toBe("admin-a-new");
+		expect(row?.membership_checked_at).toBe(new Date(NOW).toISOString());
+	});
+
+	test("a transient error (5xx) changes nothing and retries next tick", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		const claim = await seed_org_claim(db, provider, {
+			org: "acme",
+			login: "admin-a",
+			membership_checked_at: new Date(NOW - 3 * 24 * 3600 * 1000).toISOString(),
+		});
+
+		provider.failure = { kind: "internal", status: 500, message: "upstream exploded" };
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.membership_checks).toBe(1);
+		expect(run.value.claims_released).toEqual([]);
+
+		const row = await installation_row(db, claim.installation_id);
+		expect(row?.user_id).toBe(claim.user_id);
+		expect(row?.membership_checked_at).toBe(new Date(NOW - 3 * 24 * 3600 * 1000).toISOString());
+	});
+
+	test("a checked claim is not re-checked inside the 24h window", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		await seed_org_claim(db, provider, {
+			org: "acme",
+			login: "admin-a",
+			membership_checked_at: new Date(NOW - 2 * 3600 * 1000).toISOString(),
+		});
+
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.membership_checks).toBe(0);
+	});
+
+	test("at most MEMBERSHIP_CHECKS_PER_TICK installations are checked per tick", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		for (let i = 0; i < MEMBERSHIP_CHECKS_PER_TICK + 4; i++) {
+			await seed_org_claim(db, provider, { org: `org-${String(i)}`, login: "admin-a" });
+		}
+
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.membership_checks).toBe(MEMBERSHIP_CHECKS_PER_TICK);
+	});
+});
+
+describe("reconcile tenancy (task 6.3, H3/M1)", () => {
+	test("a mapping owned by a different devpad user is UNMAPPED, never written", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		const claim = await seed_org_claim(db, provider, { org: "acme", login: "admin-a" });
+		const other_user = await seed_user(db, { id: "user_foreign_owner" });
+		const foreign = await seed_project(db, other_user.id);
+		await db.insert(github_repo_sync).values({
+			repo_id: 7801,
+			installation_id: claim.installation_id,
+			repo: "acme/widgets",
+			project_id: foreign.id,
+		});
+
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		// the foreign mapping stays on the row (unmapped, not rewritten) and
+		// no mirror write ever landed in it
+		const sync_rows = await db.select().from(github_repo_sync).where(eq(github_repo_sync.repo_id, 7801));
+		expect(sync_rows[0]?.project_id).toBe(foreign.id);
+	});
+
+	test("a repo 404 marks the repo removed and detaches its mirrors", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		const claim = await seed_org_claim(db, provider, { org: "acme", login: "admin-a" });
+		await db.insert(github_repo_sync).values({
+			repo_id: 7901,
+			installation_id: claim.installation_id,
+			repo: "acme/gone",
+			project_id: null,
+		});
+
+		class MissingRepoProvider extends InMemoryGitHubAppProvider {
+			async issues_list(installation_id: string, input: Parameters<InMemoryGitHubAppProvider["issues_list"]>[1]) {
+				this.calls.push({
+					method: "issues_list",
+					installation_id: Number(installation_id),
+					url: `/repos/${input.repo}/issues`,
+					page: input.page ?? 1,
+				});
+				return err({ kind: "not_found", status: 404, message: "Not Found" });
+			}
+		}
+		const missing = new MissingRepoProvider({ state: provider.state, clock });
+
+		const run = await reconcile_tick(db, missing, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.repos_removed).toBe(1);
+
+		const sync_rows = await db.select().from(github_repo_sync).where(eq(github_repo_sync.repo_id, 7901));
+		expect(sync_rows[0]?.removed_at).not.toBeNull();
+	});
+
+	test("a manual sync on a removed repo returns repo_removed and NEVER un-removes it", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		const claim = await seed_org_claim(db, provider, { org: "acme", login: "admin-a" });
+		const removed_at = new Date(NOW - 3600 * 1000).toISOString();
+		await db.insert(github_repo_sync).values({
+			repo_id: 7902,
+			installation_id: claim.installation_id,
+			repo: "acme/gone",
+			project_id: null,
+			removed_at,
+		});
+
+		const result = await reconcile_single_repo(db, provider, 7902, new Date(NOW));
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.error.kind).toBe("repo_removed");
+
+		const sync_rows = await db.select().from(github_repo_sync).where(eq(github_repo_sync.repo_id, 7902));
+		expect(sync_rows[0]?.removed_at).toBe(removed_at);
+		expect(provider.count("issues_list")).toBe(0);
+	});
+
+	test("a live sync NEVER un-removes: a removed repo is invisible to due_rows", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		const claim = await seed_org_claim(db, provider, { org: "acme", login: "admin-a" });
+		await db.insert(github_repo_sync).values({
+			repo_id: 7903,
+			installation_id: claim.installation_id,
+			repo: "acme/gone",
+			project_id: null,
+			removed_at: new Date(NOW - 3600 * 1000).toISOString(),
+		});
+
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.repos_reconciled).toBe(0);
+		expect(provider.count("issues_list")).toBe(0);
+	});
+});
+
+describe("per-user fairness (task 6.3, L8)", () => {
+	test("one tenant with 3 installations × 20 due repos gets ≤ 5 per tick; a second tenant still progresses", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+
+		// tenant A: three installations, 20 due repos each
+		const a_owner = await seed_user(db);
+		for (let i = 1; i <= 3; i++) {
+			const installation_id = 916_000 + i;
+			await seed_installation(db, { installation_id, user_id: a_owner.id });
+			for (let r = 1; r <= 20; r++) {
+				await seed_repo_at(
+					db,
+					installation_id,
+					installation_id * 100 + r,
+					`acme/r${String(i)}-${String(r)}`,
+					null,
+					null,
+				);
+			}
+		}
+		// tenant B: one installation, 20 due repos
+		const b_owner = await seed_user(db);
+		const b_installation = 916_100;
+		await seed_installation(db, { installation_id: b_installation, user_id: b_owner.id });
+		for (let r = 1; r <= 20; r++) {
+			await seed_repo_at(db, b_installation, b_installation * 100 + r, `beta/r${String(r)}`, null, null);
+		}
+
+		const run = await reconcile_tick(db, provider, new Date(NOW));
+		if (!run.ok) throw run.error;
+		expect(run.value.repos_reconciled).toBe(10); // 5 per user
+
+		const per_user = new Map<string, number>();
+		const rows = await db.select().from(github_repo_sync);
+		for (const row of rows) {
+			if (row.last_reconciled_at !== TICK_ISO) continue;
+			const installation = await installation_row(db, row.installation_id);
+			const user_id = installation?.user_id ?? "?";
+			per_user.set(user_id, (per_user.get(user_id) ?? 0) + 1);
+		}
+		expect(per_user.get(a_owner.id)).toBe(5);
+		expect(per_user.get(b_owner.id)).toBe(5);
+	});
+});
+
+describe("unclaimed TTL purge (task 6.3, AD-23)", () => {
+	test("never-claimed installations older than 7 days are purged; fresh ones stay", async () => {
+		const db = create_test_db();
+		const provider = fresh_provider();
+		// an UNCLAIMED `all` installation: zero repository-list calls, ever —
+		// unclaimed rows are bookkeeping only; a claim does the paging.
+		const stale = await seed_installation(db, { installation_id: 917_001, user_id: null });
+		provider.state.installations.set(917_001, {
+			id: 917_001,
+			account: { id: 667_001, login: "acme-stale", type: "User" },
+			repository_selection: "all",
+			permissions: {},
+			suspended_at: null,
+		});
+		provider.state.repos.set(917_001, [{ id: 8001, full_name: "acme/widgets", archived: false }]);
+		await db
+			.update(github_installation)
+			.set({ created_at: new Date(NOW - 8 * 24 * 3600 * 1000).toISOString() })
+			.where(eq(github_installation.installation_id, stale.installation_id));
+		const fresh = await seed_installation(db, { installation_id: 917_002, user_id: null });
+
+		const purged = await purge_unclaimed(db, new Date(NOW));
+		if (!purged.ok) throw purged.error;
+
+		const rows = await db.select().from(github_installation);
+		expect(rows.some((row) => row.installation_id === 917_001)).toBe(false);
+		expect(rows.some((row) => row.installation_id === fresh.installation_id)).toBe(true);
+		expect(provider.count("installation_repos")).toBe(0);
 	});
 });

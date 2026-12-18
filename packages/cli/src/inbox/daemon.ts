@@ -5,7 +5,9 @@
  * machine: each tick makes ONE `client.inbox.list(cursor)` call, merges the
  * answer into the state file (atomic temp+rename), marks matching LIVE tmux
  * sessions with `@devpad_inbox_n` / `@devpad_inbox_needs_you`, and notifies
- * once per NEW item key. Everything machine-side (tmux, notifications,
+ * once per NEW item key, capped per repo per rolling hour by the machine
+ * config's `notify.per_repo_hourly` (AD-26) - beyond the cap the per-item
+ * notifications are suppressed into ONE coalesced summary per repo per hour. Everything machine-side (tmux, notifications,
  * filesystem, clock, sleep) arrives through `MachineProvider`.
  *
  * Known server gap (task 3.1): a task unblocked only by its last child
@@ -26,6 +28,8 @@ import type {
 	InboxItem,
 	InboxListWire,
 	InboxMachineConfig,
+	InboxNotifyState,
+	InboxNotifyWindow,
 	InboxStateFile,
 } from "@devpad/schema/inbox";
 import type { DirEnv, FsLike } from "./runtime.js";
@@ -38,6 +42,8 @@ import type { MachineProvider } from "./provider.js";
 export const POLL_INTERVAL_MS = 60_000;
 export const MAX_BACKOFF_MS = 10 * 60_000;
 export const DIGEST_INTERVAL_MS = 30 * 60_000;
+/** The rolling notification window (AD-26). */
+export const NOTIFY_HOUR_MS = 3_600_000;
 
 export type InboxApi = {
 	list: (cursor?: number | null) => Promise<ApiResult<InboxListWire>>;
@@ -64,6 +70,10 @@ export type TickResult = {
 	total: number;
 	new_keys: string[];
 	notified: number;
+	/** Per-item notifications suppressed by the per-repo hourly cap (AD-26). */
+	suppressed: number;
+	/** Coalesced summary notifications sent this tick (AD-26). */
+	coalesced: number;
 	tmux_marked: number;
 	backfilled: number;
 	reset: boolean;
@@ -93,6 +103,99 @@ export const notify_texts = (item: InboxItem): { title: string; body: string } =
 		title: `devpad: ${KIND_TITLES[item.kind]}`,
 		body: repo === null ? subject : `${subject} (${repo})`,
 	};
+};
+
+/* ─── notification cap (AD-26, M5, task 6.5) ──────────────────────── */
+
+const summary_texts = (repo: string, count: number): { title: string; body: string } => ({
+	title: "devpad: more new issues",
+	body: `${String(count)} more new issues in ${repo}`,
+});
+
+export type NotifyOutcome = {
+	notifications: Array<{ title: string; body: string }>;
+	notified: number;
+	suppressed: number;
+	coalesced: number;
+	/** The updated per-repo windows for the state file. */
+	notify: InboxNotifyState;
+};
+
+/**
+ * Applies the machine config's per-repo hourly cap to the tick's NEW items.
+ * Items are grouped by `item_repo`; each repo notifies at most
+ * `cap.per_repo_hourly` per-item notifications per rolling hour, tracked in
+ * the state file. Beyond the cap the per-item notifications are suppressed
+ * and ONE coalesced "N more new issues in <repo>" summary is sent per
+ * rolling hour. Inbox items, `status` and the plugin are unaffected.
+ * Pure: the caller sends the returned notifications and persists `notify`.
+ */
+export const apply_notify_cap = (
+	keys: readonly string[],
+	items: readonly InboxItem[],
+	notify: InboxNotifyState | undefined,
+	cap: number,
+	now_ms: number,
+): NotifyOutcome => {
+	const cutoff = now_ms - NOTIFY_HOUR_MS;
+	const windows: Record<string, InboxNotifyWindow> = {};
+	for (const [repo, window] of Object.entries(notify?.windows ?? {})) {
+		const sent = window.sent.filter((ts) => Date.parse(ts) > cutoff);
+		const summarized_at =
+			window.summarized_at !== null && Date.parse(window.summarized_at) > cutoff ? window.summarized_at : null;
+		if (sent.length > 0 || summarized_at !== null) windows[repo] = { sent, summarized_at };
+	}
+
+	const by_repo = new Map<string, InboxItem[]>();
+	const repo_less: InboxItem[] = [];
+	for (const key of keys) {
+		const item = items.find((candidate) => candidate.key === key);
+		if (item === undefined) continue;
+		const repo = item_repo(item);
+		if (repo === null) repo_less.push(item);
+		else by_repo.set(repo, [...(by_repo.get(repo) ?? []), item]);
+	}
+
+	const now_iso = new Date(now_ms).toISOString();
+	const notifications: Array<{ title: string; body: string }> = [];
+	let notified = 0;
+	let suppressed = 0;
+	let coalesced = 0;
+	const emit = (item: InboxItem): void => {
+		notifications.push(notify_texts(item));
+		notified += 1;
+	};
+
+	// An item with no repo cannot be capped per repo - it notifies as before.
+	for (const item of repo_less) emit(item);
+
+	for (const [repo, repo_items] of by_repo) {
+		const window = windows[repo] ?? { sent: [], summarized_at: null };
+		let sent = [...window.sent];
+		let summarized_at = window.summarized_at;
+		const held_back: InboxItem[] = [];
+		for (const item of repo_items) {
+			if (sent.length < cap) {
+				emit(item);
+				sent = [...sent, now_iso];
+			} else {
+				held_back.push(item);
+			}
+		}
+		if (held_back.length > 0) {
+			suppressed += held_back.length;
+			// ONE coalesced summary per rolling hour, even if later ticks
+			// within the same window suppress more items.
+			if (summarized_at === null) {
+				notifications.push(summary_texts(repo, held_back.length));
+				coalesced += 1;
+				summarized_at = now_iso;
+			}
+		}
+		if (sent.length > 0 || summarized_at !== null) windows[repo] = { sent, summarized_at };
+	}
+
+	return { notifications, notified, suppressed, coalesced, notify: { windows } };
 };
 
 /** Workspaces with live tmux sessions get their aggregate option values. */
@@ -173,15 +276,41 @@ export const run_daemon_tick = async (
 	const tmux_marked = mark_tmux_sessions(items, deps.config, deps.env, deps.provider);
 
 	let notified = 0;
-	for (const key of new_keys) {
-		const item = items.find((candidate) => candidate.key === key);
-		if (item === undefined) continue;
-		const texts = notify_texts(item);
-		deps.provider.notify(texts.title, texts.body);
-		notified += 1;
+	let suppressed = 0;
+	let coalesced = 0;
+	let notify_state: InboxNotifyState = merged.state.notify;
+	if (new_keys.length > 0) {
+		const capped = apply_notify_cap(
+			new_keys,
+			items,
+			merged.state.notify,
+			deps.config.notify.per_repo_hourly,
+			deps.provider.now_ms(),
+		);
+		for (const notification of capped.notifications) deps.provider.notify(notification.title, notification.body);
+		notified = capped.notified;
+		suppressed = capped.suppressed;
+		coalesced = capped.coalesced;
+		notify_state = capped.notify;
+	} else {
+		// Still prune expired windows so the state file cannot grow stale.
+		notify_state = apply_notify_cap(
+			[],
+			items,
+			merged.state.notify,
+			deps.config.notify.per_repo_hourly,
+			deps.provider.now_ms(),
+		).notify;
 	}
 
-	const final_state = { ...merged.state, items, counts, last_poll: now_iso, last_error: null };
+	const final_state = {
+		...merged.state,
+		items,
+		counts,
+		last_poll: now_iso,
+		last_error: null,
+		notify: notify_state,
+	};
 
 	// Auto mode (task 4.3) — runs after the notify pass, over the merged
 	// items; its state delta (in-flight item + decision log) rides the same
@@ -201,6 +330,8 @@ export const run_daemon_tick = async (
 		total: items.length,
 		new_keys,
 		notified,
+		suppressed,
+		coalesced,
 		tmux_marked,
 		backfilled,
 		reset: page.value.reset,

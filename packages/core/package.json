@@ -40,6 +40,7 @@
 		"./services/github/file-upstream": "./src/services/github/file-upstream.ts",
 		"./services/github/install-claim": "./src/services/github/install-claim.ts",
 		"./services/github/installations": "./src/services/github/installations.ts",
+		"./services/github/mirror": "./src/services/github/mirror.ts",
 		"./services/github/reconcile": "./src/services/github/reconcile.ts",
 		"./services/scanner": "./src/services/scanner/index.ts",
 		"./services/pipelines": "./src/services/pipelines/index.ts",

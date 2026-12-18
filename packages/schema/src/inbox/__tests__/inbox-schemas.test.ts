@@ -160,6 +160,29 @@ describe("inbox_machine_config", () => {
 		expect(parsed.auto).toEqual({ enabled: false, auto_projects: [] });
 	});
 
+	it("fills the notify cap default on a pre-phase-6 config (additive, AD-26)", () => {
+		const parsed = inbox_machine_config.parse({ version: 1, repo_roots: ["~/dev"], machine_id: "m" });
+		expect(parsed.notify).toEqual({ per_repo_hourly: 5 });
+	});
+
+	it("accepts an explicit notify cap and rejects < 1 (AD-26)", () => {
+		const parsed = inbox_machine_config.parse({
+			version: 1,
+			repo_roots: ["~/dev"],
+			machine_id: "m",
+			notify: { per_repo_hourly: 12 },
+		});
+		expect(parsed.notify).toEqual({ per_repo_hourly: 12 });
+		expect(
+			inbox_machine_config.safeParse({
+				version: 1,
+				repo_roots: ["~/dev"],
+				machine_id: "m",
+				notify: { per_repo_hourly: 0 },
+			}).success,
+		).toBe(false);
+	});
+
 	it("keeps a custom open command without {session} (the dotfiles template)", () => {
 		const parsed = inbox_machine_config.parse({
 			version: 1,

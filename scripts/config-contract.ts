@@ -179,6 +179,42 @@ const environment_value_of = (root: TomlTable, env: "production" | "preview"): s
 	return typeof value === "string" ? value : undefined;
 };
 
+/**
+ * devpad-inbox (AD-21 r3, task 6.6) — the three GitHub App identity vars.
+ * Secrets (PRIVATE_KEY/WEBHOOK_SECRET/CLIENT_SECRET) cannot be compared
+ * statically: their guard is the task 6.0 ops checklist plus `config:live`
+ * binding presence, not this check.
+ */
+const GITHUB_APP_IDENTITY_VARS = ["GITHUB_APP_ID", "GITHUB_APP_SLUG", "GITHUB_APP_CLIENT_ID"] as const;
+
+/**
+ * Preview App isolation (AD-21): production's App values are read from the
+ * SAME wrangler.toml — the top-level `[vars]` section IS the production
+ * worker's var set, so both sides of the comparison are statically
+ * available. When a var is present in BOTH `[vars]` and
+ * `[env.preview.vars]` with an EQUAL value, preview is pointing at the
+ * production App — its webhooks and claims would land in the wrong D1 —
+ * so preflight fails with a named violation. A var present on only one
+ * side (or commented out as a placeholder) is not comparable and passes.
+ */
+const github_app_identity_violations = (root: TomlTable): Violation[] => {
+	const preview_scope = preview_scope_of(root);
+	const top_vars = is_record(root.vars) ? root.vars : {};
+	const preview_vars = preview_scope && is_record(preview_scope.vars) ? preview_scope.vars : {};
+	return GITHUB_APP_IDENTITY_VARS.flatMap((name) => {
+		const production_value = top_vars[name];
+		const preview_value = preview_vars[name];
+		if (production_value !== preview_value || typeof production_value !== "string") return [];
+		return [
+			{
+				rule: "preview_github_app_shared",
+				name,
+				message: `"${name}" is identical in [vars] and [env.preview.vars] — preview must bind a DIFFERENT GitHub App than production (AD-21); secrets cannot be compared statically (task 6.0 ops checklist + config:live)`,
+			},
+		];
+	});
+};
+
 export const preflight = (input: PreflightInput): Result<PreflightReport, PreflightError> => {
 	if (input.worker === "orchestrator") return preflight_orchestrator(input.infra_source, input.env);
 	return preflight_main(input.wrangler_toml, input.env);
@@ -205,6 +241,7 @@ const preflight_main = (toml_text: string, env: "production" | "preview"): Resul
 			name: "ENVIRONMENT",
 			message: `ENVIRONMENT var is "${environment_value}" but this preflight targets "${env}"`,
 		});
+	if (env === "preview") result.violations.push(...github_app_identity_violations(root));
 	return ok({
 		worker: "main",
 		env,

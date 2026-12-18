@@ -1385,7 +1385,6 @@ export const tools: Record<string, ToolDefinition> = {
 			"target_repo (owner/name) must be in the caller's installed App — anything else is repo_not_installed with an install_url to give the human. " +
 			"consumer names what this upstream work blocks: task_id (your current task — usually this), project_id, or repo (owner/name of the filing project). " +
 			"complete_on: 'closed' (default) completes the mirror when the issue closes; use 'released' ONLY for library dependencies that ship via GitHub releases. " +
-			"autonomy: notify (default) | queue | auto. " +
 			"needs_human {title, instructions} adds a separate human-blocker task (e.g. 'review the upstream patch once merged'). " +
 			"attach_to {repo, number} files NOTHING — it links the consumer to an existing upstream issue. " +
 			"force_new files even when duplicates are found. " +

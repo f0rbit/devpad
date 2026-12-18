@@ -7,7 +7,7 @@
  * never-retry contract on `issue_create`.
  */
 
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
 	GITHUB_API_URL,
@@ -17,7 +17,7 @@ import {
 	type GitHubIssue,
 	type OnRate,
 } from "../app-provider";
-import { create_app_token_source, type AppTokenCredentials } from "../app-token";
+import { create_app_token_source, reset_installation_token_cache, type AppTokenCredentials } from "../app-token";
 
 const START_MS = 1_700_000_000_000;
 
@@ -42,6 +42,11 @@ const issue = (overrides: Partial<GitHubIssue> & { number: number }): GitHubIssu
 });
 
 describe("InMemoryGitHubAppProvider", () => {
+	beforeEach(() => {
+		// the module-scope token cache is shared across provider instances
+		reset_installation_token_cache();
+	});
+
 	const make = (on_rate?: OnRate) => {
 		const provider = new InMemoryGitHubAppProvider({ clock, on_rate });
 		provider.state.users.push({ id: 7, login: "alice" });
@@ -225,6 +230,56 @@ describe("InMemoryGitHubAppProvider", () => {
 		const unknown = await provider.user_token_from_code("nope");
 		expect(unknown.ok).toBe(false);
 	});
+
+	test("task 6.3 — membership via installation resolves role AND state; pending is served", async () => {
+		const provider = make();
+		provider.state.org_membership_states.set("org", new Map([[7, "pending"]]));
+
+		const membership = await provider.org_membership_via_installation("4321", "org", "alice");
+		expect(membership.ok).toBe(true);
+		if (membership.ok) expect(membership.value).toEqual({ org: "org", role: "admin", state: "pending" });
+
+		const unknown_login = await provider.org_membership_via_installation("4321", "org", "nobody");
+		expect(unknown_login.ok).toBe(false);
+		if (!unknown_login.ok) expect(unknown_login.error.kind).toBe("not_found");
+
+		// user-token path honours the pending state too (the claim's L1 check)
+		const claim_view = await provider.org_membership("ghu_7", "org");
+		if (claim_view.ok) expect(claim_view.value.state).toBe("pending");
+	});
+
+	test("task 6.3 — user_by_id resolves the CURRENT login of a renamed user", async () => {
+		const provider = make();
+		provider.state.users[0] = { id: 7, login: "renamed-alice" };
+
+		const resolved = await provider.user_by_id("4321", 7);
+		expect(resolved.ok).toBe(true);
+		if (resolved.ok) expect(resolved.value).toEqual({ id: 7, login: "renamed-alice" });
+
+		const missing = await provider.user_by_id("4321", 12345);
+		expect(missing.ok).toBe(false);
+		if (!missing.ok) expect(missing.error.kind).toBe("not_found");
+	});
+
+	test("task 6.3 — user_token_revoke records the revocation and succeeds", async () => {
+		const provider = make();
+
+		const revoked = await provider.user_token_revoke("ghu_7");
+		expect(revoked.ok).toBe(true);
+		expect(provider.revocations).toEqual(["ghu_7"]);
+	});
+
+	test("task 6.3 — installation_get is an App-JWT call: it consumes NO installation quota (L6)", async () => {
+		const rates: Array<{ installation_id: string; remaining: number }> = [];
+		const provider = make((installation_id, rate) => rates.push({ installation_id, remaining: rate.remaining }));
+
+		const installation = await provider.installation_get("4321");
+		expect(installation.ok).toBe(true);
+		// No rate report, no pool draw — the App JWT has its own pool.
+		expect(rates).toEqual([]);
+		const pool = provider.state.rate.get(4321);
+		expect(pool === undefined || pool.remaining === 5000).toBe(true);
+	});
 });
 
 describe("in_memory_state", () => {
@@ -288,14 +343,25 @@ const make_pkcs8_pem = async (): Promise<string> => {
 	return `-----BEGIN PRIVATE KEY-----\n${b64}\n-----END PRIVATE KEY-----`;
 };
 
-const credentials_with_key = async (): Promise<AppTokenCredentials> => ({
-	app_id: "9912",
-	private_key: await make_pkcs8_pem(),
-	client_id: "client-id-value",
-	client_secret: "client-secret-value",
-});
+let shared_pem: string | null = null;
+
+const credentials_with_key = async (): Promise<AppTokenCredentials> => {
+	// one RSA keypair for the whole file — keygen is by far the slowest part
+	// of these tests and bun's default 5s per-test timeout otherwise bites
+	shared_pem ??= await make_pkcs8_pem();
+	return {
+		app_id: "9912",
+		private_key: shared_pem,
+		client_id: "client-id-value",
+		client_secret: "client-secret-value",
+	};
+};
 
 describe("http_github_app_provider", () => {
+	beforeEach(() => {
+		reset_installation_token_cache();
+	});
+
 	test("issues_list maps a 304 to not_modified and reports rate headers", async () => {
 		const credentials = await credentials_with_key();
 		const { requests, fetch_impl } = scripted_fetch(with_token_exchange({ status: 304, headers: rate_limit_headers }));
@@ -406,14 +472,15 @@ describe("http_github_app_provider", () => {
 
 	test("error mapping: 404 → not_found, 401 → unauthorized, 429 → rate_limited with retry_after", async () => {
 		const credentials = await credentials_with_key();
-
+		// The module-scope token cache is keyed by installation id, so each
+		// sub-provider mints (and caches) its OWN installation's token.
 		const provider_404 = http_github_app_provider({
 			credentials,
 			fetch_impl: scripted_fetch(with_token_exchange({ status: 404, body: JSON.stringify({ message: "Not Found" }) }))
 				.fetch_impl,
 			clock,
 		});
-		const missing = await provider_404.issue_get("4321", { repo: "o/r", number: 99 });
+		const missing = await provider_404.issue_get("4401", { repo: "o/r", number: 99 });
 		expect(missing.ok).toBe(false);
 		if (!missing.ok) expect(missing.error.kind).toBe("not_found");
 
@@ -424,7 +491,7 @@ describe("http_github_app_provider", () => {
 			).fetch_impl,
 			clock,
 		});
-		const denied = await provider_401.issues_list("4321", { repo: "o/r", state: "all" });
+		const denied = await provider_401.issues_list("4402", { repo: "o/r", state: "all" });
 		expect(denied.ok).toBe(false);
 		if (!denied.ok) expect(denied.error.kind).toBe("unauthorized");
 
@@ -439,7 +506,7 @@ describe("http_github_app_provider", () => {
 			).fetch_impl,
 			clock,
 		});
-		const limited = await provider_429.issues_list("4321", { repo: "o/r", state: "all" });
+		const limited = await provider_429.issues_list("4403", { repo: "o/r", state: "all" });
 		expect(limited.ok).toBe(false);
 		if (!limited.ok && limited.error.kind === "rate_limited") expect(limited.error.retry_after).toBe(42);
 	});
@@ -572,5 +639,100 @@ describe("http_github_app_provider", () => {
 		const token = await source.installation_token("4321");
 		expect(token.ok).toBe(true);
 		if (token.ok) expect(token.value).toBe("gho_source");
+	});
+
+	test("task 6.3 — installation_get reports rate under null (L6): no on_rate fires", async () => {
+		const credentials = await credentials_with_key();
+		const rates: string[] = [];
+		const { requests, fetch_impl } = scripted_fetch([
+			{
+				status: 200,
+				body: JSON.stringify({
+					id: 4321,
+					account: { id: 7, login: "alice", type: "User" },
+					repository_selection: "all",
+					permissions: { issues: "write" },
+					suspended_at: null,
+				}),
+				headers: rate_limit_headers,
+			},
+		]);
+		const provider = http_github_app_provider({
+			credentials,
+			fetch_impl,
+			clock,
+			on_rate: (installation_id) => rates.push(installation_id),
+		});
+
+		const installation = await provider.installation_get("4321");
+		expect(installation.ok).toBe(true);
+		// An App-JWT call has no installation rate pool — never attributed to it.
+		expect(rates).toEqual([]);
+		expect(requests[0]?.url).toBe(`${GITHUB_API_URL}/app/installations/4321`);
+	});
+
+	test("task 6.3 — org_membership_via_installation uses the installation token on the /orgs endpoint", async () => {
+		const credentials = await credentials_with_key();
+		const { requests, fetch_impl } = scripted_fetch([
+			...with_token_exchange({
+				status: 200,
+				body: JSON.stringify({ role: "admin", state: "active", organization: { login: "f0rbit" } }),
+				headers: rate_limit_headers,
+			}),
+			{ status: 404, body: JSON.stringify({ message: "Not Found" }) },
+		]);
+		const provider = http_github_app_provider({ credentials, fetch_impl, clock });
+
+		const membership = await provider.org_membership_via_installation("4321", "f0rbit", "alice");
+		expect(membership.ok).toBe(true);
+		if (membership.ok) expect(membership.value).toEqual({ org: "f0rbit", role: "admin", state: "active" });
+		expect(requests[1]?.url).toBe(`${GITHUB_API_URL}/orgs/f0rbit/memberships/alice`);
+		expect(requests[1]?.headers.get("authorization")).toBe("Bearer gho_installation");
+
+		const not_found = await provider.org_membership_via_installation("4321", "f0rbit", "ghost");
+		expect(not_found.ok).toBe(false);
+		if (!not_found.ok) expect(not_found.error.kind).toBe("not_found");
+	});
+
+	test("task 6.3 — user_by_id hits /user/:id with the installation token", async () => {
+		const credentials = await credentials_with_key();
+		const { requests, fetch_impl } = scripted_fetch(
+			with_token_exchange({
+				status: 200,
+				body: JSON.stringify({ id: 7, login: "renamed-alice" }),
+				headers: rate_limit_headers,
+			}),
+		);
+		const provider = http_github_app_provider({ credentials, fetch_impl, clock });
+
+		const user = await provider.user_by_id("4321", 7);
+		expect(user.ok).toBe(true);
+		if (user.ok) expect(user.value).toEqual({ id: 7, login: "renamed-alice" });
+		expect(requests[1]?.url).toBe(`${GITHUB_API_URL}/user/7`);
+	});
+
+	test("task 6.3 — user_token_revoke DELETEs with basic auth and never logs the token", async () => {
+		const credentials = await credentials_with_key();
+		const { requests, fetch_impl } = scripted_fetch([{ status: 204 }]);
+		const provider = http_github_app_provider({ credentials, fetch_impl, clock });
+
+		const revoked = await provider.user_token_revoke("ghu_super_secret");
+		expect(revoked.ok).toBe(true);
+		expect(requests[0]?.url).toBe(`${GITHUB_API_URL}/applications/${credentials.client_id}/token`);
+		expect(requests[0]?.method).toBe("DELETE");
+		expect(requests[0]?.headers.get("authorization")).toBe(
+			`Basic ${btoa(`${credentials.client_id}:${credentials.client_secret}`)}`,
+		);
+		// the token rides the body only
+		expect(requests[0]?.body).toBe(JSON.stringify({ access_token: "ghu_super_secret" }));
+		expect(requests[0]?.headers.get("authorization")).not.toContain("ghu_super_secret");
+
+		const failure = await http_github_app_provider({
+			credentials,
+			fetch_impl: scripted_fetch([{ status: 422, body: JSON.stringify({ message: "already revoked" }) }]).fetch_impl,
+			clock,
+		}).user_token_revoke("ghu_x");
+		expect(failure.ok).toBe(false);
+		if (!failure.ok) expect(failure.error.kind).toBe("validation");
 	});
 });

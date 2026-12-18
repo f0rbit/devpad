@@ -31,6 +31,7 @@ import {
 	type GitHubAppError,
 	type GitHubAppProvider,
 	type GitHubIssue,
+	type GitHubIssuesListResult,
 	type InMemoryGitHubAppState,
 } from "@devpad/core/services/github/app-provider";
 import { build_error } from "../../packages/core/src/services/github/app-token.js";
@@ -42,6 +43,7 @@ const GITHUB_LOGIN_TOKEN_PATH = "/login/oauth/access_token";
 
 export type GitHubAppMethod =
 	| "installation_get"
+	| "installation_token_mint"
 	| "installation_repos"
 	| "issues_list"
 	| "issue_get"
@@ -49,6 +51,9 @@ export type GitHubAppMethod =
 	| "user"
 	| "user_installations"
 	| "org_membership"
+	| "org_membership_via_installation"
+	| "user_by_id"
+	| "user_token_revoke"
 	| "user_token_from_code";
 
 export type GitHubAppCall = { method: GitHubAppMethod; url?: string };
@@ -56,10 +61,16 @@ export type GitHubAppCall = { method: GitHubAppMethod; url?: string };
 /** HTTP-shaped failure spec — identical translation on both targets (see module doc). */
 export type GitHubAppFailure = { status: number; message: string; retry_after?: string };
 
-const controls: { calls: GitHubAppCall[]; failure: GitHubAppFailure | undefined } = {
-	calls: [],
-	failure: undefined,
-};
+const controls: {
+	calls: GitHubAppCall[];
+	failure: GitHubAppFailure | undefined;
+	/** Task 6.3 — a targeted failure for the token-revoke call only (the
+	 * global `failure` knob would fail every App call at once). */
+	revoke_failure: GitHubAppFailure | undefined;
+	/** Task 6.3 — when set, `GET /repos/<repo>/issues` answers 404 (the
+	 * repo-removed path). Matched against the URL's `owner/name`. */
+	issues_404: string | undefined;
+} = { calls: [], failure: undefined, revoke_failure: undefined, issues_404: undefined };
 
 export const github_app_call_count = (method?: GitHubAppMethod): number =>
 	method === undefined ? controls.calls.length : controls.calls.filter((call) => call.method === method).length;
@@ -70,6 +81,14 @@ export const reset_github_app_calls = (): void => {
 
 export const set_github_app_failure = (failure: GitHubAppFailure | undefined): void => {
 	controls.failure = failure;
+};
+
+export const set_github_app_revoke_failure = (failure: GitHubAppFailure | undefined): void => {
+	controls.revoke_failure = failure;
+};
+
+export const set_github_app_issues_404 = (repo: string | undefined): void => {
+	controls.issues_404 = repo;
 };
 
 const failure_to_error = (failure: GitHubAppFailure): GitHubAppError =>
@@ -109,12 +128,36 @@ export const controlled_github_app_provider = (inner: GitHubAppProvider): GitHub
 	return {
 		installation_get: wrap("installation_get", inner.installation_get.bind(inner)),
 		installation_repos: wrap("installation_repos", inner.installation_repos.bind(inner)),
-		issues_list: wrap("issues_list", inner.issues_list.bind(inner)),
+		// The 404 switch lives HERE (the wrapper), not in the inner provider —
+		// the in-memory fake has no repo-existence notion to switch off.
+		issues_list: wrap(
+			"issues_list",
+			async (
+				installation_id: string,
+				input: Parameters<GitHubAppProvider["issues_list"]>[1],
+			): Promise<Result<GitHubIssuesListResult, GitHubAppError>> => {
+				const blocked_repo = controls.issues_404;
+				if (blocked_repo !== undefined && (blocked_repo === "*" || input.repo === blocked_repo)) {
+					return err({ kind: "not_found", status: 404, message: "Not Found" });
+				}
+				return inner.issues_list(installation_id, input);
+			},
+		),
 		issue_get: wrap("issue_get", inner.issue_get.bind(inner)),
 		issue_create: wrap("issue_create", inner.issue_create.bind(inner)),
 		user: wrap("user", inner.user.bind(inner)),
 		user_installations: wrap("user_installations", inner.user_installations.bind(inner)),
 		org_membership: wrap("org_membership", inner.org_membership.bind(inner)),
+		org_membership_via_installation: wrap(
+			"org_membership_via_installation",
+			inner.org_membership_via_installation.bind(inner),
+		),
+		user_by_id: wrap("user_by_id", inner.user_by_id.bind(inner)),
+		user_token_revoke: wrap("user_token_revoke", async (token: string) => {
+			const failure = controls.revoke_failure;
+			if (failure !== undefined) return err(failure_to_error(failure));
+			return inner.user_token_revoke(token);
+		}),
 		user_token_from_code: wrap("user_token_from_code", inner.user_token_from_code.bind(inner)),
 	};
 };
@@ -177,9 +220,12 @@ const unauthorized = (): Response => json({ message: "Bad credentials" }, 401);
  */
 const classify_app_method = (method: string, pathname: string): GitHubAppMethod | null => {
 	if (pathname === "/user") return "user";
+	if (/^\/user\/\d+$/.test(pathname)) return "user_by_id";
 	if (pathname === "/user/installations") return "user_installations";
 	if (pathname.startsWith("/user/memberships/orgs/")) return "org_membership";
-	if (/^\/app\/installations\/\d+(\/access_tokens)?$/.test(pathname)) return "installation_get";
+	if (/^\/orgs\/[^/]+\/memberships\/[^/]+$/.test(pathname)) return "org_membership_via_installation";
+	if (/^\/app\/installations\/\d+$/.test(pathname)) return "installation_get";
+	if (/^\/app\/installations\/\d+\/access_tokens$/.test(pathname)) return "installation_token_mint";
 	if (pathname === "/installation/repositories") return "installation_repos";
 	if (/^\/repos\/[^/]+\/[^/]+\/issues\/\d+$/.test(pathname)) return method === "GET" ? "issue_get" : null;
 	if (!/^\/repos\/[^/]+\/[^/]+\/issues$/.test(pathname)) return null;
@@ -197,6 +243,11 @@ const issues_page = (
 	const match = /^\/repos\/([^/]+)\/([^/]+)\/issues$/.exec(url.pathname);
 	if (match === null || token_installation === null) return unauthorized();
 	const repo = `${match[1]}/${match[2]}`;
+	// Task 6.3 — the 404 switch: this repo looks gone from the installation
+	// (deleted / transferred), driving the repo-removed path.
+	if (controls.issues_404 !== undefined && (controls.issues_404 === "*" || controls.issues_404 === repo)) {
+		return json({ message: "Not Found" }, 404);
+	}
 	const all = state.issues.get(repo) ?? [];
 
 	// A matching If-None-Match (the ETag validates the page-1 request) costs
@@ -307,6 +358,25 @@ export const github_app_fake_response = async (
 	}
 
 	if (url.origin !== GITHUB_API_ORIGIN) return null;
+
+	// L2 — `DELETE /applications/:client_id/token` authenticates with BASIC
+	// (client_id:client_secret), not a bearer; handle it before the bearer
+	// gate. The revoked token rides the body and is never recorded.
+	if (request.method === "DELETE" && /^\/applications\/[^/]+\/token$/.test(url.pathname)) {
+		controls.calls.push({ method: "user_token_revoke", url: url.pathname });
+		const basic = request.headers.get("authorization") ?? "";
+		if (!basic.startsWith("Basic ")) return json({ message: "Requires authentication" }, 401);
+		const revoke_failure = controls.revoke_failure;
+		if (revoke_failure !== undefined) {
+			const headers: Record<string, string> =
+				revoke_failure.retry_after !== undefined ? { "retry-after": revoke_failure.retry_after } : {};
+			return json({ message: revoke_failure.message }, revoke_failure.status, headers);
+		}
+		const global_failure = failure_response();
+		if (global_failure !== null) return global_failure;
+		return new Response(null, { status: 204, headers: rate_headers() });
+	}
+
 	const bearer = bearer_of(request);
 	if (bearer === null) return null;
 
@@ -328,6 +398,15 @@ export const github_app_fake_response = async (
 			if (user === undefined) return json({ message: "Bad credentials" }, 401);
 			return json(user);
 		}
+		case "user_by_id": {
+			// AD-23 — `GET /users/:id` with the INSTALLATION token: the rename
+			// resolver. A renamed user answers with its CURRENT login.
+			const match = /^\/user\/(\d+)$/.exec(url.pathname);
+			if (match === null || token_installation === null) return unauthorized();
+			const user = state.users.find((candidate) => candidate.id === Number(match[1]));
+			if (user === undefined) return json({ message: "Not Found" }, 404);
+			return json(user);
+		}
 		case "user_installations": {
 			const user_id = user_id_of_token(bearer);
 			if (user_id === null) return unauthorized();
@@ -345,15 +424,37 @@ export const github_app_fake_response = async (
 			const org = decodeURIComponent(url.pathname.replace(/^\/user\/memberships\/orgs\//, ""));
 			const role = user_id === null ? undefined : state.org_roles.get(org)?.get(user_id);
 			if (role === undefined) return json({ message: "Not Found" }, 404);
-			return json({ role, state: "active", organization: { login: org } });
+			const membership_state = state.org_membership_states.get(org)?.get(user_id) ?? "active";
+			return json({ role, state: membership_state, organization: { login: org } });
+		}
+		case "org_membership_via_installation": {
+			// AD-23 — `GET /orgs/:org/memberships/:login` with the INSTALLATION
+			// token: resolves the login to a github user id, then reads the
+			// role/state. An unknown login is a 404 (the rename signal).
+			const match = /^\/orgs\/([^/]+)\/memberships\/([^/]+)$/.exec(url.pathname);
+			if (match === null || token_installation === null) return unauthorized();
+			const org = decodeURIComponent(match[1]);
+			const login = decodeURIComponent(match[2]);
+			const user = state.users.find((candidate) => candidate.login === login);
+			const role = user === undefined ? undefined : state.org_roles.get(org)?.get(user.id);
+			if (user === undefined || role === undefined) return json({ message: "Not Found" }, 404);
+			const membership_state = state.org_membership_states.get(org)?.get(user.id) ?? "active";
+			return json({ role, state: membership_state, organization: { login: org } });
 		}
 		case "installation_get": {
-			const installation_match = /^\/app\/installations\/(\d+)(\/access_tokens)?$/.exec(url.pathname);
+			const installation_match = /^\/app\/installations\/(\d+)$/.exec(url.pathname);
 			if (installation_match === null) return null;
 			const installation_id = Number(installation_match[1]);
 			const installation = state.installations.get(installation_id);
 			if (installation === undefined) return json({ message: "Not Found" }, 404);
-			if (!url.pathname.endsWith("/access_tokens")) return json(installation);
+			return json(installation);
+		}
+		case "installation_token_mint": {
+			const mint_match = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(url.pathname);
+			if (mint_match === null) return null;
+			const installation_id = Number(mint_match[1]);
+			const installation = state.installations.get(installation_id);
+			if (installation === undefined) return json({ message: "Not Found" }, 404);
 			installation_token_seq += 1;
 			return json({
 				token: `gho_${String(installation_id)}_${String(installation_token_seq)}`,
@@ -372,8 +473,9 @@ export const github_app_fake_response = async (
 			return issue_get(state, url, token_installation);
 		case "issue_create":
 			return issue_create(state, request, url, token_installation);
+		case "user_token_revoke":
 		case "user_token_from_code":
-			// Handled in the github.com branch above — unreachable here.
+			// Handled in the dedicated branches above — unreachable here.
 			return null;
 	}
 };

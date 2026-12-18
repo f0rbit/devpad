@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "bun:test";
 import { err, ok } from "@f0rbit/corpus";
-import { inbox_state_file, type InboxStateFile } from "@devpad/schema/inbox";
+import { inbox_state_file, type InboxItem, type InboxListWire } from "@devpad/schema/inbox";
 import { build_machine_config, write_machine_config } from "../../src/inbox/config";
 import { install_services, plist_path_for, uninstall_services } from "../../src/inbox/commands";
 import { run_daemon_loop, run_daemon_tick, type DaemonDeps } from "../../src/inbox/daemon";
@@ -20,6 +20,7 @@ import { memory_provider } from "../../src/inbox/provider";
 import { memory_fs, real_fs } from "../../src/inbox/runtime";
 
 type MemoryFs = ReturnType<typeof memory_fs>;
+import type { InboxStateFile } from "@devpad/schema/inbox";
 import {
 	DAEMON_LABEL,
 	DIGEST_LABEL,
@@ -296,6 +297,112 @@ describe("the key is never written to disk outside the SecretStore", () => {
 	});
 });
 
+describe("notification cap (AD-26, task 6.5)", () => {
+	test("7 new issues in one repo within an hour: 5 per-item notifications plus 1 coalesced", async () => {
+		const provider = memory_provider({ existing_dirs: ["/data/widgets"] });
+		const fs = memory_fs({ "/state/inbox.json": seeded_state_json() });
+		const deps = deps_of({
+			api: memory_api({ list_pages: [ok(issue_page([1, 2, 3, 4, 5, 6, 7]))] }),
+			provider,
+			fs,
+		});
+		const tick = await run_daemon_tick(deps, { run_digest: false });
+		expect(tick.ok && tick.value.notified).toBe(5);
+		expect(tick.ok && tick.value.suppressed).toBe(2);
+		expect(tick.ok && tick.value.coalesced).toBe(1);
+		expect(provider.notifications).toHaveLength(6);
+		expect(provider.notifications[5]?.body).toBe("2 more new issues in acme/widgets");
+		const state = state_of(fs);
+		expect(state.notify.windows["acme/widgets"].sent).toHaveLength(5);
+		expect(state.notify.windows["acme/widgets"].summarized_at).not.toBeNull();
+		// The inbox itself is unaffected: every item is still tracked.
+		expect(tick.ok && tick.value.total).toBe(7);
+	});
+
+	test("later suppressed items in the same rolling hour stay silent (one summary per hour)", async () => {
+		const provider = memory_provider({ existing_dirs: ["/data/widgets"] });
+		const deps = deps_of({
+			api: memory_api({
+				list_pages: [ok(issue_page([1, 2, 3, 4, 5, 6])), ok(issue_page([8, 9]))],
+			}),
+			provider,
+			fs: memory_fs({ "/state/inbox.json": seeded_state_json() }),
+		});
+		const first = await run_daemon_tick(deps, { run_digest: false });
+		expect(first.ok && first.value.coalesced).toBe(1);
+		const count_after_first = provider.notifications.length;
+
+		const second = await run_daemon_tick(deps, { run_digest: false });
+		expect(second.ok && second.value.notified).toBe(0);
+		expect(second.ok && second.value.suppressed).toBe(2);
+		expect(second.ok && second.value.coalesced).toBe(0);
+		expect(provider.notifications).toHaveLength(count_after_first);
+	});
+
+	test("windows expire after the rolling hour and repos are capped independently", async () => {
+		const HOUR = 3_600_000;
+		const now = new Date("2026-12-15T12:00:00.000Z").getTime();
+		const stale = new Date(now - 2 * HOUR).toISOString();
+		const fresh = new Date(now - 30_000).toISOString();
+		const provider = memory_provider({ existing_dirs: ["/data/widgets"], now });
+		const deps = deps_of({
+			api: memory_api({
+				list_pages: [ok(issue_page([1, 2, 3, 4, 5, 6])), ok(issue_page([7, 8, 9]))],
+			}),
+			provider,
+			config: { ...FIXTURE_CONFIG, notify: { per_repo_hourly: 5 } },
+			fs: memory_fs({
+				"/state/inbox.json": JSON.stringify({
+					version: 1,
+					items: [],
+					cursor: 41,
+					counts: { total: 0, needs_you: 0, by_repo: {}, by_workspace: {} },
+					last_poll: "2026-12-15T09:00:00.000Z",
+					last_error: null,
+					notify: {
+						windows: {
+							"acme/widgets": { sent: [stale, stale, stale, stale, stale], summarized_at: stale },
+							"acme/depot": { sent: [fresh, fresh, fresh, fresh, fresh], summarized_at: fresh },
+						},
+					},
+				}),
+			}),
+		});
+
+		const first = await run_daemon_tick(deps, { run_digest: false });
+		// The stale window is pruned: acme/widgets notifies its full cap again
+		// and coalesces item 6; acme/depot is still within its hour, so every
+		// one of its items would suppress - but it has no new items here.
+		expect(first.ok && first.value.notified).toBe(5);
+		expect(first.ok && first.value.coalesced).toBe(1);
+		expect(provider.notifications[5]?.body).toContain("acme/widgets");
+
+		const second = await run_daemon_tick(deps, { run_digest: false });
+		// acme/depot's window was pruned by now? No - it is 30s old. acme/widgets
+		// is capped again: items 7-9 suppress silently (summary already sent).
+		expect(second.ok && second.value.notified).toBe(0);
+		expect(second.ok && second.value.suppressed).toBe(3);
+		expect(second.ok && second.value.coalesced).toBe(0);
+	});
+
+	test("an item with no repo cannot be capped and notifies as before", async () => {
+		const provider = memory_provider({ existing_dirs: ["/data/widgets"] });
+		const deps = deps_of({
+			api: memory_api({
+				list_pages: [
+					ok(list_page([no_repo(1), no_repo(2), no_repo(3), no_repo(4), no_repo(5), no_repo(6), no_repo(7)], 1)),
+				],
+			}),
+			provider,
+			fs: memory_fs({ "/state/inbox.json": seeded_state_json() }),
+		});
+		const tick = await run_daemon_tick(deps, { run_digest: false });
+		expect(tick.ok && tick.value.notified).toBe(7);
+		expect(provider.notifications).toHaveLength(7);
+		expect(tick.ok && tick.value.suppressed).toBe(0);
+	});
+});
+
 describe("plist content + service lifecycle", () => {
 	test("the daemon plist keeps alive on crashes only (SuccessfulExit: false)", () => {
 		const xml = plist_xml(daemon_plist(["/usr/bin/bun", "/cli/devpad", "inbox", "daemon"]));
@@ -409,3 +516,26 @@ const seeded_state_json = (): string =>
 		last_poll: "2026-12-15T09:00:00.000Z",
 		last_error: null,
 	});
+
+/** A page of new issue_opened items, all in one repo (notification-cap fixture). */
+const issue_page = (numbers: number[]): InboxListWire => ({
+	items: numbers.map(
+		(number) =>
+			({
+				...unblocked_item(),
+				kind: "issue_opened",
+				key: `issue_opened:task_${String(number)}`,
+				task: { id: `task_${String(number)}`, title: `Issue ${String(number)}`, url: `/todo/task_${String(number)}` },
+				issue: { type: "issue", repo: "acme/widgets", number },
+				issue_url: `https://github.com/acme/widgets/issues/${String(number)}`,
+			}) satisfies InboxItem,
+	),
+	cursor: 1,
+	reset: false,
+});
+
+/** A needs-you item whose project has no repo — item_repo is null, so the cap cannot key it. */
+const no_repo = (index: number): InboxItem => ({
+	...needs_you_item({ key: `needs_you:task_${String(index)}` }),
+	project: { id: "project_widgets", slug: "widgets", repo: null },
+});

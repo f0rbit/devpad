@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { z } from "zod";
 import type { Bindings } from "@devpad/schema/bindings";
-import { check_project_allowlist, validate_env } from "../env-schema.js";
+import { check_project_allowlist, DEFAULT_MIRROR_CREATE_CAP, github_app_setting, validate_env } from "../env-schema.js";
 import { createUnifiedWorker } from "../index.js";
 
 const stub_handler = {
@@ -91,6 +91,15 @@ const github_app_env = {
 const production_env_with_app = { ...production_env, ...github_app_env };
 const { GITHUB_APP_PRIVATE_KEY: _omitted_key, ...production_app_partial } = production_env_with_app;
 const preview_with_app = { ...preview_env, ...github_app_env };
+const { GITHUB_APP_PRIVATE_KEY: _omitted_preview_key, ...preview_app_partial } = preview_with_app;
+const preview_with_valid_cap = {
+	...preview_with_app,
+	GITHUB_MIRROR_CREATES_PER_REPO_HOUR: "50",
+};
+const preview_with_bad_cap = {
+	...preview_with_app,
+	GITHUB_MIRROR_CREATES_PER_REPO_HOUR: "0",
+};
 
 // The `{}` binding fakes above aren't structurally assignable to the real
 // D1Database/R2Bucket/Queue interfaces -- the sanctioned test fixture cast.
@@ -136,7 +145,9 @@ describe("validate_env", () => {
 		expect(validate_env({})).toEqual({ ok: true, missing: [] });
 	});
 
-	// devpad-inbox (task 1.2, AD-2/AD-21) — the GitHub App credential set.
+	// devpad-inbox (task 1.2, AD-2/AD-21 r3) — the GitHub App credential set
+	// is the same all-or-none group in BOTH environments (task 6.6 flipped
+	// preview from forbidden to optional-with-a-separate-App).
 	it("a full GITHUB_APP_* set passes in production", () => {
 		const check = validate_env(production_env_with_app);
 		expect(check.ok).toBe(true);
@@ -153,11 +164,48 @@ describe("validate_env", () => {
 		expect(validate_env(production_env).ok).toBe(true);
 	});
 
-	it("any GITHUB_APP_* field on preview fails (production App only)", () => {
+	it("a full GITHUB_APP_* set passes on preview (the separate staging App)", () => {
 		const check = validate_env(preview_with_app);
+		expect(check.ok).toBe(true);
+		expect(check.missing).toEqual([]);
+	});
+
+	it("a partial GITHUB_APP_* set fails on preview, by absent name", () => {
+		const check = validate_env(preview_app_partial);
 		expect(check.ok).toBe(false);
-		expect(check.missing).toContain("GITHUB_APP_ID");
 		expect(check.missing).toContain("GITHUB_APP_PRIVATE_KEY");
+	});
+
+	it("preview with NO GITHUB_APP_* field is ok (staging answers 501 not_configured)", () => {
+		expect(validate_env(preview_env).ok).toBe(true);
+	});
+
+	it("a valid GITHUB_MIRROR_CREATES_PER_REPO_HOUR passes in both environments", () => {
+		expect(validate_env({ ...production_env, GITHUB_MIRROR_CREATES_PER_REPO_HOUR: "50" }).ok).toBe(true);
+		expect(validate_env(preview_with_valid_cap).ok).toBe(true);
+	});
+
+	it.each(["0", "abc", "-3", "1.5"])("a malformed mirror cap %s is a misconfiguration, by name", (value) => {
+		const check = validate_env({ ...preview_env, GITHUB_MIRROR_CREATES_PER_REPO_HOUR: value });
+		expect(check.ok).toBe(false);
+		expect(check.missing).toContain("GITHUB_MIRROR_CREATES_PER_REPO_HOUR");
+	});
+
+	it("the configured variant carries the mirror cap — default 30, var overrides", () => {
+		expect(DEFAULT_MIRROR_CREATE_CAP).toBe(30);
+		const defaulted = github_app_setting(production_env_with_app);
+		if ("kind" in defaulted) throw new Error("production_env_with_app should be configured");
+		expect(defaulted.mirror_create_cap_per_repo_hour).toBe(30);
+
+		const overridden = github_app_setting(preview_with_valid_cap);
+		if ("kind" in overridden) throw new Error("preview_with_valid_cap should be configured");
+		expect(overridden.mirror_create_cap_per_repo_hour).toBe(50);
+
+		// A malformed var stays a runtime no-op (default applies) — the
+		// misconfiguration is surfaced by validate_env / /health above.
+		const malformed = github_app_setting(preview_with_bad_cap);
+		if ("kind" in malformed) throw new Error("preview_with_bad_cap should still be configured");
+		expect(malformed.mirror_create_cap_per_repo_hour).toBe(30);
 	});
 });
 

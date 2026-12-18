@@ -50,5 +50,10 @@ export const inbox_machine_config = z.object({
 			auto_projects: z.array(z.string().min(1)).default([]),
 		})
 		.default({ enabled: false, auto_projects: [] }),
+	// AD-26 (M5, phase 6) — desktop notifications are coalesced after
+	// `per_repo_hourly` per repo per rolling hour. Additive to the config
+	// file, so `INBOX_CONFIG_VERSION` is unchanged; absent key reads as the
+	// default. Inbox items, `status` and the plugin are unaffected.
+	notify: z.object({ per_repo_hourly: z.number().int().min(1).default(5) }).default({ per_repo_hourly: 5 }),
 });
 export type InboxMachineConfig = z.infer<typeof inbox_machine_config>;

@@ -235,7 +235,14 @@ export async function getUpsertedTaskMap(
 	return ok(result);
 }
 
-async function upsertTaskTags(db: Database, task_id: string, tags: string[]): Promise<void> {
+/**
+ * AD-25 (task 6.5) — the tag diff for one task, with provenance. Newly
+ * linked tags carry `added_via` from the writer's channel; an untouched
+ * existing tag keeps its original `added_via` (a user re-saving the task
+ * for another reason must NOT re-bless an api-added `inbox:auto` — the
+ * server's autonomy decision reads user-channel tags only).
+ */
+async function upsertTaskTags(db: Database, task_id: string, tags: string[], added_via: "user" | "api"): Promise<void> {
 	const current_result = await getTaskTags(db, task_id);
 	const current = current_result.ok ? current_result.value.map((c) => c.id) : [];
 
@@ -248,7 +255,7 @@ async function upsertTaskTags(db: Database, task_id: string, tags: string[]): Pr
 	}
 
 	if (create.length > 0) {
-		const insert_tags = create.map((t) => ({ task_id, tag_id: t }));
+		const insert_tags = create.map((t) => ({ task_id, tag_id: t, added_via }));
 		await db.insert(task_tag).values(insert_tags);
 	}
 
@@ -493,7 +500,7 @@ export async function upsertTask(
 	if (!action_result.ok) return action_result;
 
 	if (tag_ids.length > 0) {
-		await upsertTaskTags(db, new_todo.id, tag_ids);
+		await upsertTaskTags(db, new_todo.id, tag_ids, auth_channel);
 	}
 
 	return getTask(db, new_todo.id, app_slug);

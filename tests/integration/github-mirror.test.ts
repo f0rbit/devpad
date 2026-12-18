@@ -208,6 +208,10 @@ describe("devpad-inbox webhook dispatch (task 1.6)", () => {
 			await seed_project_row(db, "project_inbox_b1", USER_B, 7201, "inbox-b/gadgets", true);
 			await seed_installation_row(db, 920002, USER_B);
 
+			// tenant B's SECOND project mapped to the SAME repo A holds (the
+			// cross-tenant supersede fixture)
+			await seed_project_row(db, "project_inbox_b2", USER_B, 7101, "inbox-a/widgets", false);
+
 			// an unclaimed installation
 			await seed_installation_row(db, 920003, null);
 		});
@@ -344,6 +348,152 @@ describe("devpad-inbox webhook dispatch (task 1.6)", () => {
 		});
 		expect(result.response.status).toBe(200);
 		expect(result.json).toEqual({ status: "applied", detail: "release.published" });
+	});
+
+	// -- AD-26 (L3): the dedupe key is the body alone -------------------------
+
+	test("the same body under a fresh delivery GUID is deduped (L3)", async () => {
+		const body = issue_opened_payload(920001, { id: 7101, full_name: "inbox-a/widgets" }, 30);
+		const first = await post("issues", body, "guid-replay-int-1");
+		expect(first.json.status).toBe("applied");
+
+		const replayed = await post("issues", body, "guid-replay-int-2");
+		expect(replayed.response.status).toBe(200);
+		expect(replayed.json).toEqual({ status: "duplicate" });
+
+		await with_test_db(async (db) => {
+			const mirrors = await db
+				.select()
+				.from(task_issue)
+				.where(and(eq(task_issue.repo_id, 7101), eq(task_issue.number, 30)));
+			expect(mirrors).toHaveLength(1);
+		});
+	});
+
+	// -- AD-22 (H2): tenant-bound mirrors ------------------------------------
+
+	test("tenant B's issues.edited for A's mirrored issue supersedes: A detaches intact, B gets its own mirror", async () => {
+		const opened = await post("issues", issue_opened_payload(920001, { id: 7101, full_name: "inbox-a/widgets" }, 40));
+		expect(opened.json.status).toBe("applied");
+
+		await with_test_db(async (db) => {
+			const a_mirror = await db
+				.select()
+				.from(task_issue)
+				.where(and(eq(task_issue.repo_id, 7101), eq(task_issue.number, 40)));
+			expect(a_mirror).toHaveLength(1);
+			expect(a_mirror[0].installation_id).toBe(920001);
+		});
+
+		// B's event for the same (repo_id, number) — B's project is mapped to
+		// the same repo, so the gates pass and B's write SUPERSEDES A's row
+		const b_payload = issue_opened_payload(920002, { id: 7101, full_name: "inbox-a/widgets" }, 40);
+		(b_payload.issue as Record<string, unknown>).title = "B's edited title";
+		const b_event = await post("issues", b_payload);
+		expect(b_event.json.status).toBe("applied");
+
+		await with_test_db(async (db) => {
+			const rows = await db
+				.select()
+				.from(task_issue)
+				.where(and(eq(task_issue.repo_id, 7101), eq(task_issue.number, 40)));
+			expect(rows).toHaveLength(2);
+			// A's row detached with A's title intact and its task alive
+			const a_row = rows.find((row) => row.installation_id === 920001);
+			expect(a_row?.detached_at).not.toBeNull();
+			const a_task = await db
+				.select()
+				.from(task)
+				.where(eq(task.id, a_row?.task_id ?? ""));
+			expect(a_task[0]?.deleted).toBe(false);
+			expect(a_task[0]?.owner_id).toBe(TEST_USER_ID);
+			// B's row is the active one, bound to B's installation
+			const b_row = rows.find((row) => row.installation_id === 920002);
+			expect(b_row?.detached_at).toBeNull();
+			const b_task = await db
+				.select()
+				.from(task)
+				.where(eq(task.id, b_row?.task_id ?? ""));
+			expect(b_task[0]?.owner_id).toBe(USER_B);
+			expect(b_task[0]?.title).toBe("B's edited title");
+		});
+	});
+
+	test("tenant B's issues.deleted never deletes A's task; B's issue_comment never changes A's count", async () => {
+		// A mirrors issue 41
+		const opened = await post("issues", issue_opened_payload(920001, { id: 7101, full_name: "inbox-a/widgets" }, 41));
+		expect(opened.json.status).toBe("applied");
+
+		// B's delete event for the same issue number
+		const b_delete = issue_opened_payload(920002, { id: 7101, full_name: "inbox-a/widgets" }, 41);
+		(b_delete as Record<string, unknown>).action = "deleted";
+		const deleted = await post("issues", b_delete);
+		expect(deleted.json.status).toBe("applied");
+
+		// B's comment event
+		const commented = await post(
+			"issue_comment",
+			issue_comment_payload(920002, { id: 7101, full_name: "inbox-a/widgets" }, 41, 77),
+		);
+		expect(commented.json.status).toBe("applied");
+
+		await with_test_db(async (db) => {
+			const rows = await db
+				.select()
+				.from(task_issue)
+				.where(and(eq(task_issue.repo_id, 7101), eq(task_issue.number, 41)));
+			// A's row (possibly detached by the earlier supersede test's state;
+			// both rows exist) — A's task is never deleted, A's count is never 77
+			expect(rows.length).toBeGreaterThan(0);
+			for (const row of rows) {
+				const task_row = await db.select().from(task).where(eq(task.id, row.task_id));
+				if (row.installation_id === 920001) {
+					expect(task_row[0]?.deleted).toBe(false);
+					expect(row.comments).not.toBe(77);
+				} else {
+					expect(task_row[0]?.owner_id).toBe(USER_B);
+				}
+			}
+		});
+	});
+
+	test("a PR merge referencing a task with an ACTIVE mirror does not complete it (L4)", async () => {
+		const opened = await post("issues", issue_opened_payload(920001, { id: 7101, full_name: "inbox-a/widgets" }, 42));
+		expect(opened.json.status).toBe("applied");
+
+		const pr_url = "https://github.com/inbox-a/widgets/pull/99";
+		await with_test_db(async (db) => {
+			const mirror = await db
+				.select()
+				.from(task_issue)
+				.where(and(eq(task_issue.repo_id, 7101), eq(task_issue.number, 42)));
+			const active = mirror.find((row) => row.installation_id === 920001 && row.detached_at === null);
+			if (active === undefined) throw new Error("expected an active mirror for issue 42");
+			await db.insert(task_link).values({
+				id: `link_pr_${active.task_id}`,
+				src_id: active.task_id,
+				dst_id: null,
+				kind: "references",
+				ref: { type: "pr", url: pr_url },
+			});
+		});
+
+		const result = await post("pull_request", merged_pr_payload(920001, pr_url));
+		// ignored outcomes answer 202
+		expect(result.response.status).toBe(202);
+		// the only reference is behind an active mirror → nothing completes
+		expect(result.json).toEqual({ status: "ignored", reason: "pr_no_matching_task" });
+
+		await with_test_db(async (db) => {
+			const mirror = await db
+				.select()
+				.from(task_issue)
+				.where(and(eq(task_issue.repo_id, 7101), eq(task_issue.number, 42)));
+			for (const row of mirror) {
+				const task_row = await db.select().from(task).where(eq(task.id, row.task_id));
+				expect(task_row[0]?.progress).not.toBe("COMPLETED");
+			}
+		});
 	});
 });
 

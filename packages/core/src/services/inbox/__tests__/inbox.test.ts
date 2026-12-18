@@ -218,11 +218,17 @@ const seed_repo_sync = async (
 	});
 };
 
-const seed_tag = async (db: Database, owner_id: string, task_id: string, title: string): Promise<void> => {
+const seed_tag = async (
+	db: Database,
+	owner_id: string,
+	task_id: string,
+	title: string,
+	added_via: "user" | "api" = "user",
+): Promise<void> => {
 	n += 1;
 	const tag_id = `tag_inbox_${String(n)}`;
 	await db.insert(tag).values({ id: tag_id, owner_id, title });
-	await db.insert(task_tag).values({ task_id, tag_id });
+	await db.insert(task_tag).values({ task_id, tag_id, added_via });
 };
 
 /* ─── shared fixture wiring ────────────────────────────────────────── */
@@ -374,6 +380,20 @@ describe("inbox items (task 3.1, AD-11)", () => {
 
 		// The high-water cursor is the last event id written.
 		expect(page.value.cursor).toBe(Math.max(...all_event_ids));
+	});
+
+	test("autonomy tags count only when a user added them (AD-25)", async () => {
+		const agent_tagged = await seed_task(f.db, { owner_id: f.user_a, kind: "human", title: "agent-tagged" });
+		await seed_tag(f.db, f.user_a, agent_tagged, "inbox:auto", "api");
+		const user_tagged = await seed_task(f.db, { owner_id: f.user_a, kind: "human", title: "user-tagged" });
+		await seed_tag(f.db, f.user_a, user_tagged, "inbox:queue", "user");
+
+		const page = await inbox(f.db, f.user_a);
+		expect(page.ok).toBe(true);
+		if (!page.ok) return;
+		const by_key = (key: string) => page.value.items.find((item) => item.key === key);
+		expect(by_key(`needs_you:${agent_tagged}`)?.autonomy).toBe("notify");
+		expect(by_key(`needs_you:${user_tagged}`)?.autonomy).toBe("queue");
 	});
 
 	test("cursor deltas exclude subjects whose events are at or below the cursor", async () => {

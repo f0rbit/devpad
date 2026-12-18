@@ -55,6 +55,25 @@ export const inbox_state_counts = z.object({
 });
 export type InboxStateCounts = z.infer<typeof inbox_state_counts>;
 
+/* ─── notification cap (AD-26, M5, task 6.5) ──────────────────────── */
+
+/**
+ * One repo's rolling notification window: the ISO timestamps of the
+ * per-item desktop notifications sent within the current hour, plus when
+ * (if ever) the coalesced summary fired. Pruned and reset by the daemon.
+ */
+export const inbox_notify_window = z.object({
+	sent: z.array(z.string()),
+	summarized_at: z.string().nullable(),
+});
+export type InboxNotifyWindow = z.infer<typeof inbox_notify_window>;
+
+export const inbox_notify_state = z.object({
+	// `owner/name → window`. Repos without an active window are absent.
+	windows: z.record(z.string(), inbox_notify_window),
+});
+export type InboxNotifyState = z.infer<typeof inbox_notify_state>;
+
 export const inbox_state_file = z.object({
 	version: z.literal(INBOX_STATE_VERSION),
 	// The last `GET /inbox` answer, exactly as served (items in the wire
@@ -70,5 +89,9 @@ export const inbox_state_file = z.object({
 	// (and readers) stay valid; version stays 1 because the change is
 	// purely additive.
 	auto: inbox_auto_state.default({ in_flight: null, recent: [] }),
+	// AD-26 (M5, task 6.5) — the daemon's rolling per-repo notification
+	// windows (desktop notifications only; inbox items, `status` and the
+	// plugin are unaffected). Additive like `auto`, so the version stays 1.
+	notify: inbox_notify_state.default({ windows: {} }),
 });
 export type InboxStateFile = z.infer<typeof inbox_state_file>;

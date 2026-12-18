@@ -4,15 +4,22 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { filter_to_scope, is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
+import {
+	filter_to_scope,
+	is_project_scope_denied,
+	project_scope_of,
+	require_key_scope,
+} from "../../middleware/scope-guard.js";
 
 /**
  * devpad-inbox (task 3.1, AD-11) — the personal inbox: `GET /inbox?cursor=`,
  * `POST /inbox/dismiss {key}` and `GET /inbox/digest`. Owner-scoped
  * (`requireAuth`): sessions and API keys both work, because the machine
- * daemon polls with an API key. A project-scoped key sees only its own
- * project's items — null-project items (needs-you tasks made under /todo,
- * unmapped repos) are out of every non-null scope and drop out too.
+ * daemon polls with an API key — which per AD-24 (task 6.4) must be scoped
+ * `devpad` or `all` (narrow-scoped keys are 403 `insufficient_scope`).
+ * Project-scoped keys still see only their own project's items — null-
+ * project items (needs-you tasks made under /todo, unmapped repos) are out
+ * of every non-null scope and drop out too.
  *
  * The check principal NEVER reaches these: the reads are personal (a CI
  * principal has no inbox), so they are deliberately NOT in the
@@ -22,6 +29,8 @@ import { filter_to_scope, is_project_scope_denied, project_scope_of } from "../.
 
 const app = new Hono<AppContext>();
 
+const INBOX_KEY_SCOPES = ["devpad", "all"] as const;
+
 /** Parses the `cursor` query param — absent/null is "no cursor" (reset). */
 const cursor_of = (raw: string | undefined): number | null | "invalid" => {
 	if (raw === undefined || raw === "") return null;
@@ -30,7 +39,7 @@ const cursor_of = (raw: string | undefined): number | null | "invalid" => {
 	return parsed;
 };
 
-app.get("/", requireAuth, async (c) => {
+app.get("/", requireAuth, require_key_scope(INBOX_KEY_SCOPES), async (c) => {
 	const auth_user = c.get("user");
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
 
@@ -52,16 +61,22 @@ app.get("/", requireAuth, async (c) => {
 	});
 });
 
-app.post("/dismiss", requireAuth, zValidator("json", inbox_dismiss_request), async (c) => {
-	const auth_user = c.get("user");
-	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
+app.post(
+	"/dismiss",
+	requireAuth,
+	require_key_scope(INBOX_KEY_SCOPES),
+	zValidator("json", inbox_dismiss_request),
+	async (c) => {
+		const auth_user = c.get("user");
+		if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
 
-	const result = await dismiss(c.get("db"), auth_user.id, c.req.valid("json").key);
-	if (!result.ok) return c.json({ error: result.error.kind, message: result.error.message }, 500);
-	return c.json(inbox_dismissed_wire.parse(result.value), 200);
-});
+		const result = await dismiss(c.get("db"), auth_user.id, c.req.valid("json").key);
+		if (!result.ok) return c.json({ error: result.error.kind, message: result.error.message }, 500);
+		return c.json(inbox_dismissed_wire.parse(result.value), 200);
+	},
+);
 
-app.get("/digest", requireAuth, async (c) => {
+app.get("/digest", requireAuth, require_key_scope(INBOX_KEY_SCOPES), async (c) => {
 	const auth_user = c.get("user");
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
 

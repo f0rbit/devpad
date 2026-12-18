@@ -794,6 +794,13 @@ export type ToggleHookEnabled = z.infer<typeof toggle_hook_enabled>;
 export const issue_labels = z.array(z.string());
 export type IssueLabels = z.infer<typeof issue_labels>;
 
+// AD-16 vocabulary — notify by default; queue/auto opt-in (the tag wins at
+// resolve time). Lives here (the wire schemas' dependency) so
+// `task_issue_read.autonomy` and the file-upstream request share ONE enum;
+// `schema/inbox/wire` re-exports it unchanged.
+export const FILE_UPSTREAM_AUTONOMY = ["notify", "queue", "auto"] as const;
+export type FileUpstreamAutonomy = (typeof FILE_UPSTREAM_AUTONOMY)[number];
+
 export const task_issue_read = z.object({
 	repo: z.string().min(1),
 	number: z.number().int().positive(),
@@ -806,6 +813,10 @@ export const task_issue_read = z.object({
 	// Server-decided (AD-16): `author_association` is OWNER/MEMBER/COLLABORATOR,
 	// or the author is the devpad App's own bot. Clients never recompute this.
 	trusted_author: z.boolean(),
+	// Server-decided (AD-25, phase 6): the autonomy ladder resolved from
+	// GitHub labels plus USER-channel autonomy tags only. `"notify"` is the
+	// fail-closed fallback — an agent can never escalate itself to `auto`.
+	autonomy: z.enum(FILE_UPSTREAM_AUTONOMY).default("notify"),
 	complete_on: z.enum(TASK_ISSUE_COMPLETE_ON),
 	detached: z.boolean(),
 });

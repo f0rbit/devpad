@@ -45,20 +45,37 @@ describe("file_upstream_request", () => {
 		const parsed = file_upstream_request.parse({
 			...base_request,
 			complete_on: "released",
-			autonomy: "auto",
 			needs_human: { title: "needs a human", instructions: "do the thing" },
 			attach_to: { repo: "f0rbit/depot", number: 7 },
 			force_new: true,
 		});
 		expect(parsed.complete_on).toBe("released");
-		expect(parsed.autonomy).toBe("auto");
 		expect(parsed.needs_human).toEqual({ title: "needs a human", instructions: "do the thing" });
 		expect(parsed.attach_to).toEqual({ repo: "f0rbit/depot", number: 7 });
 		expect(parsed.force_new).toBe(true);
 	});
 
-	it("rejects an unknown autonomy value", () => {
-		expect(file_upstream_request.safeParse({ ...base_request, autonomy: "yolo" }).success).toBe(false);
+	it("strips an autonomy input — autonomy is a server decision, never a caller input (AD-25)", () => {
+		const parsed = file_upstream_request.parse({ ...base_request, autonomy: "auto" });
+		expect("autonomy" in parsed).toBe(false);
+	});
+
+	it("bounds the title at 256 chars (L11)", () => {
+		expect(file_upstream_request.safeParse({ ...base_request, title: "x".repeat(256) }).success).toBe(true);
+		expect(file_upstream_request.safeParse({ ...base_request, title: "x".repeat(257) }).success).toBe(false);
+	});
+
+	it("bounds the body at 60000 chars (L11 — footer budget stays inside GitHub's 65536)", () => {
+		expect(file_upstream_request.safeParse({ ...base_request, body: "x".repeat(60000) }).success).toBe(true);
+		expect(file_upstream_request.safeParse({ ...base_request, body: "x".repeat(60001) }).success).toBe(false);
+	});
+
+	it("bounds needs_human.title at 256 and instructions at 10000 (L11)", () => {
+		expect(
+			file_upstream_needs_human.safeParse({ title: "x".repeat(256), instructions: "y".repeat(10000) }).success,
+		).toBe(true);
+		expect(file_upstream_needs_human.safeParse({ title: "x".repeat(257), instructions: "y" }).success).toBe(false);
+		expect(file_upstream_needs_human.safeParse({ title: "x", instructions: "y".repeat(10001) }).success).toBe(false);
 	});
 
 	it("rejects an invalid target repo", () => {

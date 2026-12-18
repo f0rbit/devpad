@@ -59,6 +59,12 @@ const strip_preview_services = (toml_text: string): string => {
 const infra_with = (keys: string[]): string =>
 	`const bindings: Bindings = {\n${keys.map((key) => `\t${key}: value,\n`).join("")}};\n\nbindings.PULSE_PROJECT_ID = pulse_project_id;\n`;
 
+// devpad-inbox (AD-21 r3, task 6.6) — inject a var right after an
+// ENVIRONMENT line: `ENVIRONMENT = "production"` is unique to top-level
+// [vars], `ENVIRONMENT = "preview"` unique to [env.preview.vars].
+const inject_var = (toml_text: string, scope: "production" | "preview", name: string, value: string): string =>
+	toml_text.replace(`ENVIRONMENT = "${scope}"`, `ENVIRONMENT = "${scope}"\n${name} = "${value}"`);
+
 const full_bindings = [
 	"ENVIRONMENT",
 	"DB",
@@ -98,6 +104,11 @@ const fake_cf = (bindings: Array<{ name: string; type: string }>) => ({
 });
 
 describe("preflight main", () => {
+	const with_var = (scope: "production" | "preview", name: string, value: string): string =>
+		inject_var(real_toml, scope, name, value);
+	const with_shared_var = (name: string, production_value: string, preview_value: string): string =>
+		inject_var(inject_var(real_toml, "production", name, production_value), "preview", name, preview_value);
+
 	test("the real wrangler.toml passes production", () => {
 		const result = preflight({ worker: "main", env: "production", wrangler_toml: real_toml });
 		expect(result.ok).toBe(true);
@@ -168,6 +179,43 @@ describe("preflight main", () => {
 		const result = preflight({ worker: "main", env: "preview", wrangler_toml: production_only });
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(result.error.kind).toBe("bad_toml");
+	});
+
+	test("a preview GITHUB_APP_ID equal to production's fails with a named violation", () => {
+		const shared = with_shared_var("GITHUB_APP_ID", "9912", "9912");
+		const result = preflight({ worker: "main", env: "preview", wrangler_toml: shared });
+		expect(has_violation(violations_of(result), "preview_github_app_shared", "GITHUB_APP_ID")).toBe(true);
+	});
+
+	test("a preview GITHUB_APP_SLUG equal to production's fails with a named violation", () => {
+		const shared = with_shared_var("GITHUB_APP_SLUG", "devpad-app", "devpad-app");
+		const result = preflight({ worker: "main", env: "preview", wrangler_toml: shared });
+		expect(has_violation(violations_of(result), "preview_github_app_shared", "GITHUB_APP_SLUG")).toBe(true);
+	});
+
+	test("a differing preview App id passes the isolation check", () => {
+		const shared = with_shared_var("GITHUB_APP_ID", "9912", "7001");
+		const result = preflight({ worker: "main", env: "preview", wrangler_toml: shared });
+		expect(violations_of(result)).toEqual([]);
+	});
+
+	test("an App var present on only one side is not comparable and passes", () => {
+		const production_only = with_var("production", "GITHUB_APP_ID", "9912");
+		expect(violations_of(preflight({ worker: "main", env: "preview", wrangler_toml: production_only }))).toEqual([]);
+		const preview_only = with_var("preview", "GITHUB_APP_SLUG", "devpad-staging");
+		expect(violations_of(preflight({ worker: "main", env: "preview", wrangler_toml: preview_only }))).toEqual([]);
+	});
+
+	test("production preflight ignores the isolation check (preview-vs-production only)", () => {
+		const shared = with_shared_var("GITHUB_APP_ID", "9912", "9912");
+		const result = preflight({ worker: "main", env: "production", wrangler_toml: shared });
+		expect(violations_of(result)).toEqual([]);
+	});
+
+	test("an optional GITHUB_MIRROR_CREATES_PER_REPO_HOUR var passes in both environments", () => {
+		const with_cap = with_var("preview", "GITHUB_MIRROR_CREATES_PER_REPO_HOUR", "50");
+		expect(violations_of(preflight({ worker: "main", env: "preview", wrangler_toml: with_cap }))).toEqual([]);
+		expect(violations_of(preflight({ worker: "main", env: "production", wrangler_toml: with_cap }))).toEqual([]);
 	});
 });
 

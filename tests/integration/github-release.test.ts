@@ -302,12 +302,11 @@ describe("devpad-inbox release events (task 2.4, AD-13)", () => {
 		const redelivered = await post("release", payload, delivery_guid);
 		expect(redelivered.json.status).toBe("duplicate");
 
-		// a redelivery GitHub assigns a NEW GUID to (same body) re-runs the
-		// sweep: the release row is a no-op and the completed task matches no
-		// candidate — a deterministic outcome, never a second completion.
+		// a redelivery GitHub assigns a NEW GUID to (same body) dedupes on the
+		// body hash alone (task 6.2, L3): still a duplicate, never a second
+		// completion.
 		const replayed = await post("release", payload);
-		expect(replayed.json.status).toBe("applied");
-		expect(replayed.json.detail).toBe("release.published");
+		expect(replayed.json.status).toBe("duplicate");
 
 		await with_test_db(async (db) => {
 			const releases = await releases_of(db, REPO_A);

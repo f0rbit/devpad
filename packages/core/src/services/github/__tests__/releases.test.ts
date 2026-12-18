@@ -13,7 +13,7 @@ import { project_release, task, task_issue } from "@devpad/schema/database/schem
 import { and, eq } from "drizzle-orm";
 import { upsert_mirror } from "../mirror.js";
 import { record_release, type ReleaseInput } from "../releases.js";
-import { create_test_db, make_issue, seed_mapped_project } from "./helpers.js";
+import { create_test_db, make_issue, seed_mapped_project, webhook_opts } from "./helpers.js";
 
 const T_CLOSE = "2026-12-15T11:00:00Z";
 const T_LATE = "2026-12-15T12:00:00Z";
@@ -36,16 +36,18 @@ const seed_closed_released_mirror = async (
 	number: number,
 ): Promise<{ task_id: string; installation: GithubInstallation; project: Project }> => {
 	const { installation, project } = await seed_mapped_project(db, { repo_id });
-	const opened = await upsert_mirror(db, installation.installation_id, make_issue({ repo_id, number }), project);
+	const tenant = { installation_id: installation.installation_id, user_id: installation.user_id ?? "" };
+	const opened = await upsert_mirror(db, tenant, make_issue({ repo_id, number }), project, webhook_opts);
 	if (!opened.ok) throw opened.error;
 	if (opened.value.kind !== "created") throw new Error("expected a fresh mirror");
 	const task_id = opened.value.task.id;
 	await db.update(task_issue).set({ complete_on: "released" }).where(eq(task_issue.task_id, task_id));
 	const closed = await upsert_mirror(
 		db,
-		installation.installation_id,
+		tenant,
 		make_issue({ repo_id, number, state: "closed", state_reason: "completed", gh_updated_at: T_CLOSE }),
 		project,
+		webhook_opts,
 	);
 	if (!closed.ok) throw closed.error;
 	return { task_id, installation, project };
@@ -130,7 +132,7 @@ describe("record_release", () => {
 		// a comment sync AFTER the release time bumps gh_updated_at, not closed_at
 		const bumped = await upsert_mirror(
 			db,
-			installation.installation_id,
+			{ installation_id: installation.installation_id, user_id: installation.user_id ?? "" },
 			make_issue({
 				repo_id: 4100,
 				number: 12,
@@ -140,6 +142,7 @@ describe("record_release", () => {
 				gh_updated_at: "2026-12-15T13:00:00Z",
 			}),
 			project,
+			webhook_opts,
 		);
 		if (!bumped.ok) throw bumped.error;
 
@@ -153,9 +156,10 @@ describe("record_release", () => {
 		const { task_id, installation, project } = await seed_closed_released_mirror(db, 4100, 12);
 		const reopened = await upsert_mirror(
 			db,
-			installation.installation_id,
+			{ installation_id: installation.installation_id, user_id: installation.user_id ?? "" },
 			make_issue({ repo_id: 4100, number: 12, state: "open", gh_updated_at: "2026-12-15T11:30:00Z" }),
 			project,
+			webhook_opts,
 		);
 		if (!reopened.ok) throw reopened.error;
 		const row = (await db.select().from(task_issue).where(eq(task_issue.task_id, task_id)))[0];
@@ -180,5 +184,18 @@ describe("record_release", () => {
 			.from(task_issue)
 			.where(and(eq(task_issue.repo_id, 4101), eq(task_issue.number, 5)));
 		expect(other_untouched[0].detached_at).toBeNull();
+	});
+
+	test("NEGATIVE: a foreign project is tenant_mismatch and records nothing (AD-22)", async () => {
+		const db = create_test_db();
+		const mine = await seed_closed_released_mirror(db, 4102, 12);
+		const other = await seed_closed_released_mirror(db, 4103, 5);
+
+		const result = await record_release(db, mine.installation, other.project, input({ repo_id: 4103 }));
+		expect(result.ok).toBe(false);
+		if (result.ok) throw result.error;
+		expect(result.error.kind).toBe("tenant_mismatch");
+		expect(await db.select().from(project_release).where(eq(project_release.repo_id, 4103))).toHaveLength(0);
+		expect((await task_of(db, other.task_id))?.progress).toBe("UNSTARTED");
 	});
 });

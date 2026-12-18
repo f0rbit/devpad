@@ -31,7 +31,13 @@ app.post("/webhook", async (c) => {
 	if (!delivery_guid || !event_type) return c.json({ error: "Missing delivery headers" }, 400);
 
 	const provider = c.get("github_app_provider") ?? http_github_app_provider({ credentials: github_app });
-	const result = await hooks.process_github_webhook(c.get("db"), provider, { delivery_guid, event_type, raw_body });
+	const result = await hooks.process_github_webhook(
+		c.get("db"),
+		provider,
+		{ delivery_guid, event_type, raw_body },
+		// AD-26 — the per-repo hourly create cap; 6.6 wires the env var.
+		{ create_cap: github_app.mirror_create_cap_per_repo_hour },
+	);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
 
 	switch (result.value.status) {

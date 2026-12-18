@@ -51,11 +51,13 @@ const optional_fields = {
 	VAULT_GITHUB: vault_github_binding.optional(),
 } as const;
 
-// devpad-inbox (task 1.2, AD-2/AD-21) — the GitHub App credential set. Vars
-// vs secrets per kind below; the set is ALL-OR-NONE in production (a
-// partial set is a misconfiguration, surfaced by `/health`), and every
-// field is `z.undefined()` on preview (AD-21: production App only — present
-// = misconfiguration, per the PIPELINES_TOKEN precedent).
+// devpad-inbox (task 1.2, AD-2/AD-21 r3) — the GitHub App credential set.
+// Vars vs secrets per kind below; the set is ALL-OR-NONE in BOTH
+// environments (one shared `github_app_env_fields` group + refinement — a
+// partial set is a misconfiguration, surfaced by `/health`). Production
+// binds the production App; preview MAY bind the separate `devpad-staging`
+// App. Preview's App id/slug/client_id must DIFFER from production's —
+// checked statically by `config:preflight` (scripts/config-contract.ts).
 const GITHUB_APP_FIELDS = [
 	"GITHUB_APP_ID",
 	"GITHUB_APP_SLUG",
@@ -73,6 +75,16 @@ const github_app_env_fields = {
 	GITHUB_APP_WEBHOOK_SECRET: nonempty_string.optional(),
 	GITHUB_APP_CLIENT_SECRET: nonempty_string.optional(),
 } as const;
+
+// devpad-inbox (task 6.6) — optional per-repo hourly issue-create cap, a
+// positive integer string, valid in BOTH environments. Absent → the
+// built-in default; a malformed value ("0", "abc", "-3") is a
+// misconfiguration — `/health` names it — never a silent clamp.
+const MIRROR_CAP_PATTERN = /^[1-9][0-9]*$/;
+export const DEFAULT_MIRROR_CREATE_CAP = 30;
+export const mirror_create_cap_var = z
+	.string()
+	.regex(MIRROR_CAP_PATTERN, "must be a positive integer string (per-repo hourly issue-create cap)");
 
 const shared_binding_fields = {
 	DB: d1_binding,
@@ -102,7 +114,7 @@ const require_all_or_none_github_app = (env: Record<string, unknown>, ctx: z.Ref
 			ctx.addIssue({
 				code: "custom",
 				path: [name],
-				message: "GITHUB_APP_* credentials are all-or-none in production (partial set is a misconfiguration)",
+				message: "GITHUB_APP_* credentials are all-or-none in this environment (partial set is a misconfiguration)",
 			});
 	}
 };
@@ -124,6 +136,10 @@ const production_env_object = z.object({
 	// v2.4 (task A3.4) — orchestrator admin bearer for the pipelines proxy +
 	// the hook pipeline action. Production only.
 	PIPELINES_TOKEN: nonempty_string,
+
+	// devpad-inbox (task 6.6) — optional per-repo hourly mirror-create cap,
+	// valid in both environments (absent → DEFAULT_MIRROR_CREATE_CAP).
+	GITHUB_MIRROR_CREATES_PER_REPO_HOUR: mirror_create_cap_var.optional(),
 
 	// bindings
 	...shared_binding_fields,
@@ -158,14 +174,15 @@ export const preview_env_object = z.object({
 	PIPELINES_TOKEN: z.undefined(),
 	PULSE_DEVPAD_INGEST_KEY: z.undefined(),
 
-	// devpad-inbox (AD-21) — the GitHub App is production-only; its presence
-	// on preview is misconfiguration, not extra capability.
-	GITHUB_APP_ID: z.undefined(),
-	GITHUB_APP_SLUG: z.undefined(),
-	GITHUB_APP_CLIENT_ID: z.undefined(),
-	GITHUB_APP_PRIVATE_KEY: z.undefined(),
-	GITHUB_APP_WEBHOOK_SECRET: z.undefined(),
-	GITHUB_APP_CLIENT_SECRET: z.undefined(),
+	// devpad-inbox (AD-21 r3, task 6.6) — the SAME all-or-none GitHub App
+	// group as production (shared `github_app_env_fields` + refinement).
+	// Preview binds the separate `devpad-staging` App; its id/slug/client_id
+	// must differ from production's — enforced statically by
+	// `config:preflight`, which compares the two wrangler.toml var sets.
+	...github_app_env_fields,
+
+	// devpad-inbox (task 6.6) — mirror-create cap, valid in both environments.
+	GITHUB_MIRROR_CREATES_PER_REPO_HOUR: mirror_create_cap_var.optional(),
 
 	// bindings ([[env.preview.d1_databases]] / r2 / queues / services)
 	...shared_binding_fields,
@@ -174,7 +191,7 @@ export const preview_env_object = z.object({
 	...optional_fields,
 });
 
-export const preview_env_schema = preview_env_object;
+export const preview_env_schema = preview_env_object.superRefine(require_all_or_none_github_app);
 
 export type EnvCheck = {
 	ok: boolean;
@@ -227,6 +244,7 @@ const worker_binding_kinds = {
 	GITHUB_APP_ID: "var",
 	GITHUB_APP_SLUG: "var",
 	GITHUB_APP_CLIENT_ID: "var",
+	GITHUB_MIRROR_CREATES_PER_REPO_HOUR: "var",
 	GITHUB_APP_PRIVATE_KEY: "secret",
 	GITHUB_APP_WEBHOOK_SECRET: "secret",
 	GITHUB_APP_CLIENT_SECRET: "secret",
@@ -308,6 +326,12 @@ export const github_app_config_schema = z.object({
 	private_key: z.string(),
 	webhook_secret: z.string(),
 	client_secret: z.string(),
+	// devpad-inbox (task 6.6) — per-repo hourly issue-create cap. Always a
+	// number on the configured variant: `github_app_setting` applies
+	// `DEFAULT_MIRROR_CREATE_CAP` when the var is absent or malformed (a
+	// malformed var is still flagged by `validate_env`, so the misconfig is
+	// visible on `/health` while the runtime stays total).
+	mirror_create_cap_per_repo_hour: z.number().int().positive(),
 });
 
 export type GitHubAppConfig = z.infer<typeof github_app_config_schema>;
@@ -319,13 +343,18 @@ export const github_app_setting_schema = z.union([
 	z.object({ kind: z.literal("not_configured") }),
 ]);
 
+const mirror_create_cap_of = (raw: unknown): number =>
+	typeof raw === "string" && MIRROR_CAP_PATTERN.test(raw) ? Number(raw) : DEFAULT_MIRROR_CREATE_CAP;
+
 /**
- * Build the setting from the worker env (all six fields optional here —
- * `validate_env` already flags a production partial set; a partial set in
- * dev/test degrades to `not_configured` rather than half-configured).
+ * Build the setting from the worker env (all six App fields optional here —
+ * `validate_env` already flags a partial set in EITHER environment; a
+ * partial set in dev/test degrades to `not_configured` rather than
+ * half-configured). The mirror cap rides along: absent or malformed →
+ * `DEFAULT_MIRROR_CREATE_CAP`.
  */
 export const github_app_setting = (env: {
-	readonly [K in (typeof GITHUB_APP_FIELDS)[number]]?: unknown;
+	readonly [K in (typeof GITHUB_APP_FIELDS)[number] | "GITHUB_MIRROR_CREATES_PER_REPO_HOUR"]?: unknown;
 }): GitHubAppSetting => {
 	const values = {
 		app_id: env.GITHUB_APP_ID,
@@ -334,6 +363,7 @@ export const github_app_setting = (env: {
 		private_key: env.GITHUB_APP_PRIVATE_KEY,
 		webhook_secret: env.GITHUB_APP_WEBHOOK_SECRET,
 		client_secret: env.GITHUB_APP_CLIENT_SECRET,
+		mirror_create_cap_per_repo_hour: mirror_create_cap_of(env.GITHUB_MIRROR_CREATES_PER_REPO_HOUR),
 	};
 	if (Object.values(values).some((value) => value === undefined || value === null || value === "")) {
 		return { kind: "not_configured" };

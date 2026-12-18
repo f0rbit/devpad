@@ -87,7 +87,7 @@ export type InboxDigest = {
 
 const repo_of_project: SQL = sql`(SELECT s.repo FROM github_repo_sync s WHERE s.project_id = t.project_id AND s.removed_at IS NULL LIMIT 1)`;
 
-const tags_of_task: SQL = sql`(SELECT GROUP_CONCAT(tg.title, char(31)) FROM task_tag tt JOIN tag tg ON tg.id = tt.tag_id WHERE tt.task_id = t.id)`;
+const tags_of_task: SQL = sql`(SELECT GROUP_CONCAT(tg.title, char(31)) FROM task_tag tt JOIN tag tg ON tg.id = tt.tag_id WHERE tt.task_id = t.id AND tt.added_via = 'user')`;
 
 const not_dismissed = (user_id: string, item_key: SQL): SQL =>
 	sql`NOT EXISTS (SELECT 1 FROM inbox_dismissal d WHERE d.user_id = ${user_id} AND d.item_key = ${item_key})`;

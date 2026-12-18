@@ -15,6 +15,7 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { github_installation, github_repo_sync } from "@devpad/schema/database/schema";
 import type { AppContext } from "../../bindings.js";
+import { require_key_scope } from "../../middleware/scope-guard.js";
 
 /**
  * devpad-inbox (task 1.5, AD-3/AD-19) — the GitHub App connect URL, the
@@ -24,11 +25,19 @@ import type { AppContext } from "../../bindings.js";
  *
  * `github_app_provider` is injected by tests (`ApiOptions`); the real
  * runtime builds the HTTP implementation from `config.github_app`.
+ *
+ * AD-24 (task 6.4): the management reads and `sync` take API keys scoped
+ * `devpad` or `all` only, and never a project-scoped key (account-level
+ * data); `DELETE /installations/:id` (disconnect) is destructive and
+ * human-only — any API key gets 403 `session_required`.
  */
 
 const app = new Hono<AppContext>();
 
 type HonoContext = Context<AppContext>;
+
+const MANAGEMENT_KEY_SCOPES = ["devpad", "all"] as const;
+const management_key_scope = require_key_scope(MANAGEMENT_KEY_SCOPES, { project_scoped: "deny" });
 
 /** A live browser session only — API keys and check principals can never connect or be claimed. */
 const live_session_user = (c: HonoContext) => {
@@ -98,7 +107,7 @@ app.get("/app/callback", async (c) => {
 
 /* ─── Management API (AD-19) — owner-scoped, foreign/unknown → 404 ── */
 
-app.get("/installations", async (c) => {
+app.get("/installations", management_key_scope, async (c) => {
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
 
@@ -115,7 +124,7 @@ app.get("/installations", async (c) => {
 	);
 });
 
-app.get("/installations/:id/repos", async (c) => {
+app.get("/installations/:id/repos", management_key_scope, async (c) => {
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
 
@@ -138,9 +147,16 @@ app.get("/installations/:id/repos", async (c) => {
 app.delete("/installations/:id", async (c) => {
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
+	// AD-24 (task 6.4) — disconnect is destructive and human-only: it
+	// unclaims the installation and detaches every mirror, so it needs a
+	// live browser session. Any API key (and any non-session principal that
+	// somehow reaches the handler) is a 403 `session_required`, never an
+	// action.
+	const session_user = live_session_user(c);
+	if (!session_user) return c.json({ error: "session_required" }, 403);
 
 	const installation_id = Number(c.req.param("id"));
-	const result = await installations.disconnect(c.get("db"), user.id, installation_id);
+	const result = await installations.disconnect(c.get("db"), session_user.id, installation_id);
 	if (!result.ok) return error_response(c, result.error);
 	return c.json({
 		unclaimed: true,
@@ -152,7 +168,7 @@ app.delete("/installations/:id", async (c) => {
 	});
 });
 
-app.post("/repos/:repo_id/sync", async (c) => {
+app.post("/repos/:repo_id/sync", management_key_scope, async (c) => {
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
 

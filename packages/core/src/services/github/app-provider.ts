@@ -29,6 +29,10 @@ import {
 
 export { GITHUB_API_URL };
 export type { AppTokenCredentials, AppTokenSource, Clock, GitHubAppError };
+// Module-scope installation-token cache controls (task 6.3, L5) — re-exported
+// here because the eslint app-token rule restricts direct imports to this
+// module and its tests.
+export { evict_installation_token, reset_installation_token_cache } from "./app-token.js";
 
 // ---------------------------------------------------------------------------
 // Wire schemas (Zod-parse every GitHub response)
@@ -80,7 +84,16 @@ export type GitHubIssue = z.infer<typeof github_issue_schema>;
 
 export const installation_repos_response_schema = z.object({
 	total_count: z.number(),
-	repositories: z.array(z.object({ id: z.number(), full_name: z.string(), archived: z.boolean() })),
+	repositories: z.array(
+		z.object({
+			id: z.number(),
+			full_name: z.string(),
+			archived: z.boolean(),
+			// AD-22 — `unknown` until a payload reports it (the fake's seeded
+			// repos omit it); `null` means unknown and is treated as private.
+			private: z.boolean().nullable().optional(),
+		}),
+	),
 });
 
 export type GitHubAppRepo = z.infer<typeof installation_repos_response_schema>["repositories"][number];
@@ -191,6 +204,21 @@ export type GitHubAppProvider = {
 	user_installations(token: string): Promise<Result<GitHubAppInstallation[], GitHubAppError>>;
 	/** User-to-server token — `GET /user/memberships/orgs/:login`. */
 	org_membership(token: string, org: string): Promise<Result<GitHubOrgMembership, GitHubAppError>>;
+	/** AD-23 — INSTALLATION-token re-check, `GET /orgs/:org/memberships/:login`
+	 * (Org Members R; no user token ever). `state` is `active` or `pending`
+	 * — pending is NOT admin. */
+	org_membership_via_installation(
+		installation_id: string,
+		org: string,
+		login: string,
+	): Promise<Result<GitHubOrgMembership, GitHubAppError>>;
+	/** AD-23 — INSTALLATION-token `GET /users/:id`, resolving a claimant's
+	 * login RENAME by the numeric GitHub id before any unclaim decision. */
+	user_by_id(installation_id: string, github_id: number): Promise<Result<GitHubAppUser, GitHubAppError>>;
+	/** AD-23/L2 — `DELETE /applications/:client_id/token` (basic auth),
+	 * revoking the claim's user-to-server token. Best effort by contract:
+	 * a failure is logged by the caller and never fails the claim. */
+	user_token_revoke(token: string): Promise<Result<void, GitHubAppError>>;
 	/** OAuth `code` → user-to-server token (AD-3). The token exists only in
 	 * the caller's memory for the verification calls — never cached,
 	 * persisted or logged by the provider. */
@@ -350,6 +378,15 @@ const parse_org_membership_response = async (
 	return ok(parsed.data);
 };
 
+const parse_revoke_response = async (response: Response): Promise<Result<void, GitHubAppError>> => {
+	if (!response.ok) {
+		const body = await parse_response_json(response);
+		const message = body.ok ? response_message(body.value, response.statusText) : response.statusText;
+		return err(build_error(response.status, message, response.headers));
+	}
+	return ok(undefined);
+};
+
 /**
  * Production implementation over real `fetch`. `not_configured` when the
  * App credentials are missing — routes answer 501
@@ -457,16 +494,23 @@ export const http_github_app_provider = (deps: GitHubAppProviderDeps): GitHubApp
 		return ok(parsed.data.installations);
 	};
 
+	const basic_auth_header = (): string | null => {
+		if (deps.credentials.client_id.length === 0 || deps.credentials.client_secret.length === 0) return null;
+		return `Basic ${btoa(`${deps.credentials.client_id}:${deps.credentials.client_secret}`)}`;
+	};
+
 	return {
 		installation_get: async (installation_id): Promise<Result<GitHubAppInstallation, GitHubAppError>> => {
 			const creds = credentials_ok();
 			if (!creds.ok) return creds;
 			const jwt = await jwt_ok();
 			if (!jwt.ok) return jwt;
+			// L6 — an App-JWT call has NO installation rate pool: report under
+			// `null`, never under the installation id.
 			return call(
 				`${GITHUB_API_URL}/app/installations/${installation_id}`,
 				{ method: "GET", headers: github_headers(jwt.value) },
-				installation_id,
+				null,
 				parse_installation_response,
 			);
 		},
@@ -551,6 +595,59 @@ export const http_github_app_provider = (deps: GitHubAppProviderDeps): GitHubApp
 				parse_org_membership_response,
 			),
 
+		// AD-23 — the re-check uses the INSTALLATION token (Org Members R),
+		// so its rate lands in the installation's own pool.
+		org_membership_via_installation: async (installation_id, org, login) => {
+			const creds = credentials_ok();
+			if (!creds.ok) return creds;
+			const token = await installation_token_ok(installation_id);
+			if (!token.ok) return token;
+			return call(
+				`${GITHUB_API_URL}/orgs/${org}/memberships/${encodeURIComponent(login)}`,
+				{ method: "GET", headers: github_headers(token.value) },
+				installation_id,
+				parse_org_membership_response,
+			);
+		},
+
+		user_by_id: async (installation_id, github_id) => {
+			const creds = credentials_ok();
+			if (!creds.ok) return creds;
+			const token = await installation_token_ok(installation_id);
+			if (!token.ok) return token;
+			return call(
+				`${GITHUB_API_URL}/user/${String(github_id)}`,
+				{ method: "GET", headers: github_headers(token.value) },
+				installation_id,
+				parse_user_response,
+			);
+		},
+
+		// L2 — basic auth, no installation token, no rate pool. The token
+		// rides the body only; it is never logged.
+		user_token_revoke: async (token) => {
+			const creds = credentials_ok();
+			if (!creds.ok) return creds;
+			const basic = basic_auth_header();
+			if (basic === null)
+				return err({ kind: "not_configured", message: "GITHUB_APP_CLIENT_ID/SECRET are not configured" });
+			return call(
+				`${GITHUB_API_URL}/applications/${deps.credentials.client_id}/token`,
+				{
+					method: "DELETE",
+					headers: {
+						authorization: basic,
+						accept: "application/vnd.github+json",
+						"content-type": "application/json",
+						"user-agent": "devpad",
+					},
+					body: JSON.stringify({ access_token: token }),
+				},
+				null,
+				parse_revoke_response,
+			);
+		},
+
 		// The exchange never caches — one token per code, used and dropped.
 		user_token_from_code: async (code): Promise<Result<string, GitHubAppError>> => {
 			const minted = await source.user_token_from_code(code);
@@ -576,6 +673,10 @@ export type InMemoryGitHubAppState = {
 	issues: Map<string, GitHubIssue[]>;
 	/** (org, github user id) → membership role, for `GET /user/memberships/orgs/:login`. */
 	org_roles: Map<string, Map<number, string>>;
+	/** Task 6.3 — (org, github user id) → membership STATE (`active` |
+	 * `pending`); a missing entry is `active`. A pending admin invite is
+	 * rejected at claim time and treated as admin-lost by the re-check. */
+	org_membership_states: Map<string, Map<number, string>>;
 	/** One rate pool per installation (AD-9), decremented per quota-costing call. */
 	rate: Map<number, GitHubRate>;
 	/** OAuth `code` → github user id, for `user_token_from_code`. */
@@ -591,6 +692,7 @@ export const in_memory_state = (): InMemoryGitHubAppState => ({
 	repos: new Map(),
 	issues: new Map(),
 	org_roles: new Map(),
+	org_membership_states: new Map(),
 	rate: new Map(),
 	codes: new Map(),
 });
@@ -683,7 +785,7 @@ export class InMemoryGitHubAppProvider implements GitHubAppProvider {
 		if (!/^\d+$/.test(installation_id)) return err({ kind: "not_found", status: 404, message: "Not Found" });
 		const installation = this.state.installations.get(Number(installation_id));
 		if (installation === undefined) return err({ kind: "not_found", status: 404, message: "Not Found" });
-		this.consume_quota(Number(installation_id));
+		// L6 — App-JWT call: no installation rate pool, no rate report.
 		return ok(installation);
 	}
 
@@ -807,7 +909,47 @@ export class InMemoryGitHubAppProvider implements GitHubAppProvider {
 		if (!user.ok) return user;
 		const role = this.state.org_roles.get(org)?.get(user.value.id);
 		if (role === undefined) return err({ kind: "not_found", status: 404, message: "Not Found" });
-		return ok({ org, role, state: "active" });
+		return ok({ org, role, state: this.membership_state(org, user.value.id) });
+	}
+
+	/** Task 6.3 — programmable membership STATE (`active` | `pending`); a missing entry is `active`. */
+	private membership_state(org: string, github_id: number): string {
+		return this.state.org_membership_states.get(org)?.get(github_id) ?? "active";
+	}
+
+	private user_by_login(login: string): GitHubAppUser | undefined {
+		return this.state.users.find((candidate) => candidate.login === login);
+	}
+
+	async org_membership_via_installation(
+		installation_id: string,
+		org: string,
+		login: string,
+	): Promise<Result<GitHubOrgMembership, GitHubAppError>> {
+		this.record("org_membership_via_installation", Number(installation_id), `/orgs/${org}/memberships/${login}`);
+		const guarded = this.guard<GitHubOrgMembership>();
+		if (guarded !== null) return guarded;
+		if (!/^\d+$/.test(installation_id)) return err({ kind: "not_found", status: 404, message: "Not Found" });
+		if (!this.state.installations.has(Number(installation_id)))
+			return err({ kind: "not_found", status: 404, message: "Not Found" });
+		const user = this.user_by_login(login);
+		const role = user === undefined ? undefined : this.state.org_roles.get(org)?.get(user.id);
+		if (user === undefined || role === undefined) return err({ kind: "not_found", status: 404, message: "Not Found" });
+		this.consume_quota(Number(installation_id));
+		return ok({ org, role, state: this.membership_state(org, user.id) });
+	}
+
+	async user_by_id(installation_id: string, github_id: number): Promise<Result<GitHubAppUser, GitHubAppError>> {
+		this.record("user_by_id", Number(installation_id), `/user/${String(github_id)}`);
+		const guarded = this.guard<GitHubAppUser>();
+		if (guarded !== null) return guarded;
+		if (!/^\d+$/.test(installation_id)) return err({ kind: "not_found", status: 404, message: "Not Found" });
+		if (!this.state.installations.has(Number(installation_id)))
+			return err({ kind: "not_found", status: 404, message: "Not Found" });
+		const user = this.state.users.find((candidate) => candidate.id === github_id);
+		if (user === undefined) return err({ kind: "not_found", status: 404, message: "Not Found" });
+		this.consume_quota(Number(installation_id));
+		return ok({ id: user.id, login: user.login });
 	}
 
 	/** The in-memory twin of `AppTokenSource.user_token_from_code` — maps a
@@ -818,5 +960,17 @@ export class InMemoryGitHubAppProvider implements GitHubAppProvider {
 		const user_id = this.state.codes.get(code);
 		if (user_id === undefined) return err({ kind: "validation", status: 400, message: "bad_verification_code" });
 		return ok(`ghu_${String(user_id)}`);
+	}
+
+	/** Task 6.3 — the revoke log. Test-only state; the production provider
+	 * never records tokens anywhere. */
+	revocations: string[] = [];
+
+	async user_token_revoke(token: string): Promise<Result<void, GitHubAppError>> {
+		this.record("user_token_revoke", null, "/applications/:client_id/token");
+		const guarded = this.guard<undefined>();
+		if (guarded !== null) return guarded;
+		this.revocations.push(token);
+		return ok(undefined);
 	}
 }

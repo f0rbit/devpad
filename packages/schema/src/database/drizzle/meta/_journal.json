@@ -225,6 +225,13 @@
       "when": 1797339778682,
       "tag": "0031_inbox_dismissal",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1797602493908,
+      "tag": "0032_inbox_hardening",
+      "breakpoints": true
     }
   ]
 }

@@ -3,9 +3,10 @@ import { project_release, task, task_issue } from "@devpad/schema/database/schem
 import type { Database } from "@devpad/schema/database/types";
 import { ok, type Result } from "@f0rbit/corpus";
 import { and, eq, isNull, lte, ne, sql } from "drizzle-orm";
-import type { ServiceError } from "../errors.js";
+import { errors, type ServiceError } from "../errors.js";
 import { SqlCompletionEngine } from "../graph/completion.js";
 import type { GraphConflictError } from "../graph/graph.js";
+import { tenant_project } from "./repo-map.js";
 
 /**
  * devpad-inbox (task 2.4, AD-13) — `release.published` recording + the
@@ -49,10 +50,19 @@ export const record_release = async (
 	project: Project,
 	input: ReleaseInput,
 ): Promise<Result<ReleaseRecord, ReleaseError>> => {
+	// AD-22 — the sweep resolves its project through `tenant_project`; a
+	// project that isn't the installation claimant's is unmapped, never a
+	// write. (`installation.user_id` is non-null on any claimed gate path.)
+	if (installation.user_id === null) return errors.tenantMismatch("release event on an unclaimed installation");
+	const tenant = { installation_id: installation.installation_id, user_id: installation.user_id };
+	const verified = await tenant_project(db, tenant, project.id);
+	if (verified === null) return errors.tenantMismatch(`project ${project.id} is not the claimant's project`);
+	const target = verified;
+
 	const inserted = await db
 		.insert(project_release)
 		.values({
-			project_id: project.id,
+			project_id: target.id,
 			installation_id: installation.installation_id,
 			repo_id: input.repo_id,
 			tag: input.tag,
@@ -70,7 +80,7 @@ export const record_release = async (
 	// Prereleases are recorded but complete nothing (AD-13).
 	if (input.prerelease) return ok({ release_id, created, completed_task_ids: [] });
 
-	const completed = await complete_released_mirrors(db, project, input);
+	const completed = await complete_released_mirrors(db, target, input);
 	if (!completed.ok) return completed;
 	return ok({ release_id, created, completed_task_ids: completed.value });
 };

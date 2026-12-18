@@ -1,7 +1,7 @@
 /**
  * @module core/services/hooks/github-inbound
  *
- * devpad-inbox (task 1.6, AD-4/AD-20) — the public GitHub App webhook's
+ * devpad-inbox (task 1.6, AD-4/AD-20/AD-22) — the public GitHub App webhook's
  * dispatch logic. One endpoint, one secret (`GITHUB_APP_WEBHOOK_SECRET`);
  * the PR-merge autoclose handler moved here from the old personal-token
  * webhook and is now TENANT-SCOPED: only tasks owned by the installation's
@@ -14,21 +14,23 @@
  *   `claimed` is a typed ignore. Then `repo_map.resolve` routes
  *   `(installation, repository)` to the owner's project:
  *   - `issues` (all actions) → `upsert_mirror`; `deleted`/`transferred` →
- *     `delete_mirror` (a transfer's new repo mirrors the issue via its own
- *     event).
- *   - `issue_comment` → count-only (`comments` + `gh_updated_at`, AD-8).
- *   - `pull_request` closed+merged → tenant-scoped autoclose.
+ *     `delete_mirror` under the EVENT's installation predicate (H2).
+ *   - `issue_comment` → count-only (`comments` + `gh_updated_at`, AD-8),
+ *     also installation-predicated.
+ *   - `pull_request` closed+merged → tenant-scoped autoclose, SQL-filtered
+ *     on the ref URL and skipping tasks behind an ACTIVE mirror (L4).
  *   - `release.published` → `project_release` upsert (idempotent on
  *     `(repo_id, tag)`) + the `complete_on:"released"` completion sweep
  *     (task 2.4, AD-13); prereleases are recorded but complete nothing, and
  *     draft/edited/other actions are typed ignores.
  *
- * Idempotency: PK = sha256(`${delivery_guid}:${raw_body}`), copying the
- * pipelines `events.ts` content-hash pattern — a GitHub delivery retry
- * (same GUID, same body) is a no-op; a GUID somehow reused with different
- * content is treated as a new, distinct delivery rather than silently
- * dropped. A processing FAILURE deletes the receipt before surfacing the
- * error, so GitHub's retry re-processes instead of being deduped away.
+ * Idempotency (AD-26): PK = sha256(raw_body) — the HMAC covers only the
+ * body, so a captured payload replayed with a fresh delivery GUID is still
+ * a no-op (L3); the GUID column stays for diagnostics. Payloads older than
+ * the 30-day receipt-retention window are ignored with `replay_window`, so
+ * a replay can never outlive its dedupe receipt. A processing FAILURE
+ * deletes the receipt before surfacing the error, so GitHub's retry
+ * re-processes instead of being deduped away.
  *
  * Signature verification lives here too (`verify_github_signature`) so the
  * worker route can reject a bad signature before touching the database at
@@ -38,15 +40,21 @@
 import type { GithubInstallation, Project } from "@devpad/schema";
 import { github_webhook_event, project, task_issue, task_link, task } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
-import { external_ref } from "@devpad/schema/validation";
 import { err, format_error, ok, try_catch_async, type Result } from "@f0rbit/corpus";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, notExists, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { ServiceError } from "../errors.js";
 import { SqlCompletionEngine } from "../graph/completion.js";
 import { github_issue_schema, type GitHubAppProvider } from "../github/app-provider.js";
 import { to_mirror_issue } from "../github/map.js";
-import { delete_mirror, now_iso, upsert_mirror, type MirrorError } from "../github/mirror.js";
+import {
+	MIRROR_CREATE_CAP_DEFAULT,
+	delete_mirror,
+	now_iso,
+	upsert_mirror,
+	type MirrorError,
+	type MirrorUpsertOptions,
+} from "../github/mirror.js";
 import { record_release, type ReleaseError } from "../github/releases.js";
 import * as installations from "../github/installations.js";
 import { resolve as resolve_repo } from "../github/repo-map.js";
@@ -84,8 +92,8 @@ export async function verify_github_signature(
 	return crypto.subtle.verify("HMAC", key, signature_bytes, new TextEncoder().encode(raw_body));
 }
 
-async function content_hash(delivery_guid: string, raw_body: string): Promise<string> {
-	const bytes = new TextEncoder().encode(`${delivery_guid}:${raw_body}`);
+async function content_hash(raw_body: string): Promise<string> {
+	const bytes = new TextEncoder().encode(raw_body);
 	const digest = await crypto.subtle.digest("SHA-256", bytes);
 	return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
@@ -97,6 +105,8 @@ export type WebhookOutcome =
 	| { status: "applied"; detail: string }
 	| { status: "completed"; task_ids: string[] }
 	| { status: "ignored"; reason: string };
+
+export type WebhookOptions = { create_cap: number };
 
 // ---------------------------------------------------------------------------
 // payload envelopes — one Zod schema per event_type
@@ -140,12 +150,45 @@ const release_payload = z.object({
 
 const LIFECYCLE_EVENTS = new Set(["installation", "installation_repositories", "repository"]);
 
+// ---------------------------------------------------------------------------
+// AD-26 replay window — a payload older than receipt retention is ignored
+// ---------------------------------------------------------------------------
+
+const REPLAY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** The payload's own timestamp, first present in the plan's listed order. */
+const payload_time_schema = z.object({
+	issue: z.object({ updated_at: z.string().optional() }).optional(),
+	release: z.object({ published_at: z.string().nullable().optional() }).optional(),
+	pull_request: z.object({ merged_at: z.string().nullable().optional() }).optional(),
+	repository: z.object({ updated_at: z.string().optional() }).optional(),
+	installation: z.object({ updated_at: z.string().optional() }).optional(),
+});
+
+export const payload_time = (payload: unknown): string | null => {
+	const parsed = payload_time_schema.safeParse(payload);
+	if (!parsed.success) return null;
+	const { issue, release, pull_request, repository, installation } = parsed.data;
+	return (
+		issue?.updated_at ??
+		release?.published_at ??
+		pull_request?.merged_at ??
+		repository?.updated_at ??
+		installation?.updated_at ??
+		null
+	);
+};
+
 export async function process_github_webhook(
 	db: Database,
 	provider: GitHubAppProvider,
 	envelope: GithubWebhookEnvelope,
+	opts?: Partial<WebhookOptions>,
 ): Promise<Result<WebhookOutcome, ServiceError>> {
-	const id = await content_hash(envelope.delivery_guid, envelope.raw_body);
+	// AD-26 (L3): the dedupe key is the body alone — a replay with a fresh
+	// delivery GUID is still the same signed payload. The GUID is kept for
+	// diagnostics only.
+	const id = await content_hash(envelope.raw_body);
 	const inserted = await db
 		.insert(github_webhook_event)
 		.values({ id, delivery_guid: envelope.delivery_guid, event_type: envelope.event_type })
@@ -160,10 +203,24 @@ export async function process_github_webhook(
 	const raw_json = await try_catch_async(parse_raw, () => null);
 	if (!raw_json.ok) return ok({ status: "ignored", reason: "unparseable_body" });
 
+	// A replay can never outlive its dedupe receipt: a payload older than the
+	// retention window is ignored with the receipt KEPT (the retry is a
+	// deduped no-op, not a re-processing).
+	const at = payload_time(raw_json.value);
+	if (at !== null) {
+		const timestamp = Date.parse(at);
+		if (!Number.isNaN(timestamp) && timestamp < Date.now() - REPLAY_WINDOW_MS) {
+			return ok({ status: "ignored", reason: "replay_window" });
+		}
+	}
+
 	// A failure AFTER the receipt was written would make GitHub's retry a
 	// deduped no-op — drop the receipt so the retry re-processes.
 	const dispatched = await try_catch_async(
-		() => route_event(db, provider, envelope.event_type, raw_json.value),
+		() =>
+			route_event(db, provider, envelope.event_type, raw_json.value, {
+				create_cap: opts?.create_cap ?? MIRROR_CREATE_CAP_DEFAULT,
+			}),
 		(cause): ServiceError => ({ kind: "db_error", message: format_error(cause) }),
 	);
 	if (!dispatched.ok) {
@@ -183,6 +240,7 @@ const route_event = async (
 	provider: GitHubAppProvider,
 	event_type: string,
 	payload: unknown,
+	opts: WebhookOptions,
 ): Promise<Result<WebhookOutcome, ServiceError>> => {
 	if (LIFECYCLE_EVENTS.has(event_type)) {
 		const result = await installations.apply_installation_event(db, provider, payload);
@@ -196,7 +254,7 @@ const route_event = async (
 
 	switch (event_type) {
 		case "issues":
-			return handle_issues(db, payload);
+			return handle_issues(db, payload, opts);
 		case "issue_comment":
 			return ok(await handle_issue_comment(db, payload));
 		case "pull_request":
@@ -267,27 +325,40 @@ const release_failure = (error: ReleaseError): Handled => {
 	return ok({ status: "ignored", reason: `release_${error.kind}` });
 };
 
-const handle_issues = async (db: Database, payload: unknown): Promise<Handled> => {
+const handle_issues = async (db: Database, payload: unknown, opts: WebhookOptions): Promise<Handled> => {
 	const parsed = issues_payload.safeParse(payload);
 	if (!parsed.success) return ok({ status: "ignored", reason: "unrecognised_issues_payload" });
 	const { action, installation, repository, issue } = parsed.data;
 
 	const claim = await claimed_installation(db, installation.id);
 	if ("reason" in claim) return ok({ status: "ignored", reason: claim.reason });
+	if (claim.installation.user_id === null) return ok({ status: "ignored", reason: "installation_unclaimed" });
 	const repo_gate = await mapped_project_gate(db, claim.installation, repository);
 	if ("reason" in repo_gate) return ok({ status: "ignored", reason: repo_gate.reason });
 	if (issue.is_pull_request) return ok({ status: "ignored", reason: "issue_is_pull_request" });
 
 	if (action === "deleted" || action === "transferred") {
 		// `transferred` deletes here — the new repo's own `issues.opened`
-		// event mirrors the issue under its new identity.
-		const deleted = await delete_mirror(db, { repo_id: repository.id, number: issue.number });
+		// event mirrors the issue under its new identity. H2: the delete
+		// never matches another tenant's mirror.
+		const deleted = await delete_mirror(db, {
+			installation_id: installation.id,
+			repo_id: repository.id,
+			number: issue.number,
+		});
 		if (!deleted.ok) return mirror_failure(deleted.error);
 		return ok({ status: "applied", detail: `issues.${action}` });
 	}
 
 	const mirror_issue = to_mirror_issue(issue, { repo_id: repository.id, repo: repository.full_name });
-	const upsert = await upsert_mirror(db, claim.installation.installation_id, mirror_issue, repo_gate.project);
+	const mirror_opts: MirrorUpsertOptions = { origin: "webhook", create_cap: opts.create_cap };
+	const upsert = await upsert_mirror(
+		db,
+		{ installation_id: claim.installation.installation_id, user_id: claim.installation.user_id },
+		mirror_issue,
+		repo_gate.project,
+		mirror_opts,
+	);
 	if (!upsert.ok) return mirror_failure(upsert.error);
 	return ok({ status: "applied", detail: `issues.${action}` });
 };
@@ -306,17 +377,24 @@ const handle_issue_comment = async (db: Database, payload: unknown): Promise<Web
 	const repo_gate = await mapped_project_gate(db, claim.installation, repository);
 	if ("reason" in repo_gate) return { status: "ignored", reason: repo_gate.reason };
 
+	// H2 — the count update carries the installation predicate; B's comment
+	// never rewrites A's mirror.
 	await db
 		.update(task_issue)
 		.set({ comments: issue.comments, gh_updated_at: issue.updated_at, synced_at: now_iso() })
 		.where(
-			and(eq(task_issue.repo_id, repository.id), eq(task_issue.number, issue.number), isNull(task_issue.detached_at)),
+			and(
+				eq(task_issue.repo_id, repository.id),
+				eq(task_issue.number, issue.number),
+				eq(task_issue.installation_id, installation.id),
+				isNull(task_issue.detached_at),
+			),
 		);
 	return { status: "applied", detail: "issue_comment.count" };
 };
 
 // ---------------------------------------------------------------------------
-// pull_request merged → tenant-scoped autoclose (AD-20)
+// pull_request merged → tenant-scoped autoclose (AD-20, L4)
 // ---------------------------------------------------------------------------
 
 const handle_pull_request = async (db: Database, payload: unknown): Promise<WebhookOutcome> => {
@@ -331,9 +409,10 @@ const handle_pull_request = async (db: Database, payload: unknown): Promise<Webh
 	if (claim.installation.user_id === null) return { status: "ignored", reason: "installation_unclaimed" };
 	const pr_url = parsed.data.pull_request.html_url;
 
-	// TENANT-SCOPED: only this installation's user's tasks are candidates —
-	// the old global scan would have matched any tenant's task referencing
-	// the same PR URL.
+	// TENANT-SCOPED (AD-20): only this installation's user's tasks are
+	// candidates. L4 — the ref match is a SQL predicate (no load-all scan),
+	// and a task behind an ACTIVE mirror is skipped: GitHub owns its
+	// completion through the issue's own close event.
 	const link_rows = await db
 		.select({
 			task_id: task.id,
@@ -341,7 +420,6 @@ const handle_pull_request = async (db: Database, payload: unknown): Promise<Webh
 			rev: task.rev,
 			deleted: task.deleted,
 			progress: task.progress,
-			ref: task_link.ref,
 		})
 		.from(task_link)
 		.innerJoin(task, eq(task.id, task_link.src_id))
@@ -350,20 +428,23 @@ const handle_pull_request = async (db: Database, payload: unknown): Promise<Webh
 				eq(task_link.kind, "references"),
 				eq(task_link.deleted, false),
 				eq(task.owner_id, claim.installation.user_id),
+				sql`json_extract(${task_link.ref}, '$.type') = 'pr'`,
+				sql`json_extract(${task_link.ref}, '$.url') = ${pr_url}`,
+				notExists(
+					db
+						.select({ one: task_issue.task_id })
+						.from(task_issue)
+						.where(and(eq(task_issue.task_id, task.id), isNull(task_issue.detached_at))),
+				),
 			),
 		);
 
-	const matching = link_rows.filter((row) => {
-		const ref = external_ref.safeParse(row.ref);
-		return ref.success && ref.data.type === "pr" && ref.data.url === pr_url;
-	});
-
 	const engine = new SqlCompletionEngine(db);
 	const completed_ids: string[] = [];
-	for (const row of matching) {
+	for (const row of link_rows) {
 		if (row.deleted || row.progress === "COMPLETED" || row.project_id === null) continue;
 		const project_rows = await db.select().from(project).where(eq(project.id, row.project_id));
-		if (!project_rows[0]?.github_autoclose) continue;
+		if (project_rows.length === 0 || !project_rows[0].github_autoclose) continue;
 		const complete_result = await engine.complete(row.task_id, "github", row.rev);
 		if (complete_result.ok) completed_ids.push(row.task_id);
 	}

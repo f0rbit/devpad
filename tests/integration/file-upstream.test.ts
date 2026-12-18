@@ -6,11 +6,10 @@
  * call counts, same failure injection. Covers the AD-14 happy path (file →
  * mirror → blocks edge), the 200 `duplicates` answer, `repo_not_installed`
  * (unknown repo AND another tenant's repo, zero provider calls), project-
- * scoped keys (mismatch → fail-closed 404, match → files), the check
- * principal's GET-only wall, and the provider-failure statuses (502, 429).
- * Fixture ids: repos 78xx, installations 927xxx.
+ * scoped keys (mismatch/unmapped/out-of-scope → fail-closed 404, AD-24
+ * task 6.4), the check principal's GET-only wall, and the provider-failure
+ * statuses (502, 429). Fixture ids: repos 78xx, installations 927xxx.
  */
-
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { dev_session_introspector } from "../../packages/worker/src/lib/session-introspector.js";
 import type { SessionIntrospectionResult } from "@devpad/schema/contracts";
@@ -481,17 +480,23 @@ describe("devpad-inbox file-upstream (task 2.5)", () => {
 		expect(delta).toBe(0);
 	});
 
-	test("a project-scoped key whose consumer matches and whose target is unmapped files normally", async () => {
+	test("a project-scoped key whose consumer matches but whose target is UNMAPPED is a 404", async () => {
+		// AD-24 (task 6.4): a project-scoped key files only into repos mapped
+		// inside its own project — the mirror would land there — so an
+		// unmapped target is fail-closed 404, never a filing.
 		const scoped_key = await api_key_for(TEST_USER_ID, PROJECT_CONSUMER);
-		const { status } = await post_upstream(
-			base_request({
-				target_repo: REPO_UNMAPPED,
-				title: "Scoped-key filing works",
-				body: "via a project-scoped key",
-			}),
-			bearer(scoped_key),
-		);
-		expect(status).toBe(200);
+		const delta = await issue_creates_delta(async () => {
+			const { status, json } = await post_upstream(
+				base_request({
+					target_repo: REPO_UNMAPPED,
+					title: "Scoped key must not file into an unmapped repo",
+				}),
+				bearer(scoped_key),
+			);
+			expect(status).toBe(404);
+			expect(json).toBeNull();
+		});
+		expect(delta).toBe(0);
 	});
 
 	/* ─── validation + resolution errors ─── */
