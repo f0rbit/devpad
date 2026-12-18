@@ -28,8 +28,8 @@ setupIntegration();
 
 // ─── fixtures ─────────────────────────────────────────────────────
 
-const INSTALLATION_MINE = 928_101;
-const INSTALLATION_DISCONNECTABLE = 928_102;
+const INSTALLATION_MINE = 928_301;
+const INSTALLATION_DISCONNECTABLE = 928_302;
 const REPO_MAPPED_ID = 7901;
 const REPO_MAPPED = "ks-owner/mapped-elsewhere";
 const REPO_UNMAPPED_ID = 7902;

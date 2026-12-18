@@ -729,6 +729,10 @@ const make_check_due = async (): Promise<void> => {
 	});
 };
 
+/** The tick is global — installations other suites left behind may release too; assert on ours only. */
+const ours = (released: { installation_id: number; reason: string }[]) =>
+	released.filter((entry) => entry.installation_id === LIVENESS_INSTALLATION);
+
 const run_tick = async () => {
 	const result = await with_test_db((db) => reconcile_tick(db, github_app_provider, new Date()));
 	if (!result.ok) throw new Error(`reconcile_tick failed: ${JSON.stringify(result.error)}`);
@@ -847,7 +851,7 @@ describe("devpad-inbox claim liveness (task 6.3, AD-23)", () => {
 		if (user_entry) user_entry.login = "liveness-admin-renamed";
 
 		const report = await run_tick();
-		expect(report.claims_released).toEqual([]);
+		expect(ours(report.claims_released)).toEqual([]);
 
 		const row = await liveness_row();
 		expect(row?.user_id).toBe(LIVENESS_USER_ID);
@@ -862,7 +866,7 @@ describe("devpad-inbox claim liveness (task 6.3, AD-23)", () => {
 		state.org_roles.set(LIVENESS_ORG, new Map([[LIVENESS_GITHUB_ID, "member"]]));
 
 		const report = await run_tick();
-		expect(report.claims_released).toEqual([{ installation_id: LIVENESS_INSTALLATION, reason: "membership_lost" }]);
+		expect(ours(report.claims_released)).toEqual([{ installation_id: LIVENESS_INSTALLATION, reason: "membership_lost" }]);
 
 		const row = await liveness_row();
 		expect(row?.user_id).toBeNull();
@@ -888,7 +892,7 @@ describe("devpad-inbox claim liveness (task 6.3, AD-23)", () => {
 		set_github_app_failure({ status: 500, message: "upstream exploded" });
 		try {
 			const report = await run_tick();
-			expect(report.claims_released).toEqual([]);
+			expect(ours(report.claims_released)).toEqual([]);
 		} finally {
 			set_github_app_failure(undefined);
 		}
