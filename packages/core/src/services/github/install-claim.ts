@@ -28,7 +28,7 @@ import {
 } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { createLogger } from "../../utils/logger.js";
-import { keep_repo_sync_current } from "./repo-map.js";
+import { bind_repo_sync, tenant_project } from "./repo-map.js";
 import { upsert_installation_row } from "./installations.js";
 import type { GitHubAppProvider, GitHubAppError } from "./app-provider.js";
 
@@ -278,7 +278,7 @@ export const verify_and_claim = async (
 		if (!claimed.ok) return claimed;
 	}
 
-	await seed_claim_repos(db, provider, row.installation_id);
+	await seed_claim_repos(db, provider, { installation_id: row.installation_id, user_id: session_user.id });
 	const refreshed = await select_installation(db, row.installation_id);
 	return refreshed === null
 		? claim_error("provider_failed", "the claimed installation row disappeared")
@@ -320,10 +320,17 @@ const select_installation = async (db: Database, installation_id: number): Promi
 
 /**
  * Seeds `github_repo_sync` from the provider's repo listing (best effort —
- * `repo_map.resolve` re-seeds per event). Existing rows keep their project
- * mapping and only un-remove; the mapping resolver owns `project_id`.
+ * `repo_map.resolve` re-seeds per event). Every repo rebinds through
+ * `bind_repo_sync` (H3): a mapping survives the claim ONLY when
+ * `tenant_project` accepts it for the NEW claimant — the old "keep
+ * `existing.project_id`" behaviour is gone.
  */
-const seed_claim_repos = async (db: Database, provider: GitHubAppProvider, installation_id: number): Promise<void> => {
+const seed_claim_repos = async (
+	db: Database,
+	provider: GitHubAppProvider,
+	claimed: { installation_id: number; user_id: string },
+): Promise<void> => {
+	const installation_id = claimed.installation_id;
 	const repos = await provider.installation_repos(String(installation_id));
 	if (!repos.ok) {
 		log.warn("claim repo seed skipped — provider failed", { installation_id, kind: repos.error.kind });
@@ -334,12 +341,17 @@ const seed_claim_repos = async (db: Database, provider: GitHubAppProvider, insta
 			.select({ project_id: github_repo_sync.project_id })
 			.from(github_repo_sync)
 			.where(eq(github_repo_sync.repo_id, repo.id));
-		await keep_repo_sync_current(
-			db,
+		const kept =
+			existing.length > 0 && existing[0].project_id !== null
+				? await tenant_project(db, claimed, existing[0].project_id)
+				: null;
+		await bind_repo_sync(db, {
+			repo_id: repo.id,
+			repo: repo.full_name,
 			installation_id,
-			{ id: repo.id, name: repo.full_name.split("/")[1] ?? repo.full_name, full_name: repo.full_name },
-			existing[0]?.project_id ?? null,
-		);
+			private: repo.private ?? null,
+			project_id: kept?.id,
+		});
 	}
 };
 

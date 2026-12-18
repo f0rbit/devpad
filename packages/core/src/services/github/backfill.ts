@@ -8,7 +8,7 @@
  * run reaches the last page.
  */
 
-import type { Project } from "@devpad/schema";
+import type { GithubInstallation, Project } from "@devpad/schema";
 import { github_repo_sync } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { ok, type Result } from "@f0rbit/corpus";
@@ -16,9 +16,16 @@ import { eq } from "drizzle-orm";
 import type { ServiceError } from "../errors.js";
 import type { GitHubAppProvider } from "./app-provider.js";
 import { to_mirror_issue } from "./map.js";
-import { upsert_mirror } from "./mirror.js";
+import { MIRROR_CREATE_CAP_DEFAULT, upsert_mirror, type MirrorUpsertOutcome } from "./mirror.js";
 
 export const MAX_PAGES_PER_RUN = 3;
+
+/** The outcomes that count as a mirror write for the report. */
+const is_upserted = (outcome: MirrorUpsertOutcome): boolean =>
+	outcome.kind === "created" ||
+	outcome.kind === "updated" ||
+	outcome.kind === "reattached" ||
+	outcome.kind === "superseded_created";
 
 export type BackfillOutcome = {
 	kind: "completed" | "partial" | "failed";
@@ -32,11 +39,12 @@ export type BackfillOutcome = {
 export const backfill_repo = async (
 	db: Database,
 	provider: GitHubAppProvider,
-	installation_id: number,
+	installation: GithubInstallation,
 	row: typeof github_repo_sync.$inferSelect,
 	project: Project | null,
 	now: Date,
 ): Promise<Result<BackfillOutcome, ServiceError>> => {
+	const installation_id = installation.installation_id;
 	const iso = now.toISOString();
 	let page = row.backfill_page ?? 1;
 	let issues_processed = 0;
@@ -65,16 +73,18 @@ export const backfill_repo = async (
 			if (project === null) continue;
 			const mirror_result: Awaited<ReturnType<typeof upsert_mirror>> = await upsert_mirror(
 				db,
-				installation_id,
+				// AD-26 — backfill creates are user-initiated and page-bounded: exempt.
+				{ installation_id, user_id: installation.user_id ?? "" },
 				to_mirror_issue(issue, { repo_id: row.repo_id, repo: row.repo }),
 				project,
+				{ origin: "backfill", create_cap: MIRROR_CREATE_CAP_DEFAULT },
 			);
 			if (!mirror_result.ok) {
 				mirror_failures += 1;
 				continue;
 			}
 			const outcome = mirror_result.value;
-			if (outcome.kind === "created" || outcome.kind === "updated") issues_processed += 1;
+			if (is_upserted(outcome)) issues_processed += 1;
 		}
 
 		const finished = next_page === null;

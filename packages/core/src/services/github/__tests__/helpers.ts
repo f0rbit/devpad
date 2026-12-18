@@ -1,6 +1,6 @@
 import type { GithubInstallation, Project } from "@devpad/schema";
 import type { MirrorIssue } from "../mirror.js";
-import { github_installation, project, task_event, task_issue } from "@devpad/schema/database/schema";
+import { github_installation, github_repo_sync, project, task_event, task_issue } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { eq } from "drizzle-orm";
 
@@ -77,6 +77,28 @@ export const make_issue = (overrides: Partial<MirrorIssue> = {}): MirrorIssue =>
 		gh_updated_at: overrides.gh_updated_at ?? "2026-12-14T10:00:00Z",
 	};
 };
+
+let sync_counter = 4800;
+/** Seeds the per-repo sync row the create budget + reconcile paths read. */
+export const seed_repo_sync = async (
+	db: Database,
+	opts: { installation_id: number; repo: string; repo_id?: number; project_id?: string | null },
+): Promise<number> => {
+	const repo_id = opts.repo_id ?? ++sync_counter;
+	await db.insert(github_repo_sync).values({
+		repo_id,
+		installation_id: opts.installation_id,
+		repo: opts.repo,
+		project_id: opts.project_id ?? null,
+	});
+	return repo_id;
+};
+
+/** The webhook-style `MirrorUpsertOptions` for a tenant's mirror call. */
+export const webhook_opts = { origin: "webhook", create_cap: 30 } as const;
+
+/** Backfill-style options (exempt from the create cap). */
+export const backfill_opts = { origin: "backfill", create_cap: 30 } as const;
 
 /** Every task_event row for one subject, insertion order. */
 export const events_for = async (db: Database, subject_id: string) => {

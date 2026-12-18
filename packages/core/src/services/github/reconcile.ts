@@ -24,13 +24,14 @@
 import { ok, type Result } from "@f0rbit/corpus";
 import { and, eq, isNotNull, isNull, lt, or } from "drizzle-orm";
 import type { GithubInstallation, GithubRepoSync, Project } from "@devpad/schema";
-import { github_installation, github_repo_sync, project } from "@devpad/schema/database/schema";
+import { github_installation, github_repo_sync } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { errors, type ServiceError } from "../errors.js";
 import type { GitHubAppProvider, GitHubRate, OnRate } from "./app-provider.js";
 import { backfill_repo, MAX_PAGES_PER_RUN } from "./backfill.js";
 import { to_mirror_issue } from "./map.js";
-import { upsert_mirror } from "./mirror.js";
+import { MIRROR_CREATE_CAP_DEFAULT, upsert_mirror, type MirrorUpsertOutcome } from "./mirror.js";
+import { tenant_project } from "./repo-map.js";
 
 export const RECONCILE_RESERVE_RATIO = 0.2;
 export const RECONCILE_STALE_MINUTES = 60;
@@ -96,7 +97,9 @@ export const reconcile_tick = async (
 	provider: GitHubAppProvider,
 	now: Date,
 	rate_sink?: RateRecorder,
+	opts?: { create_cap?: number },
 ): Promise<Result<ReconcileReport, ServiceError>> => {
+	const create_cap = opts?.create_cap ?? MIRROR_CREATE_CAP_DEFAULT;
 	const report: ReconcileReport = {
 		repos_reconciled: 0,
 		issues_upserted: 0,
@@ -119,7 +122,7 @@ export const reconcile_tick = async (
 			if (row === undefined) continue;
 			queue.taken += 1;
 			progressed = true;
-			await run_one_repo(db, provider, queue.installation, row, now, rate_sink, report);
+			await run_one_repo(db, provider, queue.installation, row, now, rate_sink, report, create_cap);
 		}
 	}
 	return ok(report);
@@ -196,12 +199,14 @@ const run_one_repo = async (
 	now: Date,
 	rate_sink: RateRecorder | undefined,
 	report: ReconcileReport,
+	create_cap: number,
 ): Promise<void> => {
 	report.repos_reconciled += 1;
-	const project_row = await mapped_project(db, row.project_id);
+	if (installation.user_id === null) return;
+	const project_row = await mapped_project(db, installation, row.project_id);
 
 	if (row.backfilled_at === null && row.project_id !== null) {
-		const result = await backfill_repo(db, provider, installation.installation_id, row, project_row, now);
+		const result = await backfill_repo(db, provider, installation, row, project_row, now);
 		if (!result.ok) {
 			report.failures += 1;
 			return;
@@ -211,7 +216,7 @@ const run_one_repo = async (
 		if (result.value.kind === "failed") report.failures += 1;
 		if (result.value.kind === "completed") report.backfills_completed += 1;
 	} else {
-		const sweep = await sweep_repo(db, provider, installation.installation_id, row, project_row, now);
+		const sweep = await sweep_repo(db, provider, installation, row, project_row, now, create_cap);
 		if (!sweep.ok) {
 			report.failures += 1;
 			return;
@@ -224,13 +229,18 @@ const run_one_repo = async (
 	if (flushed !== undefined && !flushed.ok) report.failures += 1;
 };
 
-const mapped_project = async (db: Database, project_id: string | null): Promise<Project | null> => {
-	if (project_id === null) return null;
-	const rows = await db.select().from(project).where(eq(project.id, project_id));
-	if (rows.length === 0) return null;
-	const row = rows[0];
-	if (row.deleted) return null;
-	return row;
+/** H3 — the stored mapping resolves through `tenant_project`; a stale row from a previous claimant is unmapped, never written into. */
+const mapped_project = async (
+	db: Database,
+	installation: GithubInstallation,
+	project_id: string | null,
+): Promise<Project | null> => {
+	if (project_id === null || installation.user_id === null) return null;
+	return tenant_project(
+		db,
+		{ installation_id: installation.installation_id, user_id: installation.user_id },
+		project_id,
+	);
 };
 
 // ---------------------------------------------------------------------------
@@ -246,12 +256,15 @@ type SweepOutcome = {
 const sweep_repo = async (
 	db: Database,
 	provider: GitHubAppProvider,
-	installation_id: number,
+	installation: GithubInstallation,
 	row: GithubRepoSync,
 	project_row: Project | null,
 	now: Date,
+	create_cap: number,
 ): Promise<Result<SweepOutcome, ServiceError>> => {
+	if (installation.user_id === null) return ok({ kind: "failed", issues_upserted: 0, mirror_failures: 0 });
 	const iso = now.toISOString();
+	const installation_id = installation.installation_id;
 	const mapped = project_row !== null;
 	const base_query = mapped
 		? { repo: row.repo, state: "all" as const, since: row.since ?? undefined, etag: row.etag ?? undefined }
@@ -261,6 +274,7 @@ const sweep_repo = async (
 	let pages_run = 0;
 	let issues_upserted = 0;
 	let mirror_failures = 0;
+	let throttled = 0;
 	let open_seen = 0;
 	let max_updated: string | null = null;
 	let page1_etag: string | null = null;
@@ -293,19 +307,25 @@ const sweep_repo = async (
 			if (!mapped) continue;
 			const mirror_result = await upsert_mirror(
 				db,
-				installation_id,
+				{ installation_id, user_id: installation.user_id },
 				to_mirror_issue(issue, { repo_id: row.repo_id, repo: row.repo }),
 				project_row,
+				{ origin: "reconcile", create_cap },
 			);
 			if (!mirror_result.ok) {
 				mirror_failures += 1;
 				continue;
 			}
-			if (mirror_result.value.kind === "created" || mirror_result.value.kind === "updated") issues_upserted += 1;
+			if (is_upserted(mirror_result.value)) issues_upserted += 1;
+			if (mirror_result.value.kind === "throttled") throttled += 1;
 		}
 
 		pages_run += 1;
 		if (next_page === null) {
+			// AD-26 — a throttled create means issues beyond the cap were
+			// counted, not mirrored: the run is INCOMPLETE, so neither `since`
+			// nor the ETag advances and the next tick re-drains them.
+			if (throttled > 0) return ok({ kind: "incomplete", issues_upserted, mirror_failures });
 			await db
 				.update(github_repo_sync)
 				.set({
@@ -327,6 +347,13 @@ const sweep_repo = async (
 	return ok({ kind: "incomplete", issues_upserted, mirror_failures });
 };
 
+/** The outcomes that count as a mirror write for the report. */
+const is_upserted = (outcome: MirrorUpsertOutcome): boolean =>
+	outcome.kind === "created" ||
+	outcome.kind === "updated" ||
+	outcome.kind === "reattached" ||
+	outcome.kind === "superseded_created";
+
 // ---------------------------------------------------------------------------
 // single-repo entry (the `POST /github/repos/:repo_id/sync` seam, task 1.5)
 // ---------------------------------------------------------------------------
@@ -337,6 +364,7 @@ export const reconcile_single_repo = async (
 	repo_id: number,
 	now: Date,
 	rate_sink?: RateRecorder,
+	opts?: { create_cap?: number },
 ): Promise<Result<ReconcileReport, ServiceError>> => {
 	const report: ReconcileReport = {
 		repos_reconciled: 0,
@@ -369,7 +397,16 @@ export const reconcile_single_repo = async (
 		row.removed_at = null;
 	}
 
-	await run_one_repo(db, provider, installation, row, now, rate_sink, report);
+	await run_one_repo(
+		db,
+		provider,
+		installation,
+		row,
+		now,
+		rate_sink,
+		report,
+		opts?.create_cap ?? MIRROR_CREATE_CAP_DEFAULT,
+	);
 	const flushed = await rate_sink?.flush();
 	if (flushed !== undefined && !flushed.ok) report.failures += 1;
 	return ok(report);

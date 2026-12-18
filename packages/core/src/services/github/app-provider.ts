@@ -80,7 +80,15 @@ export type GitHubIssue = z.infer<typeof github_issue_schema>;
 
 export const installation_repos_response_schema = z.object({
 	total_count: z.number(),
-	repositories: z.array(z.object({ id: z.number(), full_name: z.string(), archived: z.boolean() })),
+	repositories: z.array(
+		z.object({
+			id: z.number(),
+			full_name: z.string(),
+			archived: z.boolean(),
+			// AD-22 — the sync row's privacy fact, when the payload carries it.
+			private: z.boolean().nullish(),
+		}),
+	),
 });
 
 export type GitHubAppRepo = z.infer<typeof installation_repos_response_schema>["repositories"][number];

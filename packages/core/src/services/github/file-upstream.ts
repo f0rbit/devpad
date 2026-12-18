@@ -7,6 +7,7 @@ import {
 	type FileUpstreamTaskRef,
 	type FileUpstreamWarning,
 } from "@devpad/schema/inbox";
+import { z } from "zod";
 import {
 	github_installation,
 	github_repo_sync,
@@ -24,22 +25,32 @@ import { rank_between } from "../graph/rank.js";
 import type { GitHubAppError, GitHubAppProvider } from "./app-provider.js";
 import { find_duplicates, type MirrorCandidate } from "./dedupe.js";
 import { to_mirror_issue } from "./map.js";
-import type { MirrorError } from "./mirror.js";
-import { now_iso, upsert_mirror } from "./mirror.js";
-import { normalise_repo_url } from "./repo-map.js";
+import { MIRROR_CREATE_CAP_DEFAULT, now_iso, type MirrorError, upsert_mirror } from "./mirror.js";
+import { normalise_repo_url, tenant_project } from "./repo-map.js";
 
 /**
- * file_upstream (AD-14) — the ONE service behind `POST /issues/file-upstream`.
- * The target installation is resolved from `github_repo_sync.repo` → a
- * claimed, active installation whose `user_id` is the caller; anything else
- * is a typed `repo_not_installed` error carrying the App install URL, with
- * ZERO provider calls. Dedupe is local D1 only. `issue_create` is called at
- * most once per invocation and never retried; every failure AFTER the issue
- * exists returns `filed_unlinked` (the retry is idempotent via dedupe or
- * `attach_to`, never a second issue).
+ * file_upstream (AD-14/AD-22/AD-25) — the ONE service behind
+ * `POST /issues/file-upstream`. The target installation is resolved from
+ * `github_repo_sync.repo` → a claimed, active installation whose `user_id` is
+ * the caller; anything else is a typed `repo_not_installed` error carrying
+ * the App install URL, with ZERO provider calls. Dedupe is local D1 only.
+ * `issue_create` is called at most once per invocation and never retried;
+ * every failure AFTER the issue exists returns `filed_unlinked` (the retry is
+ * idempotent via dedupe or `attach_to`, never a second issue).
+ *
+ * Phase 6: `channel` is recorded as `task_issue.filed_via` (AD-25); the
+ * target project resolves through `tenant_project` (H3); the footer (M4)
+ * carries no devpad ids and names the consumer repo only when it is public.
  */
 
 export type FileUpstreamError = ServiceError | GitHubAppError | MirrorError | GraphError;
+
+const file_upstream_input_schema = file_upstream_request.extend({
+	user_id: z.string().min(1),
+	channel: z.enum(["user", "api"]),
+});
+
+export type FileUpstreamInput = z.infer<typeof file_upstream_input_schema>;
 
 /** Dedupe scans at most this many open mirrored tasks in the target project. */
 export const FILE_UPSTREAM_DEDUPE_CAP = 200;
@@ -56,7 +67,8 @@ type TargetResolution = {
 type ConsumerResolution = {
 	task: Task | null;
 	project: Project | null;
-	source: string;
+	/** The consumer's normalised `owner/name` when one is known — the footer's privacy check. */
+	repo_full: string | null;
 	task_id: string | null;
 };
 
@@ -65,15 +77,15 @@ type FiledIssue = { repo: string; number: number; url: string };
 export const file_upstream = async (
 	db: Database,
 	provider: GitHubAppProvider,
-	caller_user_id: string,
-	raw_request: unknown,
+	input: FileUpstreamInput,
 	app_slug: string,
 ): Promise<Result<FileUpstreamResponse, FileUpstreamError>> => {
-	const parsed = file_upstream_request.safeParse(raw_request);
+	const parsed = file_upstream_input_schema.safeParse(input);
 	if (!parsed.success) {
 		return errors.validation({ request: [parsed.error.issues[0]?.message ?? "invalid file_upstream request"] });
 	}
 	const request: FileUpstreamRequest = parsed.data;
+	const caller_user_id = parsed.data.user_id;
 
 	const target = await resolve_target(db, caller_user_id, request.target_repo, app_slug);
 	if (!target.ok) return target;
@@ -88,8 +100,8 @@ export const file_upstream = async (
 	if (!consumer.ok) return consumer;
 
 	return request.attach_to !== undefined
-		? attach_flow(db, provider, caller_user_id, request, target.value, consumer.value)
-		: file_flow(db, provider, caller_user_id, request, target.value, consumer.value);
+		? attach_flow(db, provider, caller_user_id, input.channel, request, target.value, consumer.value)
+		: file_flow(db, provider, caller_user_id, input.channel, request, target.value, consumer.value);
 };
 
 // ---------------------------------------------------------------------------
@@ -133,7 +145,16 @@ const resolve_target = async (
 		) {
 			continue;
 		}
-		const mapped = row.project_id !== null ? await live_project(db, row.project_id) : null;
+		// AD-22 — the mapped target resolves through `tenant_project`; a stale
+		// `project_id` from a previous claimant is unmapped, never a write.
+		const mapped =
+			row.project_id !== null
+				? await tenant_project(
+						db,
+						{ installation_id: row.installation_id, user_id: installation.user_id },
+						row.project_id,
+					)
+				: null;
 		return ok({ repo: row.repo, repo_id: row.repo_id, installation_id: row.installation_id, project: mapped });
 	}
 	return not_installed(target_repo, app_slug);
@@ -142,12 +163,20 @@ const resolve_target = async (
 const not_installed = (repo: string, app_slug: string): Result<never, FileUpstreamError> =>
 	errors.repoNotInstalled(repo, install_url_for(app_slug));
 
-const live_project = async (db: Database, project_id: string): Promise<Project | null> => {
+/** The live project for an already-ownership-gated caller (consumer tasks, human blockers). */
+const live_project = async (db: Database, project_id: string, owner_id?: string): Promise<Project | null> => {
 	const rows = await db
 		.select()
 		.from(project)
-		.where(and(eq(project.id, project_id), eq(project.deleted, false)));
-	return rows[0] ?? null;
+		.where(
+			and(
+				eq(project.id, project_id),
+				eq(project.deleted, false),
+				...(owner_id === undefined ? [] : [eq(project.owner_id, owner_id)]),
+			),
+		);
+	if (rows.length === 0) return null;
+	return rows[0];
 };
 
 // ---------------------------------------------------------------------------
@@ -219,11 +248,11 @@ const resolve_consumer = async (
 		if (row === null || row.deleted || row.owner_id !== caller_user_id) {
 			return errors.notFound("task", consumer.task_id);
 		}
-		const owner_project = row.project_id !== null ? await live_project(db, row.project_id) : null;
+		const owner_project = row.project_id !== null ? await live_project(db, row.project_id, row.owner_id) : null;
 		return ok({
 			task: row,
 			project: owner_project,
-			source: consumer_source(owner_project, consumer.task_id),
+			repo_full: owner_project !== null ? normalise_repo_url(owner_project.repo_url) : null,
 			task_id: consumer.task_id,
 		});
 	}
@@ -236,7 +265,12 @@ const resolve_consumer = async (
 			);
 		if (rows.length === 0) return errors.notFound("project", consumer.project_id);
 		const owner_project = rows[0];
-		return ok({ task: null, project: owner_project, source: consumer_source(owner_project), task_id: null });
+		return ok({
+			task: null,
+			project: owner_project,
+			repo_full: normalise_repo_url(owner_project.repo_url),
+			task_id: null,
+		});
 	}
 
 	const resolved = await project_for_consumer_repo(db, caller_user_id, consumer.repo);
@@ -246,13 +280,7 @@ const resolve_consumer = async (
 		// no connected project is a plain not-found.
 		return errors.notFound("project", consumer.repo);
 	}
-	return ok({ task: null, project: resolved, source: consumer.repo, task_id: null });
-};
-
-/** The footer's "Filed from <source>" label: the repo when known, else the project slug. */
-const consumer_source = (owner_project: Project | null, fallback?: string): string => {
-	const normalised = owner_project !== null ? normalise_repo_url(owner_project.repo_url) : null;
-	return normalised ?? owner_project?.project_id ?? fallback ?? "devpad";
+	return ok({ task: null, project: resolved, repo_full: normalise_repo_url(consumer.repo), task_id: null });
 };
 
 const project_for_consumer_repo = async (
@@ -295,13 +323,14 @@ const file_flow = async (
 	db: Database,
 	provider: GitHubAppProvider,
 	caller_user_id: string,
+	channel: "user" | "api",
 	request: FileUpstreamRequest,
 	target: TargetResolution,
 	consumer: ConsumerResolution,
 ): Promise<Result<FileUpstreamResponse, FileUpstreamError>> => {
 	const warnings = await released_warnings(db, request.complete_on, target);
 
-	const body = `${request.body}${request.body.length > 0 ? "\n\n---\n" : ""}${footer(consumer, caller_user_id)}`;
+	const body = `${request.body}${request.body.length > 0 ? "\n\n---\n" : ""}${await footer(db, consumer)}`;
 	const created = await provider.issue_create(String(target.installation_id), {
 		repo: target.repo,
 		title: request.title,
@@ -314,12 +343,14 @@ const file_flow = async (
 	if (target.project !== null) {
 		const mirrored = await upsert_mirror(
 			db,
-			target.installation_id,
+			{ installation_id: target.installation_id, user_id: caller_user_id },
 			to_mirror_issue(created.value, { repo_id: target.repo_id, repo: target.repo }),
 			target.project,
+			// User-initiated (like backfill): exempt from the webhook abuse cap.
+			{ origin: "backfill", create_cap: MIRROR_CREATE_CAP_DEFAULT, filed_via: channel },
 		);
 		if (!mirrored.ok) return ok(unlinked_response(filed, null, null, warnings));
-		mirror_task = mirrored.value.task;
+		mirror_task = "task" in mirrored.value ? mirrored.value.task : null;
 		if (mirror_task !== null) await set_complete_on(db, mirror_task.id, request.complete_on);
 	}
 
@@ -353,6 +384,7 @@ const attach_flow = async (
 	db: Database,
 	provider: GitHubAppProvider,
 	caller_user_id: string,
+	channel: "user" | "api",
 	request: FileUpstreamRequest,
 	target: TargetResolution,
 	consumer: ConsumerResolution,
@@ -364,7 +396,7 @@ const attach_flow = async (
 	}
 
 	const warnings = await released_warnings(db, request.complete_on, target);
-	const attach = await resolve_attach_mirror(db, provider, caller_user_id, target, attach_to.number);
+	const attach = await resolve_attach_mirror(db, provider, caller_user_id, channel, target, attach_to.number);
 	if (!attach.ok) return attach;
 	if (attach.value.task !== null) await set_complete_on(db, attach.value.task.id, request.complete_on);
 	const mirror_task = attach.value.task;
@@ -418,24 +450,27 @@ const resolve_attach_mirror = async (
 	db: Database,
 	provider: GitHubAppProvider,
 	caller_user_id: string,
+	channel: "user" | "api",
 	target: TargetResolution,
 	number: number,
 ): Promise<Result<AttachMirror, FileUpstreamError>> => {
 	const rows = await db
 		.select()
 		.from(task_issue)
-		.where(and(eq(task_issue.repo_id, target.repo_id), eq(task_issue.number, number)));
+		.where(
+			and(
+				eq(task_issue.repo_id, target.repo_id),
+				eq(task_issue.number, number),
+				eq(task_issue.installation_id, target.installation_id),
+				isNull(task_issue.detached_at),
+			),
+		);
 	if (rows.length > 0) {
 		const existing = rows[0];
 		const task_row = await get_task_row(db, existing.task_id);
 		// Tenant gate: a mirror written by someone else's installation (or
 		// owned by another user) is never attachable or modifiable.
-		if (
-			task_row === null ||
-			task_row.deleted ||
-			existing.installation_id !== target.installation_id ||
-			task_row.owner_id !== caller_user_id
-		) {
+		if (task_row === null || task_row.deleted || task_row.owner_id !== caller_user_id) {
 			return errors.notFound("task_issue", `${target.repo}#${String(number)}`);
 		}
 		return ok({ task: task_row, url: existing.url });
@@ -446,12 +481,15 @@ const resolve_attach_mirror = async (
 	if (!issue.ok) return issue;
 	const mirrored = await upsert_mirror(
 		db,
-		target.installation_id,
+		{ installation_id: target.installation_id, user_id: caller_user_id },
 		to_mirror_issue(issue.value, { repo_id: target.repo_id, repo: target.repo }),
 		target.project,
+		{ origin: "backfill", create_cap: MIRROR_CREATE_CAP_DEFAULT, filed_via: channel },
 	);
 	if (!mirrored.ok) return mirrored;
-	return ok({ task: mirrored.value.task, url: issue.value.html_url });
+	const task_row = "task" in mirrored.value ? mirrored.value.task : null;
+	if (task_row === null) return errors.notFound("task_issue", `${target.repo}#${String(number)}`);
+	return ok({ task: task_row, url: issue.value.html_url });
 };
 
 // ---------------------------------------------------------------------------
@@ -480,7 +518,7 @@ const ensure_human_task = async (
 ): Promise<Result<Task | null, FileUpstreamError>> => {
 	const needs_human = request.needs_human;
 	if (needs_human === undefined || consumer_task.project_id === null) return ok(null);
-	const owner_project = await live_project(db, consumer_task.project_id);
+	const owner_project = await live_project(db, consumer_task.project_id, consumer_task.owner_id);
 	if (owner_project === null) return ok(null);
 	const human = await create_task(db, owner_project, {
 		title: needs_human.title,
@@ -549,9 +587,20 @@ const next_root_rank = async (db: Database, project_id: string): Promise<string>
 // shared bits
 // ---------------------------------------------------------------------------
 
-const footer = (consumer: ConsumerResolution, caller_user_id: string): string => {
-	const subject = consumer.task_id ?? (consumer.project !== null ? `project ${consumer.project.id}` : consumer.source);
-	return `Filed from ${consumer.source} · devpad task ${subject} · by ${caller_user_id}`;
+/**
+ * M4 — the filed issue's footer carries NO devpad ids. The consumer repo is
+ * named only when its sync row says `private = false`; unknown privacy is
+ * treated as private. Nothing on GitHub parses the footer — the link back
+ * lives only in devpad's `blocks` edge.
+ */
+const footer = async (db: Database, consumer: ConsumerResolution): Promise<string> => {
+	if (consumer.repo_full === null) return "Filed via devpad";
+	const rows = await db
+		.select({ repo: github_repo_sync.repo })
+		.from(github_repo_sync)
+		.where(and(sql`lower(${github_repo_sync.repo}) = ${consumer.repo_full}`, eq(github_repo_sync.private, false)))
+		.limit(1);
+	return rows.length === 0 ? "Filed via devpad" : `Filed via devpad from ${rows[0].repo}`;
 };
 
 /** AD-13 — the released-mode caveat comes from `project_release` only, with zero GitHub calls. */

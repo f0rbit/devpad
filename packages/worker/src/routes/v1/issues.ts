@@ -10,6 +10,7 @@ import { zValidator } from "@hono/zod-validator";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
+import { service_channel } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
@@ -147,7 +148,13 @@ app.post("/file-upstream", requireAuth, zValidator("json", file_upstream_request
 		if (target_project !== null && is_project_scope_denied(scope, target_project)) return c.json(null, 404);
 	}
 
-	const result = await file_upstream(c.get("db"), provider, user.id, c.req.valid("json"), config.github_app.slug);
+	const result = await file_upstream(
+		c.get("db"),
+		provider,
+		// Task 6.2's caller contract — the channel becomes `task_issue.filed_via`.
+		{ ...c.req.valid("json"), user_id: user.id, channel: service_channel(c.get("auth_channel")) },
+		config.github_app.slug,
+	);
 	if (!result.ok) return file_upstream_error_response(c, result.error);
 	// `duplicates` is a 200 body (`kind: "duplicates"`), never an error.
 	return c.json(result.value, 200);
