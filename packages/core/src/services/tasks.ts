@@ -5,13 +5,14 @@ import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
 import { and, eq, inArray, notInArray, type SQL, sql } from "drizzle-orm";
 import { batchedQuery, D1_PARAM_LIMIT } from "./batch.js";
-import type { ServiceError } from "./errors.js";
+import { errors, type ServiceError } from "./errors.js";
 import { scan_context_stored } from "@devpad/schema/validation";
 import { SqlCompletionEngine } from "./graph/completion.js";
 import { get_task_row, type GraphConflictError } from "./graph/graph.js";
 import { legacy_goal_id } from "./graph/legacy-goal.js";
 import { type EmitEventInput, write_with_event } from "./graph/outbox.js";
 import { GITHUB_OWNED_TASK_FIELDS } from "@devpad/schema";
+import { check_human_kind_change, is_human_only_kind } from "./graph/human-kind.js";
 import { check_owned_fields } from "./graph/ownership.js";
 import { refresh_rollup_chain } from "./graph/rollup.js";
 import { issues_for } from "./graph/task-issues.js";
@@ -286,6 +287,15 @@ export async function upsertTask(
 		});
 	}
 
+	// progress→COMPLETED is engine-owned (task A2.2, "single completion
+	// entrypoint") — this write never sets progress/completed_via itself
+	// when fresh_complete; it writes every OTHER field, then delegates the
+	// actual transition (+ cascade + outbox events) to SqlCompletionEngine
+	// below. `rev` is untouched by this legacy (non-OCC) path either way, so
+	// `new_todo.rev` read after this write is still the correct base_rev.
+	// Computed here, above the pre-write guards, which need it.
+	const fresh_complete = data.progress === "COMPLETED" && previous?.progress !== "COMPLETED";
+
 	// devpad-inbox (task 1.4, AD-6) — an ACTIVE GitHub mirror owns title and
 	// description. Unlike `protected` above, `force` does NOT override this:
 	// the guard is per-field ownership, not edit protection, and only the
@@ -301,6 +311,26 @@ export async function upsertTask(
 			auth_channel,
 		);
 		if (!owned_check.ok) return owned_check;
+
+		// H1 hotfix — a kind change into or out of HUMAN_ONLY_KINDS is
+		// user-channel-only, and it must fail BEFORE any field write:
+		// `fields` (which carries `kind`) goes into the UPDATE below, and the
+		// fresh-complete path then delegates to SqlCompletionEngine, whose
+		// human-only guard reads the row's POST-write kind — one api-channel
+		// request could otherwise rewrite the kind and complete in one call.
+		const kind_change = check_human_kind_change(previous.id, previous.kind, data.kind, auth_channel);
+		if (!kind_change.ok) return kind_change;
+
+		// Same hole, kind-change-free variant: the completion guard must be
+		// evaluated against the PRE-write kind, so completing a human-only
+		// task on the api channel is rejected atomically (no partial field
+		// write) instead of after the engine's post-write 0-row diagnostic.
+		if (fresh_complete && auth_channel !== "user" && is_human_only_kind(previous.kind)) {
+			return errors.approvalChannel(
+				previous.id,
+				`Task ${previous.id} is a ${previous.kind} task — only a human (auth_channel=user) may complete it`,
+			);
+		}
 	}
 
 	if (data.goal_id) {
@@ -359,13 +389,8 @@ export async function upsertTask(
 		: { created_by: auth_channel, modified_by: auth_channel };
 	const upsert = { ...fields, ...(id ? { id } : {}), updated_at: new Date().toISOString(), owner_id, ...provenance };
 
-	// progress→COMPLETED is engine-owned (task A2.2, "single completion
-	// entrypoint") — this write never sets progress/completed_via itself
-	// when fresh_complete; it writes every OTHER field, then delegates the
-	// actual transition (+ cascade + outbox events) to SqlCompletionEngine
-	// below. `rev` is untouched by this legacy (non-OCC) path either way, so
-	// `new_todo.rev` read after this write is still the correct base_rev.
-	const fresh_complete = data.progress === "COMPLETED" && previous?.progress !== "COMPLETED";
+	// progress→COMPLETED is engine-owned (task A2.2) — see the fresh_complete
+	// computation above the pre-write guards.
 	const changed_fields = Object.keys(fields).filter(
 		(key) => (fields as Record<string, unknown>)[key] !== undefined && !(fresh_complete && key === "progress"),
 	);
