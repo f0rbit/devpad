@@ -1,6 +1,5 @@
 import { hooks } from "@devpad/core/services";
 import { http_github_app_provider } from "@devpad/core/services/github/app-provider";
-import { MIRROR_CREATE_CAP_DEFAULT } from "@devpad/core/services/github/mirror";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
 
@@ -37,7 +36,7 @@ app.post("/webhook", async (c) => {
 		provider,
 		{ delivery_guid, event_type, raw_body },
 		// AD-26 — the per-repo hourly create cap; 6.6 wires the env var.
-		{ create_cap: github_app.mirror_create_cap_per_repo_hour ?? MIRROR_CREATE_CAP_DEFAULT },
+		{ create_cap: github_app.mirror_create_cap_per_repo_hour },
 	);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
 

@@ -1021,7 +1021,7 @@ describe("unclaimed installation TTL (task 6.3, AD-23)", () => {
 		});
 
 		const purged = await with_test_db((db) => purge_unclaimed(db, new Date()));
-		if (!purged.ok) throw purged.error;
+		if (!purged.ok) throw new Error(JSON.stringify(purged.error));
 
 		await with_test_db(async (db) => {
 			const rows = await db.select().from(github_installation);

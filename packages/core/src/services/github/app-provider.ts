@@ -968,7 +968,7 @@ export class InMemoryGitHubAppProvider implements GitHubAppProvider {
 
 	async user_token_revoke(token: string): Promise<Result<void, GitHubAppError>> {
 		this.record("user_token_revoke", null, "/applications/:client_id/token");
-		const guarded = this.guard<void>();
+		const guarded = this.guard<undefined>();
 		if (guarded !== null) return guarded;
 		this.revocations.push(token);
 		return ok(undefined);

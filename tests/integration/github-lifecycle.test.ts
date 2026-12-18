@@ -335,7 +335,8 @@ const installation_db_row = async (
 const drive_reconcile_tick = async (): Promise<void> => {
 	await with_test_db(async (db) => {
 		const provider = controlled_github_app_provider(new InMemoryGitHubAppProvider({ state: getGithubAppState() }));
-		await reconcile_tick(db, provider, new Date(), rate_recorder(db));
+		const tick = await reconcile_tick(db, provider, new Date(), rate_recorder(db));
+		if (!tick.ok) throw new Error(JSON.stringify(tick.error));
 	});
 };
 

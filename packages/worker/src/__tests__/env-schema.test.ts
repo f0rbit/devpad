@@ -185,8 +185,8 @@ describe("validate_env", () => {
 		expect(validate_env(preview_with_valid_cap).ok).toBe(true);
 	});
 
-	it.each(['"0"', '"abc"', '"-3"', '"1.5"'])("a malformed mirror cap %s is a misconfiguration, by name", (value) => {
-		const check = validate_env({ ...preview_env, GITHUB_MIRROR_CREATES_PER_REPO_HOUR: JSON.parse(value) });
+	it.each(["0", "abc", "-3", "1.5"])("a malformed mirror cap %s is a misconfiguration, by name", (value) => {
+		const check = validate_env({ ...preview_env, GITHUB_MIRROR_CREATES_PER_REPO_HOUR: value });
 		expect(check.ok).toBe(false);
 		expect(check.missing).toContain("GITHUB_MIRROR_CREATES_PER_REPO_HOUR");
 	});
