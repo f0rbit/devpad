@@ -448,6 +448,30 @@ describe("upsert_mirror — tenant binding (AD-22/H2)", () => {
 		expect((await task_of(db, first.value.task.id))?.project_id).toBe(project_a.id);
 	});
 
+	test("re-attach never re-binds a task the tenant no longer owns", async () => {
+		const db = create_test_db();
+		const owner = await seed_user(db);
+		const stranger = await seed_user(db);
+		const installation = await seed_installation(db, { user_id: owner.id });
+		const tenant = { installation_id: installation.installation_id, user_id: owner.id };
+		const project = await seed_project(db, owner.id);
+		const issue = make_issue({ repo_id: 4306, number: 5 });
+
+		const first = await upsert_mirror(db, tenant, issue, project, webhook_opts);
+		if (!first.ok) throw first.error;
+		await detach_mirrors(db, { installation_id: tenant.installation_id });
+		await db.update(task).set({ owner_id: stranger.id }).where(eq(task.id, first.value.task.id));
+
+		const again = await upsert_mirror(db, tenant, issue, project, webhook_opts);
+		if (!again.ok) throw again.error;
+		expect(again.value.kind).not.toBe("reattached");
+		expect(again.value.task.id).not.toBe(first.value.task.id);
+		expect(again.value.task.owner_id).toBe(owner.id);
+		const old_row = await mirror_of(db, first.value.task.id);
+		expect(old_row?.detached_at).not.toBeNull();
+		expect((await task_of(db, first.value.task.id))?.owner_id).toBe(stranger.id);
+	});
+
 	test("a task deleted behind an active binding is superseded and a fresh mirror is created", async () => {
 		const db = create_test_db();
 		const { installation, project } = await seed_mapped_project(db, { repo_id: 4305 });

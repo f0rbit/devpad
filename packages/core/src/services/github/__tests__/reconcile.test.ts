@@ -316,6 +316,43 @@ describe("reconcile_tick — ETag sweep", () => {
 	});
 });
 
+describe("reconcile_tick — create cap catch-up (AD-26)", () => {
+	test("a flood is capped per hour, loses no issue, and reconcile catches up once the window rolls", async () => {
+		const db = create_test_db();
+		const { installation, project } = await seed_mapped_project(db, {});
+		const installation_id = installation.installation_id;
+		await seed_sync(db, installation_id, 5951, "acme/widgets", project.id);
+		await db
+			.update(github_repo_sync)
+			.set({ backfilled_at: new Date(NOW - 86_400_000).toISOString() })
+			.where(eq(github_repo_sync.repo_id, 5951));
+		const provider = provider_with_issues(installation_id, "acme/widgets", 5);
+		const sink = rate_recorder(db);
+
+		const first = await reconcile_tick(db, provider, new Date(NOW), sink, 2);
+		if (!first.ok) throw first.error;
+		expect(await open_mirror_count(db)).toBe(2);
+
+		// same window: nothing more lands, but nothing is lost either
+		await install_due(db, installation_id);
+		const second = await reconcile_tick(db, provider, new Date(NOW + 61 * 60 * 1000), sink, 2);
+		if (!second.ok) throw second.error;
+		expect(await open_mirror_count(db)).toBe(2);
+
+		// the window rolls → the incomplete run retries and creates the next batch
+		const stale_start = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+		for (const expected of [4, 5]) {
+			await db
+				.update(github_repo_sync)
+				.set({ mirror_window_start: stale_start, mirror_window_count: 0, last_reconciled_at: null })
+				.where(eq(github_repo_sync.repo_id, 5951));
+			const run = await reconcile_tick(db, provider, new Date(NOW + 122 * 60 * 1000), sink, 2);
+			if (!run.ok) throw run.error;
+			expect(await open_mirror_count(db)).toBe(expected);
+		}
+	});
+});
+
 describe("reconcile_tick — backfill", () => {
 	test("a newly linked repo backfills open issues only, resumably across ticks", async () => {
 		const db = create_test_db();
