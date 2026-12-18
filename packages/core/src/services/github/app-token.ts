@@ -355,18 +355,43 @@ export type AppTokenSource = {
 	user_token_from_code(code: string): Promise<Result<string, AppTokenError>>;
 };
 
+// ---------------------------------------------------------------------------
+// Module-scope installation-token cache (task 6.3, L5)
+//
+// The cache lives at MODULE scope, keyed by installation id, so every
+// per-request provider instance in the same isolate shares it — a token is
+// minted once per installation per isolate, not once per request. The
+// same `expires_at − 5min` rule applies. Eviction hooks:
+//
+// - `evict_installation_token(id)` — `new_permissions_accepted`,
+//   `installation.deleted` and `release_claim` call this (task 6.3's
+//   contract; the call sites live in `installations.ts`).
+// - `reset_installation_token_cache()` — test seam; tests that count
+//   mints must clear the isolate-level cache between cases.
+// ---------------------------------------------------------------------------
+
+const installation_token_cache = new Map<string, { token: string; usable_until_ms: number }>();
+
+export const evict_installation_token = (installation_id: string): void => {
+	installation_token_cache.delete(installation_id);
+};
+
+/** Test seam — clears the isolate-level cache so mint counts start at zero. */
+export const reset_installation_token_cache = (): void => {
+	installation_token_cache.clear();
+};
+
 /**
  * Factory over `mint_installation_token` + `user_token_from_code`. The
- * cache is a Map keyed by installation_id — one rate/token pool per
- * installation, never a shared slot. Configuration problems (missing
- * vars/secrets) surface as typed `not_configured` errors — never a throw.
+ * cache is the MODULE-scope Map keyed by installation_id — one rate/token
+ * pool per installation, never a shared slot, shared across every source
+ * instance in the isolate. Configuration problems (missing vars/secrets)
+ * surface as typed `not_configured` errors — never a throw.
  */
 export const create_app_token_source = (
 	credentials: AppTokenCredentials,
 	deps: { clock: Clock; fetch_impl: typeof fetch },
 ): AppTokenSource => {
-	const cache = new Map<string, { token: string; usable_until_ms: number }>();
-
 	return {
 		async jwt(): Promise<Result<string, AppTokenError>> {
 			if (credentials.app_id.length === 0)
@@ -377,7 +402,7 @@ export const create_app_token_source = (
 		},
 
 		async installation_token(installation_id): Promise<Result<string, AppTokenError>> {
-			const cached = cache.get(installation_id);
+			const cached = installation_token_cache.get(installation_id);
 			if (cached !== undefined && cached.usable_until_ms > deps.clock()) return ok(cached.token);
 
 			if (!INSTALLATION_ID_PATTERN.test(installation_id))
@@ -396,7 +421,10 @@ export const create_app_token_source = (
 			);
 			if (!minted.ok) return minted;
 
-			cache.set(installation_id, { token: minted.value.token, usable_until_ms: minted.value.usable_until_ms });
+			installation_token_cache.set(installation_id, {
+				token: minted.value.token,
+				usable_until_ms: minted.value.usable_until_ms,
+			});
 			return ok(minted.value.token);
 		},
 

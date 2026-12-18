@@ -7,13 +7,15 @@
  * code exchange for the AD-3 user token.
  */
 
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
 	app_jwt,
 	create_app_token_source,
+	evict_installation_token,
 	GITHUB_OAUTH_TOKEN_URL,
 	mint_installation_token,
+	reset_installation_token_cache,
 	type AppTokenCredentials,
 } from "../app-token";
 
@@ -236,7 +238,14 @@ const credentials_for = (pem: string, overrides: Partial<AppTokenCredentials> = 
 	...overrides,
 });
 
-describe("create_app_token_source (per-installation cache)", () => {
+describe("create_app_token_source (module-scope cache, task 6.3 L5)", () => {
+	// The token cache now lives at MODULE scope, keyed by installation id and
+	// shared across source instances — every mint-counting test must start
+	// from an empty cache.
+	beforeEach(() => {
+		reset_installation_token_cache();
+	});
+
 	test("caches a token until expires_at − 5min, then mints again — per installation", async () => {
 		const { pem } = await make_pkcs8_pem();
 		const state = { now: START_MS };
@@ -280,6 +289,43 @@ describe("create_app_token_source (per-installation cache)", () => {
 		if (!first_again.ok) return;
 		expect(first_again.value).toBe("gho_2");
 		expect(count()).toBe(3);
+	});
+
+	test("a token is minted once across two source instances in the same isolate (L5)", async () => {
+		const { pem } = await make_pkcs8_pem();
+		const state = { now: START_MS };
+		const { fetch_impl, count } = make_fetch(state);
+
+		const first = create_app_token_source(credentials_for(pem), { fetch_impl, clock: () => state.now });
+		const second = create_app_token_source(credentials_for(pem), { fetch_impl, clock: () => state.now });
+
+		const a = await first.installation_token(INSTALLATION_ID);
+		expect(a.ok).toBe(true);
+		if (!a.ok) return;
+		const b = await second.installation_token(INSTALLATION_ID);
+		expect(b.ok).toBe(true);
+		if (!b.ok) return;
+
+		// One mint, two instances — the module-scope cache is shared.
+		expect(count()).toBe(1);
+		expect(b.value).toBe("gho_1");
+	});
+
+	test("evict_installation_token forces the next call to mint again", async () => {
+		const { pem } = await make_pkcs8_pem();
+		const state = { now: START_MS };
+		const { fetch_impl, count } = make_fetch(state);
+		const source = create_app_token_source(credentials_for(pem), { fetch_impl, clock: () => state.now });
+
+		const first = await source.installation_token(INSTALLATION_ID);
+		if (!first.ok) throw first.error;
+		expect(count()).toBe(1);
+
+		evict_installation_token(INSTALLATION_ID);
+		const second = await source.installation_token(INSTALLATION_ID);
+		if (!second.ok) throw second.error;
+		expect(count()).toBe(2);
+		expect(second.value).not.toBe(first.value);
 	});
 
 	test("missing secret / bad vars give typed not_configured with zero fetches", async () => {

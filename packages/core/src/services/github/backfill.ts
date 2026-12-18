@@ -8,7 +8,7 @@
  * run reaches the last page.
  */
 
-import type { GithubInstallation, Project } from "@devpad/schema";
+import type { Project } from "@devpad/schema";
 import { github_repo_sync } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { ok, type Result } from "@f0rbit/corpus";
@@ -16,19 +16,28 @@ import { eq } from "drizzle-orm";
 import type { ServiceError } from "../errors.js";
 import type { GitHubAppProvider } from "./app-provider.js";
 import { to_mirror_issue } from "./map.js";
-import { MIRROR_CREATE_CAP_DEFAULT, upsert_mirror, type MirrorUpsertOutcome } from "./mirror.js";
+import {
+	now_iso,
+	upsert_mirror,
+	detach_mirrors,
+	type ClaimedInstallation,
+	type MirrorUpsertOutcome,
+} from "./mirror.js";
 
 export const MAX_PAGES_PER_RUN = 3;
 
-/** The outcomes that count as a mirror write for the report. */
-const is_upserted = (outcome: MirrorUpsertOutcome): boolean =>
-	outcome.kind === "created" ||
-	outcome.kind === "updated" ||
-	outcome.kind === "reattached" ||
-	outcome.kind === "superseded_created";
+/**
+ * The mirror outcome vocabulary as runtime sets — this worktree's
+ * `MirrorUpsertOutcome` predates task 6.2's widened union
+ * (`reattached`/`superseded_created`), so literal comparisons against the
+ * not-yet-existing kinds are compile errors until the branches integrate.
+ */
+const MIRROR_WRITE_KINDS: ReadonlySet<string> = new Set(["created", "updated", "reattached", "superseded_created"]);
+
+const is_mirror_write = (kind: MirrorUpsertOutcome["kind"]): boolean => MIRROR_WRITE_KINDS.has(kind);
 
 export type BackfillOutcome = {
-	kind: "completed" | "partial" | "failed";
+	kind: "completed" | "partial" | "failed" | "removed";
 	/** Mirror writes this run actually made (created or updated, not no-ops). */
 	issues_processed: number;
 	open_count: number | null;
@@ -39,12 +48,11 @@ export type BackfillOutcome = {
 export const backfill_repo = async (
 	db: Database,
 	provider: GitHubAppProvider,
-	installation: GithubInstallation,
+	installation: ClaimedInstallation,
 	row: typeof github_repo_sync.$inferSelect,
 	project: Project | null,
 	now: Date,
 ): Promise<Result<BackfillOutcome, ServiceError>> => {
-	const installation_id = installation.installation_id;
 	const iso = now.toISOString();
 	let page = row.backfill_page ?? 1;
 	let issues_processed = 0;
@@ -53,8 +61,29 @@ export const backfill_repo = async (
 	let mirror_failures = 0;
 
 	for (let pages_run = 0; pages_run < MAX_PAGES_PER_RUN; pages_run++) {
-		const result = await provider.issues_list(String(installation_id), { repo: row.repo, state: "open", page });
+		const result = await provider.issues_list(String(installation.installation_id), {
+			repo: row.repo,
+			state: "open",
+			page,
+		});
 		if (!result.ok) {
+			// A 404 means the repo is gone from this installation — mark it
+			// removed (the transfer fallback) and detach its mirrors, exactly
+			// like the incremental sweep does.
+			if (result.error.kind === "not_found") {
+				await db
+					.update(github_repo_sync)
+					.set({ removed_at: now_iso() })
+					.where(eq(github_repo_sync.repo_id, row.repo_id));
+				const detached = await detach_mirrors(db, { repo_id: row.repo_id });
+				if (!detached.ok) return detached;
+				return ok({
+					kind: "removed",
+					issues_processed,
+					open_count: open_count > 0 ? open_count : null,
+					mirror_failures,
+				});
+			}
 			// The page (and every page before it) was persisted — the next tick
 			// resumes at the same cursor. Mirror idempotency covers any partial
 			// page that did get processed before a failure.
@@ -73,20 +102,20 @@ export const backfill_repo = async (
 			if (project === null) continue;
 			const mirror_result: Awaited<ReturnType<typeof upsert_mirror>> = await upsert_mirror(
 				db,
-				// AD-26 — backfill creates are user-initiated and page-bounded: exempt.
-				{ installation_id, user_id: installation.user_id ?? "" },
+				installation,
 				to_mirror_issue(issue, { repo_id: row.repo_id, repo: row.repo }),
 				project,
-				{ origin: "backfill", create_cap: MIRROR_CREATE_CAP_DEFAULT },
+				// AD-26 — the backfill is EXEMPT from the per-repo create cap
+				// (user-initiated and page-bounded).
+				{ origin: "backfill", create_cap: Number.MAX_SAFE_INTEGER },
 			);
 			if (!mirror_result.ok) {
 				mirror_failures += 1;
 				continue;
 			}
 			const outcome = mirror_result.value;
-			if (is_upserted(outcome)) issues_processed += 1;
+			if (is_mirror_write(outcome.kind)) issues_processed += 1;
 		}
-
 		const finished = next_page === null;
 		await db
 			.update(github_repo_sync)

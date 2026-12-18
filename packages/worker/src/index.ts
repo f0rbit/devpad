@@ -25,6 +25,7 @@ import { pulseTracing } from "@f0rbit/pulse-client/hono";
 import { make_log, noop_log } from "./lib/log.js";
 import type { GitHubAppProvider } from "@devpad/core/services/github/app-provider";
 import { http_github_app_provider } from "@devpad/core/services/github/app-provider";
+import { purge_unclaimed } from "@devpad/core/services/github/installations";
 import { rate_recorder, reconcile_tick } from "@devpad/core/services/github/reconcile";
 import { github_app_setting } from "./env-schema.js";
 import { strip_internal_auth_headers } from "./lib/strip-internal-headers.js";
@@ -464,26 +465,49 @@ async function runGraphSweep(db: Database): Promise<void> {
 }
 
 /**
- * devpad-inbox (task 1.6, AD-9) — per-installation reconcile + backfill on
- * the existing 5-min cron. A no-op when the App isn't configured (AD-2).
- * The provider is built per tick from the env (secrets stay out of module
- * scope); `rate_recorder` collects the provider's `on_rate` notifications
- * and the tick flushes them onto the installation rows itself.
+ * devpad-inbox (task 1.6, AD-9; hardened by task 6.3) — per-installation
+ * reconcile + backfill, the org-admin claim re-check, and the unclaimed-
+ * installation TTL purge, on the existing 5-min cron. A no-op when the App
+ * isn't configured (AD-2). The provider is built per tick from the env
+ * (secrets stay out of module scope — the module-scope token cache holds
+ * only short-lived installation tokens); `rate_recorder` collects the
+ * provider's `on_rate` notifications and the tick flushes them onto the
+ * installation rows itself. A released claim emits ONE pulse
+ * `github_claim_released` warning (installation id + reason, never a login).
  */
 async function runGithubReconcile(db: Database, env: Bindings): Promise<void> {
 	const github_app = github_app_setting(env);
 	if ("kind" in github_app) return;
 
+	const pulse = buildPulseForEnv(env);
 	const sink = rate_recorder(db);
 	const provider = http_github_app_provider({ credentials: github_app, on_rate: sink.on_rate });
+
+	// AD-23 — unclaimed installations are inert bookkeeping, purged after
+	// the 7-day TTL once per tick (best effort: a purge failure never
+	// blocks the reconcile).
+	const purge = await purge_unclaimed(db, new Date());
+	if (!purge.ok) {
+		console.error("[worker] github unclaimed-installation purge failed:", purge.error);
+	} else if (purge.value.purged > 0) {
+		console.log(`[worker] github purge removed ${String(purge.value.purged)} unclaimed installation(s)`);
+	}
+
 	const result = await reconcile_tick(db, provider, new Date(), sink);
 	if (!result.ok) {
 		console.error("[worker] github reconcile tick failed:", result.error);
 		return;
 	}
+	for (const released of result.value.claims_released) {
+		pulse?.log("warn", "github_claim_released", {
+			installation_id: released.installation_id,
+			reason: released.reason,
+		});
+	}
 	if (result.value.repos_reconciled > 0 || result.value.skipped_installations > 0) {
 		console.log("[worker] github reconcile:", result.value);
 	}
+	if (pulse) await pulse.flush();
 }
 
 export function createUnifiedWorker(

@@ -11,6 +11,8 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { ApiClient } from "@devpad/api";
 import { sign_install_state } from "@devpad/core/services/github/install-claim";
+import { reconcile_single_repo, reconcile_tick } from "@devpad/core/services/github/reconcile";
+import type { GithubInstallation } from "@devpad/schema";
 import type { Database } from "@devpad/schema/database/types";
 import {
 	api_keys,
@@ -24,7 +26,20 @@ import {
 } from "@devpad/schema/database/schema";
 import { eq, sql } from "drizzle-orm";
 import { setupIntegration } from "../shared/base-integration-test";
-import { getGithubAppState, MEDIA_OAUTH_TEST_ENCRYPTION_KEY, TEST_BASE_URL, TEST_USER_ID } from "./setup";
+import {
+	github_app_call_count,
+	reset_github_app_calls,
+	set_github_app_failure,
+	set_github_app_issues_404,
+	set_github_app_revoke_failure,
+} from "../shared/github-app-fake";
+import {
+	github_app_provider,
+	getGithubAppState,
+	MEDIA_OAUTH_TEST_ENCRYPTION_KEY,
+	TEST_BASE_URL,
+	TEST_USER_ID,
+} from "./setup";
 import { with_test_db } from "../shared/test-db";
 
 const t = setupIntegration();
@@ -594,5 +609,398 @@ describe("devpad-inbox GitHub App management API (AD-19)", () => {
 		// Disconnecting someone else's installation is a 404.
 		const foreign = await user_b_client?.github.installations.disconnect(INSTALLATION_ADMIN_ORG);
 		expect(foreign && !foreign.ok ? foreign.error.status_code : null).toBe(404);
+	});
+});
+
+// ─── task 6.3: claim liveness, TTL, revocation, repo removal ──────
+// Fresh id ranges so the shared harness state's other tenants (and the
+// other test files' fixtures) are never touched. The reconcile tick is
+// driven directly against `with_test_db` (the same Database the server
+// uses) with the harness provider, so both integration targets behave
+// identically through the shared control surface.
+
+const LIVENESS_ORG = "liveness-org";
+const LIVENESS_GITHUB_ID = 700_101;
+const LIVENESS_INSTALLATION = 925_401;
+const LIVENESS_REPO_ID = 7651;
+const LIVENESS_REPO = "liveness-org/widgets";
+/** The repo the 404 switch points at — its own repo id, never seeded live. */
+const LIVENESS_GONE_REPO_ID = 7652;
+const LIVENESS_GONE_REPO = "liveness-org/gone";
+const LIVENESS_USER_ID = "user_inbox_liveness";
+const LIVENESS_CODE = "liveness-code";
+
+const CHECKED_AT_STALE = new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString();
+
+const seed_liveness_state = (): void => {
+	const state = getGithubAppState();
+	state.users.push({ id: LIVENESS_GITHUB_ID, login: "liveness-admin" });
+	state.codes.set(LIVENESS_CODE, LIVENESS_GITHUB_ID);
+	state.installations.set(LIVENESS_INSTALLATION, {
+		id: LIVENESS_INSTALLATION,
+		account: { id: 700_200, login: LIVENESS_ORG, type: "Organization" },
+		repository_selection: "all",
+		permissions: { issues: "write", organization_members: "read" },
+		suspended_at: null,
+	});
+	state.installations_by_user.set(LIVENESS_GITHUB_ID, [LIVENESS_INSTALLATION]);
+	state.org_roles.set(LIVENESS_ORG, new Map([[LIVENESS_GITHUB_ID, "admin"]]));
+	state.repos.set(LIVENESS_INSTALLATION, [
+		{ id: LIVENESS_REPO_ID, full_name: LIVENESS_REPO, archived: false, private: false },
+		{ id: LIVENESS_GONE_REPO_ID, full_name: LIVENESS_GONE_REPO, archived: false, private: false },
+	]);
+	state.issues.set(LIVENESS_REPO, [
+		{
+			id: LIVENESS_REPO_ID * 1000 + 1,
+			number: 1,
+			node_id: `I_${String(LIVENESS_REPO_ID)}_1`,
+			title: "Liveness issue one",
+			body: "filed upstream",
+			state: "open",
+			state_reason: null,
+			labels: ["bug"],
+			author_login: "octocat",
+			author_association: "NONE",
+			comments: 0,
+			html_url: `https://github.test.invalid/${LIVENESS_REPO}/issues/1`,
+			updated_at: "2026-01-01T00:00:00Z",
+			closed_at: null,
+			is_pull_request: false,
+		},
+	]);
+};
+
+const seed_liveness_db = async (db: Database): Promise<void> => {
+	await db
+		.insert(user)
+		.values({
+			id: LIVENESS_USER_ID,
+			name: "liveness-user",
+			email: "inbox-liveness@test.example",
+			github_id: LIVENESS_GITHUB_ID,
+			task_view: "list",
+		})
+		.onConflictDoNothing();
+};
+
+let liveness_cookie = "";
+
+const liveness_callback = async (): Promise<Response> => {
+	const nonce = crypto.randomUUID();
+	const state = await signed_state(LIVENESS_USER_ID, nonce);
+	return callback({
+		state,
+		code: LIVENESS_CODE,
+		installation_id: String(LIVENESS_INSTALLATION),
+		cookie: liveness_cookie,
+		nonce,
+	});
+};
+
+/** Makes the org claim due for a re-check (the claim stamps `now`). */
+const make_check_due = async (): Promise<void> => {
+	await with_test_db(async (db) => {
+		await db
+			.update(github_installation)
+			.set({ membership_checked_at: CHECKED_AT_STALE })
+			.where(eq(github_installation.installation_id, LIVENESS_INSTALLATION));
+	});
+};
+
+const run_tick = async () => {
+	const result = await with_test_db((db) => reconcile_tick(db, github_app_provider, new Date()));
+	if (!result.ok) throw new Error(`reconcile_tick failed: ${JSON.stringify(result.error)}`);
+	return result.value;
+};
+
+const liveness_row = async (): Promise<GithubInstallation | null> =>
+	with_test_db(async (db) => {
+		const rows = await db
+			.select()
+			.from(github_installation)
+			.where(eq(github_installation.installation_id, LIVENESS_INSTALLATION));
+		return rows[0] ?? null;
+	});
+
+const seed_liveness_mirror = async (): Promise<void> => {
+	await with_test_db(async (db) => {
+		await db.insert(project).values({
+			id: "project_inbox_liveness",
+			owner_id: LIVENESS_USER_ID,
+			project_id: "project_inbox_liveness",
+			name: "project_inbox_liveness",
+			status: "DEVELOPMENT",
+			visibility: "PRIVATE",
+		});
+		await db.insert(task).values({
+			id: "task_inbox_liveness",
+			owner_id: LIVENESS_USER_ID,
+			project_id: "project_inbox_liveness",
+			title: "Liveness issue one",
+			progress: "UNSTARTED",
+			visibility: "PRIVATE",
+			priority: "MEDIUM",
+			kind: "task",
+		});
+		await db.insert(task_issue).values({
+			task_id: "task_inbox_liveness",
+			installation_id: LIVENESS_INSTALLATION,
+			repo_id: LIVENESS_REPO_ID,
+			repo: LIVENESS_REPO,
+			number: 1,
+			url: `https://github.test.invalid/${LIVENESS_REPO}/issues/1`,
+			node_id: `I_${String(LIVENESS_REPO_ID)}_1`,
+			state: "open",
+			state_reason: null,
+			labels: [],
+			author_login: "octocat",
+			author_association: "NONE",
+			comments: 0,
+			gh_updated_at: "2026-01-01T00:00:00Z",
+			synced_at: new Date().toISOString(),
+		});
+		// the claim already seeded this sync row — attach the liveness project
+		// to it (the only writer allowed to keep a mapping is tenant-checked;
+		// the claimant IS the owner here)
+		await db
+			.update(github_repo_sync)
+			.set({ project_id: "project_inbox_liveness" })
+			.where(eq(github_repo_sync.repo_id, LIVENESS_REPO_ID));
+	});
+};
+
+describe("devpad-inbox claim liveness (task 6.3, AD-23)", () => {
+	beforeAll(async () => {
+		seed_liveness_state();
+		await with_test_db(seed_liveness_db);
+		liveness_cookie = await session_cookie_for(LIVENESS_USER_ID);
+	});
+
+	test("a successful org claim records claimed_login and revokes the user token exactly once", async () => {
+		reset_github_app_calls();
+		const response = await liveness_callback();
+		const outcome = await outcome_of(response);
+		expect(outcome.query.get("github")).toBe("connected");
+		expect(github_app_call_count("user_token_revoke")).toBe(1);
+
+		const row = await liveness_row();
+		expect(row?.user_id).toBe(LIVENESS_USER_ID);
+		expect(row?.claimed_login).toBe("liveness-admin");
+		expect(row?.membership_checked_at).not.toBeNull();
+	});
+
+	test("a PENDING admin invite is rejected at claim time (L1)", async () => {
+		// A SECOND org installation for the pending-invite case.
+		const pending_installation = LIVENESS_INSTALLATION + 1;
+		const state = getGithubAppState();
+		state.installations.set(pending_installation, {
+			id: pending_installation,
+			account: { id: 700_201, login: "pending-org", type: "Organization" },
+			repository_selection: "all",
+			permissions: { issues: "write" },
+			suspended_at: null,
+		});
+		state.installations_by_user.set(LIVENESS_GITHUB_ID, [LIVENESS_INSTALLATION, pending_installation]);
+		state.org_roles.set("pending-org", new Map([[LIVENESS_GITHUB_ID, "admin"]]));
+		state.org_membership_states.set("pending-org", new Map([[LIVENESS_GITHUB_ID, "pending"]]));
+
+		const nonce = crypto.randomUUID();
+		const signed = await signed_state(LIVENESS_USER_ID, nonce);
+		const response = await callback({
+			state: signed,
+			code: LIVENESS_CODE,
+			installation_id: String(pending_installation),
+			cookie: liveness_cookie,
+			nonce,
+		});
+		const outcome = await outcome_of(response);
+		expect(outcome.query.get("github_error")).toBe("not_org_admin");
+	});
+
+	test("a rename is resolved by github_id — NOT unclaimed, claimed_login follows", async () => {
+		await make_check_due();
+		const state = getGithubAppState();
+		// the rename: the SAME github user id answers with a new login
+		const user_entry = state.users.find((candidate) => candidate.id === LIVENESS_GITHUB_ID);
+		if (user_entry) user_entry.login = "liveness-admin-renamed";
+
+		const report = await run_tick();
+		expect(report.claims_released).toEqual([]);
+
+		const row = await liveness_row();
+		expect(row?.user_id).toBe(LIVENESS_USER_ID);
+		expect(row?.claimed_login).toBe("liveness-admin-renamed");
+		expect(row?.membership_checked_at).not.toBe(CHECKED_AT_STALE);
+	});
+
+	test("a demoted admin is unclaimed on the next due check — mirrors detached, mapping cleared", async () => {
+		await seed_liveness_mirror();
+		await make_check_due();
+		const state = getGithubAppState();
+		state.org_roles.set(LIVENESS_ORG, new Map([[LIVENESS_GITHUB_ID, "member"]]));
+
+		const report = await run_tick();
+		expect(report.claims_released).toEqual([{ installation_id: LIVENESS_INSTALLATION, reason: "membership_lost" }]);
+
+		const row = await liveness_row();
+		expect(row?.user_id).toBeNull();
+		expect(row?.claimed_at).toBeNull();
+		await with_test_db(async (db) => {
+			const mirrors = await db.select().from(task_issue).where(eq(task_issue.task_id, "task_inbox_liveness"));
+			expect(mirrors[0]?.detached_at).not.toBeNull();
+			const sync_rows = await db.select().from(github_repo_sync).where(eq(github_repo_sync.repo_id, LIVENESS_REPO_ID));
+			expect(sync_rows[0]?.project_id).toBeNull();
+		});
+
+		// unclaim (not suspend): another admin can claim the installation
+		state.org_roles.set(LIVENESS_ORG, new Map([[LIVENESS_GITHUB_ID, "admin"]]));
+		// (the re-claim itself is proven by the earlier claim tests)
+	});
+	test("a transient error changes nothing and retries next tick", async () => {
+		// re-claim first: the previous test released the claim
+		const response = await liveness_callback();
+		const outcome = await outcome_of(response);
+		expect(outcome.query.get("github")).toBe("connected");
+		await make_check_due();
+
+		set_github_app_failure({ status: 500, message: "upstream exploded" });
+		try {
+			const report = await run_tick();
+			expect(report.claims_released).toEqual([]);
+		} finally {
+			set_github_app_failure(undefined);
+		}
+
+		const row = await liveness_row();
+		expect(row?.user_id).toBe(LIVENESS_USER_ID);
+		expect(row?.membership_checked_at).toBe(CHECKED_AT_STALE);
+	});
+
+	test("a revoke failure never fails the claim (L2)", async () => {
+		// the installation is claimed by the liveness user here — a re-claim by
+		// the SAME user is a no-op success that still exercises the revoke
+		reset_github_app_calls();
+		set_github_app_revoke_failure({ status: 500, message: "revocation service down" });
+		try {
+			const response = await liveness_callback();
+			const outcome = await outcome_of(response);
+			expect(outcome.query.get("github")).toBe("connected");
+			// the revoke was ATTEMPTED (and failed) — the claim survived
+			expect(github_app_call_count("user_token_revoke")).toBe(1);
+		} finally {
+			set_github_app_revoke_failure(undefined);
+		}
+		const row = await liveness_row();
+		expect(row?.user_id).toBe(LIVENESS_USER_ID);
+	});
+
+	test("a repo 404 marks the repo removed, detaches its mirrors, and sync refuses (M1)", async () => {
+		// its OWN fixture rows: a gone repo with an active mirror behind it
+		await with_test_db(async (db) => {
+			await db.insert(task).values({
+				id: "task_inbox_gone_repo",
+				owner_id: LIVENESS_USER_ID,
+				project_id: "project_inbox_liveness",
+				title: "Gone repo issue",
+				progress: "UNSTARTED",
+				visibility: "PRIVATE",
+				priority: "MEDIUM",
+				kind: "task",
+			});
+			await db.insert(task_issue).values({
+				task_id: "task_inbox_gone_repo",
+				installation_id: LIVENESS_INSTALLATION,
+				repo_id: LIVENESS_GONE_REPO_ID,
+				repo: LIVENESS_GONE_REPO,
+				number: 1,
+				url: `https://github.test.invalid/${LIVENESS_GONE_REPO}/issues/1`,
+				node_id: `I_${String(LIVENESS_GONE_REPO_ID)}_1`,
+				state: "open",
+				state_reason: null,
+				labels: [],
+				author_login: "octocat",
+				author_association: "NONE",
+				comments: 0,
+				gh_updated_at: "2026-01-01T00:00:00Z",
+				synced_at: new Date().toISOString(),
+			});
+			// the claim already seeded this sync row — force it due so the
+			// 404 switch fires on this tick
+			await db
+				.update(github_repo_sync)
+				.set({ last_reconciled_at: null })
+				.where(eq(github_repo_sync.repo_id, LIVENESS_GONE_REPO_ID));
+		});
+		set_github_app_issues_404(LIVENESS_GONE_REPO);
+		try {
+			const report = await run_tick();
+			expect(report.repos_removed).toBe(1);
+		} finally {
+			set_github_app_issues_404(undefined);
+		}
+
+		await with_test_db(async (db) => {
+			const sync_rows = await db
+				.select()
+				.from(github_repo_sync)
+				.where(eq(github_repo_sync.repo_id, LIVENESS_GONE_REPO_ID));
+			expect(sync_rows[0]?.removed_at).not.toBeNull();
+			const mirrors = await db.select().from(task_issue).where(eq(task_issue.task_id, "task_inbox_gone_repo"));
+			expect(mirrors[0]?.detached_at).not.toBeNull();
+		});
+
+		// the single-repo sync seam refuses a removed repo and never un-removes
+		const sync_result = await with_test_db((db) =>
+			reconcile_single_repo(db, github_app_provider, LIVENESS_GONE_REPO_ID, new Date()),
+		);
+		expect(sync_result.ok).toBe(false);
+		if (!sync_result.ok) expect(sync_result.error.kind).toBe("repo_removed");
+		await with_test_db(async (db) => {
+			const sync_rows = await db
+				.select()
+				.from(github_repo_sync)
+				.where(eq(github_repo_sync.repo_id, LIVENESS_GONE_REPO_ID));
+			expect(sync_rows[0]?.removed_at).not.toBeNull();
+		});
+	});
+});
+
+describe("unclaimed installation TTL (task 6.3, AD-23)", () => {
+	test("never-claimed installations past the 7-day TTL are purged; the cron calls it every tick", async () => {
+		const { purge_unclaimed } = await import("@devpad/core/services/github/installations");
+		const stale_id = LIVENESS_INSTALLATION + 10;
+		const fresh_id = LIVENESS_INSTALLATION + 11;
+		await with_test_db(async (db) => {
+			await db.insert(github_installation).values([
+				{
+					installation_id: stale_id,
+					user_id: null,
+					account_id: 700_301,
+					account_login: "stale-org",
+					account_type: "Organization",
+					repository_selection: "all",
+					permissions: { issues: "write" },
+					created_at: new Date(Date.now() - 8 * 24 * 3600 * 1000).toISOString(),
+				},
+				{
+					installation_id: fresh_id,
+					user_id: null,
+					account_id: 700_302,
+					account_login: "fresh-org",
+					account_type: "Organization",
+					repository_selection: "all",
+					permissions: { issues: "write" },
+				},
+			]);
+		});
+
+		const purged = await with_test_db((db) => purge_unclaimed(db, new Date()));
+		if (!purged.ok) throw purged.error;
+
+		await with_test_db(async (db) => {
+			const rows = await db.select().from(github_installation);
+			expect(rows.some((row) => row.installation_id === stale_id)).toBe(false);
+			expect(rows.some((row) => row.installation_id === fresh_id)).toBe(true);
+		});
 	});
 });
