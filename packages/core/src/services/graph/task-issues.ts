@@ -55,6 +55,10 @@ export function ownership_meta_of(row: TaskIssue, app_slug: string | null): Task
 			comments: row.comments,
 			author_login: row.author_login,
 			trusted_author: is_trusted_author(row.author_association, row.author_login, app_slug),
+			// AD-25 — a SERVER decision. Task 6.5 replaces this fail-closed
+			// placeholder with `resolve_autonomy(labels, user-channel tags)`
+			// (batched read); the schema's `.default("notify")` matches.
+			autonomy: "notify",
 			complete_on: row.complete_on,
 			detached: row.detached_at !== null,
 		},

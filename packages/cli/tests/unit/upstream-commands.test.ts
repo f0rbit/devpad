@@ -116,13 +116,8 @@ describe("build_upstream_request", () => {
 		expect(build_upstream_request(flags({ title: undefined }), "", null).ok).toBe(false);
 	});
 
-	test("--until and --autonomy are validated", () => {
+	test("--until is validated", () => {
 		expect(build_upstream_request(flags({ until: "someday" }), "", null).ok).toBe(false);
-		expect(build_upstream_request(flags({ autonomy: "yolo" }), "", null).ok).toBe(false);
-		const request = build_upstream_request(flags({ autonomy: "queue" }), "", null);
-		expect(request.ok).toBe(true);
-		if (!request.ok) return;
-		expect(request.value.autonomy).toBe("queue");
 	});
 
 	test("--needs-human + --instructions maps the human blocker", () => {

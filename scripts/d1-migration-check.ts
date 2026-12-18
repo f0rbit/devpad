@@ -1,9 +1,13 @@
 /**
- * Local-only D1 migration check for 0023 (external deploy mode).
+ * Local-only D1 migration check for 0023 (external deploy mode) and 0032
+ * (inbox hardening).
  *
  * Applies migrations through 0022 on a throwaway local D1, seeds pipeline rows,
  * applies 0023, then asserts rows/FKs/indexes survived the pipeline_run rebuild.
- * Never touches a remote database: every wrangler call passes --local.
+ * The later migrations (0024+) are applied one wave at a time; the 0032 wave
+ * seeds task_issue/tag/sync rows and asserts the partial mirror unique index,
+ * the new columns' defaults, and row preservation. Never touches a remote
+ * database: every wrangler call passes --local.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -243,6 +247,125 @@ const run = (): void => {
 
 	const final_fk = query("PRAGMA foreign_key_check");
 	check("PRAGMA foreign_key_check empty after writes", final_fk.length === 0, final_fk);
+
+	// ── 0032 (inbox hardening, AD-22/23/25/26) ────────────────────────────
+	const inbox_migration = files.find((name) => name.startsWith("0032_"));
+	if (inbox_migration === undefined) throw new Error("0032_*.sql not found");
+	const inbox_pre = files.filter((name) => name > trust_migration && name < inbox_migration);
+	console.log(`applying ${String(inbox_pre.length)} migrations through 0031`);
+	for (const file of inbox_pre) copyFileSync(join(source_dir, file), join(migrations_dir, file));
+	apply();
+
+	query(
+		[
+			// Mirror rows the OLD global unique index allows: one active row for
+			// (555, 1) plus a detached row for a different number. Both must
+			// survive 0032 unchanged.
+			"INSERT INTO task (id, owner_id, title) VALUES ('t1', 'u1', 'mirror a')",
+			"INSERT INTO task (id, owner_id, title) VALUES ('t2', 'u1', 'mirror b')",
+			"INSERT INTO task (id, owner_id, title) VALUES ('t3', 'u1', 'mirror c')",
+			"INSERT INTO github_installation (installation_id, account_id, account_login, account_type, repository_selection, permissions) VALUES (101, 1, 'acme', 'Organization', 'all', '{}')",
+			"INSERT INTO task_issue (task_id, installation_id, repo_id, repo, number, url, node_id, state, labels, synced_at) VALUES ('t1', 101, 555, 'acme/widgets', 1, 'https://github.com/acme/widgets/issues/1', 'nid1', 'open', '[]', '2026-01-01T00:00:00.000Z')",
+			"INSERT INTO task_issue (task_id, installation_id, repo_id, repo, number, url, node_id, state, labels, synced_at, detached_at) VALUES ('t2', 101, 555, 'acme/widgets', 2, 'https://github.com/acme/widgets/issues/2', 'nid2', 'open', '[]', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')",
+		].join("; "),
+	);
+
+	console.log(`applying ${inbox_migration}`);
+	copyFileSync(join(source_dir, inbox_migration), join(migrations_dir, inbox_migration));
+	apply();
+
+	const issue_columns = query("SELECT name FROM pragma_table_info('task_issue')").map((r) => r.name);
+	check("task_issue.filed_via exists after 0032", issue_columns.includes("filed_via"), issue_columns);
+	const tag_columns = query("SELECT name FROM pragma_table_info('task_tag')").map((r) => r.name);
+	check("task_tag.added_via exists after 0032", tag_columns.includes("added_via"), tag_columns);
+	const installation_columns = query("SELECT name FROM pragma_table_info('github_installation')").map((r) => r.name);
+	check(
+		"github_installation.claimed_login + membership_checked_at exist after 0032",
+		installation_columns.includes("claimed_login") && installation_columns.includes("membership_checked_at"),
+		installation_columns,
+	);
+	const sync_columns = query("SELECT name FROM pragma_table_info('github_repo_sync')").map((r) => r.name);
+	check(
+		"github_repo_sync private/mirror window/throttle columns exist after 0032",
+		sync_columns.includes("private") &&
+			sync_columns.includes("mirror_window_start") &&
+			sync_columns.includes("mirror_window_count") &&
+			sync_columns.includes("throttled_count"),
+		sync_columns,
+	);
+
+	const preserved = query(
+		"SELECT task_id, number, detached_at IS NULL AS active, filed_via IS NULL AS no_filed_via FROM task_issue WHERE repo_id = 555 ORDER BY number",
+	);
+	check(
+		"pre-0032 mirror rows preserved (filed_via NULL, detached_at intact)",
+		preserved.length === 2 &&
+			preserved.some((r) => r.task_id === "t1" && r.number === 1 && r.active === 1 && r.no_filed_via === 1) &&
+			preserved.some((r) => r.task_id === "t2" && r.number === 2 && r.active === 0),
+		preserved,
+	);
+
+	// AD-22 — detached history coexists with the live mirror for the same
+	// (repo_id, number); a second ACTIVE row is refused by the partial index.
+	query(
+		[
+			"INSERT INTO task_issue (task_id, installation_id, repo_id, repo, number, url, node_id, state, labels, synced_at, detached_at) VALUES ('t3', 101, 555, 'acme/widgets', 1, 'https://github.com/acme/widgets/issues/1', 'nid3', 'open', '[]', '2026-01-03T00:00:00.000Z', '2026-01-03T00:00:00.000Z')",
+		].join("; "),
+	);
+	const coexist = query("SELECT COUNT(*) AS n FROM task_issue WHERE repo_id = 555 AND number = 1")[0];
+	check("one active + one detached row for (555, 1) coexist", coexist.n === 2, coexist);
+	check(
+		"a second ACTIVE row for (555, 1) is rejected by the partial unique index",
+		rejects(
+			"INSERT INTO task_issue (task_id, installation_id, repo_id, repo, number, url, node_id, state, labels, synced_at) VALUES ('t4', 101, 555, 'acme/widgets', 1, 'https://github.com/acme/widgets/issues/1', 'nid4', 'open', '[]', '2026-01-04T00:00:00.000Z')",
+		),
+	);
+
+	const indexes = query("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'task_issue'");
+	const uniq = indexes.find((r) => r.name === "task_issue_active_repo_number_uniq");
+	check(
+		"task_issue_active_repo_number_uniq exists with the detached_at IS NULL partial predicate",
+		typeof uniq?.sql === "string" && /WHERE\s+detached_at\s+IS\s+NULL/i.test(uniq.sql),
+		indexes,
+	);
+	check(
+		"task_issue_repo_number_idx exists and the global task_issue_repo_number_uniq is gone",
+		indexes.some((r) => r.name === "task_issue_repo_number_idx") &&
+			!indexes.some((r) => r.name === "task_issue_repo_number_uniq"),
+		indexes,
+	);
+
+	query(
+		[
+			"INSERT INTO tag (id, owner_id, title) VALUES ('tag1', 'u1', 'inbox-auto')",
+			"INSERT INTO task_tag (task_id, tag_id) VALUES ('t1', 'tag1')",
+			"INSERT INTO github_repo_sync (repo_id, installation_id, repo) VALUES (555, 101, 'acme/widgets')",
+		].join("; "),
+	);
+	const tag_row = query("SELECT added_via FROM task_tag WHERE task_id = 't1'")[0];
+	check("task_tag.added_via defaults to 'api' (existing tags fail closed)", tag_row.added_via === "api", tag_row);
+	const sync_row = query(
+		"SELECT private IS NULL AS private_null, mirror_window_start IS NULL AS window_null, mirror_window_count, throttled_count FROM github_repo_sync WHERE repo_id = 555",
+	)[0];
+	check(
+		"github_repo_sync throttle counters default to 0 and private starts NULL (unknown)",
+		sync_row.private_null === 1 &&
+			sync_row.window_null === 1 &&
+			sync_row.mirror_window_count === 0 &&
+			sync_row.throttled_count === 0,
+		sync_row,
+	);
+	const installation_row = query(
+		"SELECT claimed_login IS NULL AS login_null, membership_checked_at IS NULL AS checked_null FROM github_installation WHERE installation_id = 101",
+	)[0];
+	check(
+		"github_installation claim-liveness columns start NULL",
+		installation_row.login_null === 1 && installation_row.checked_null === 1,
+		installation_row,
+	);
+
+	const inbox_fk = query("PRAGMA foreign_key_check");
+	check("PRAGMA foreign_key_check empty after the inbox seed", inbox_fk.length === 0, inbox_fk);
 };
 
 try {

@@ -23,6 +23,7 @@ const issue = (over: Partial<TaskIssueRead>): TaskIssueRead => ({
 	comments: 3,
 	author_login: null,
 	trusted_author: true,
+	autonomy: "notify",
 	complete_on: "closed",
 	detached: false,
 	...over,

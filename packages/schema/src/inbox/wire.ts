@@ -15,7 +15,7 @@
 
 import { z } from "zod";
 import { TASK_ISSUE_COMPLETE_ON } from "../database/schema.js";
-import { github_repo, issue_ref } from "../validation.js";
+import { FILE_UPSTREAM_AUTONOMY, github_repo, issue_ref } from "../validation.js";
 
 /* ─── Request ────────────────────────────────────────────────────── */
 
@@ -28,14 +28,14 @@ export const file_upstream_consumer = z.union([
 ]);
 export type FileUpstreamConsumer = z.infer<typeof file_upstream_consumer>;
 
-// AD-16 vocabulary — notify by default; queue/auto opt-in (the tag wins at
-// resolve time).
-export const FILE_UPSTREAM_AUTONOMY = ["notify", "queue", "auto"] as const;
-export type FileUpstreamAutonomy = (typeof FILE_UPSTREAM_AUTONOMY)[number];
+// AD-16's autonomy vocabulary moved to `validation.ts` (it now also backs
+// `task_issue_read.autonomy`, AD-25); re-exported so `schema/inbox`'s
+// surface is unchanged.
+export { FILE_UPSTREAM_AUTONOMY, type FileUpstreamAutonomy } from "../validation.js";
 
 export const file_upstream_needs_human = z.object({
-	title: z.string().min(1),
-	instructions: z.string(),
+	title: z.string().min(1).max(256),
+	instructions: z.string().max(10000),
 });
 export type FileUpstreamNeedsHuman = z.infer<typeof file_upstream_needs_human>;
 
@@ -47,11 +47,12 @@ export type FileUpstreamAttachTo = z.infer<typeof file_upstream_attach_to>;
 
 export const file_upstream_request = z.object({
 	target_repo: github_repo,
-	title: z.string().min(1),
-	body: z.string(),
+	// L11 — bounded inputs: a GitHub issue title caps at 256 and a body at
+	// 65536; 60000 leaves the footer budget (M4) inside GitHub's limit.
+	title: z.string().min(1).max(256),
+	body: z.string().max(60000),
 	consumer: file_upstream_consumer,
 	complete_on: z.enum(TASK_ISSUE_COMPLETE_ON).default("closed"),
-	autonomy: z.enum(FILE_UPSTREAM_AUTONOMY).optional(),
 	needs_human: file_upstream_needs_human.optional(),
 	attach_to: file_upstream_attach_to.optional(),
 	force_new: z.boolean().optional(),

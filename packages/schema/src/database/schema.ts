@@ -506,6 +506,10 @@ export const github_installation = sqliteTable(
 		// Nullable: an installation is unclaimed until a devpad user verifies
 		// ownership — `claimed_at` records when that happened.
 		user_id: text("user_id").references(() => user.id),
+		// The claimant's GitHub login at claim time (AD-23). A later login
+		// rename never rewrites it; liveness checks resolve the claimant by
+		// numeric `account_id`-style ids, never by this string.
+		claimed_login: text("claimed_login"),
 		account_id: integer("account_id").notNull(),
 		account_login: text("account_login").notNull(),
 		account_type: text("account_type", { enum: GITHUB_ACCOUNT_TYPES }).notNull(),
@@ -513,6 +517,10 @@ export const github_installation = sqliteTable(
 		permissions: text("permissions", { mode: "json" }).$type<InstallationPermissions>().notNull(),
 		suspended_at: text("suspended_at"),
 		claimed_at: text("claimed_at"),
+		// AD-23 — last org-admin/membership re-check (24h cadence from the
+		// reconcile tick). NULL on user-account installations (nothing to
+		// re-check) and on never-re-checked org claims.
+		membership_checked_at: text("membership_checked_at"),
 		deleted_at: text("deleted_at"),
 		rate_remaining: integer("rate_remaining"),
 		rate_limit: integer("rate_limit"),
@@ -557,6 +565,11 @@ export const task_issue = sqliteTable(
 		labels: text("labels", { mode: "json" }).$type<IssueLabels>().notNull(),
 		author_login: text("author_login"),
 		author_association: text("author_association"),
+		// AD-25 — the devpad channel that FILED this issue (`file_upstream`).
+		// Nullable: null means devpad did not file it (backfill/webhook rows).
+		// Existing rows stay null, so earlier bot-filed issues become
+		// untrusted — fail closed.
+		filed_via: text("filed_via", { enum: ["user", "api"] }),
 		comments: integer("comments").notNull().default(0),
 		gh_updated_at: text("gh_updated_at"),
 		// Nullable: an App uninstall or repo removal DETACHES the mirror —
@@ -569,7 +582,17 @@ export const task_issue = sqliteTable(
 		closed_at: text("closed_at"),
 		synced_at: text("synced_at").notNull(),
 	},
-	(table) => [uniqueIndex("task_issue_repo_number_uniq").on(table.repo_id, table.number)],
+	// AD-22 — mirror identity is "the ACTIVE row for (repo_id, number)". The
+	// partial unique index lets detached history coexist with a live mirror
+	// (supersede/re-attach never loses the old row); the plain index serves
+	// detached lookups. Writes resolve unique-index races by re-reading the
+	// winner, never by retrying.
+	(table) => [
+		uniqueIndex("task_issue_active_repo_number_uniq")
+			.on(table.repo_id, table.number)
+			.where(sql`detached_at IS NULL`),
+		index("task_issue_repo_number_idx").on(table.repo_id, table.number),
+	],
 );
 
 // AD-7 — per-repo reconcile cursor for the hourly ETag sweep. One row per
@@ -595,6 +618,16 @@ export const github_repo_sync = sqliteTable(
 		last_reconciled_at: text("last_reconciled_at"),
 		removed_at: text("removed_at"),
 		open_count: integer("open_count"),
+		// AD-22 — nullable: unknown until an installation repo payload (or
+		// `bind_repo_sync`) reports `repository.private`.
+		private: integer("private", { mode: "boolean" }),
+		// AD-26 — per-repo rolling-hour mirror-create budget. `mirror_window_
+		// start` is the window's open timestamp; the guarded consume UPDATE
+		// rolls it when it is older than 1h. `throttled_count` records the
+		// issues beyond the cap — counted, never lost.
+		mirror_window_start: text("mirror_window_start"),
+		mirror_window_count: integer("mirror_window_count").notNull().default(0),
+		throttled_count: integer("throttled_count").notNull().default(0),
 		created_at: text("created_at").notNull().default(sql`(CURRENT_TIMESTAMP)`),
 	},
 	(table) => [index("github_repo_sync_reconcile_idx").on(table.installation_id, table.last_reconciled_at)],
@@ -794,6 +827,11 @@ export const task_tag = sqliteTable(
 		tag_id: text("tag_id")
 			.notNull()
 			.references(() => tag.id),
+		// AD-25 — the channel that ADDED the tag; an untouched tag keeps its
+		// provenance across later saves, so a user save never blesses an
+		// API-added `inbox:auto`. Every write sets it explicitly; the default
+		// exists only so pre-0032 rows fail closed.
+		added_via: text("added_via", { enum: ["user", "api"] }).notNull().default("api"),
 		...timestamps(),
 	},
 	table => [primaryKey({ columns: [table.task_id, table.tag_id] })]

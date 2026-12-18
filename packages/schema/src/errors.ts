@@ -48,6 +48,19 @@ export type GithubOwnedError = BaseError & { kind: "github_owned"; fields: strin
 // else's installation) is rejected with this, carrying the App's
 // `install_url` so the caller can connect first. The CLI exits 3 on it.
 export type RepoNotInstalledError = BaseError & { kind: "repo_not_installed"; repo: string; install_url: string };
+// devpad-inbox (task 6.2, AD-22) — an installation-token write targeted a
+// project whose `owner_id` is not the installation's claimant. INTERNAL
+// only: it never appears on the wire — a route that sees it answers 404
+// (a tenant mismatch is indistinguishable from "not found").
+export type TenantMismatchError = BaseError & { kind: "tenant_mismatch" };
+// devpad-inbox (task 6.2/6.3) — the mapped repo is no longer part of the
+// installation (`removed_at` set, or a transfer moved it away). Route maps
+// to HTTP 409.
+export type RepoRemovedError = BaseError & { kind: "repo_removed" };
+// devpad-inbox (task 6.4, AD-24) — a destructive installation action
+// arrived on an API key. Route maps to HTTP 403, reusing the claim flow's
+// `session_required` wire code.
+export type SessionRequiredError = BaseError & { kind: "session_required" };
 
 export type ServiceError =
 	| NotFoundError
@@ -70,7 +83,10 @@ export type ServiceError =
 	| GithubError
 	| ApprovalChannelError
 	| GithubOwnedError
-	| RepoNotInstalledError;
+	| RepoNotInstalledError
+	| TenantMismatchError
+	| RepoRemovedError
+	| SessionRequiredError;
 
 export type ProviderError = RateLimitedError | AuthExpiredError | NetworkError | ApiError | ParseError;
 export type CronError = StoreError | NetworkError | AuthExpiredError | EncryptionError;
@@ -140,6 +156,9 @@ export const isValidationFieldError = (e: unknown): e is ValidationFieldError =>
 export const isApprovalChannelError = (e: unknown): e is ApprovalChannelError => hasKind(e, "approval_channel");
 export const isGithubOwnedError = (e: unknown): e is GithubOwnedError => hasKind(e, "github_owned");
 export const isRepoNotInstalledError = (e: unknown): e is RepoNotInstalledError => hasKind(e, "repo_not_installed");
+export const isTenantMismatchError = (e: unknown): e is TenantMismatchError => hasKind(e, "tenant_mismatch");
+export const isRepoRemovedError = (e: unknown): e is RepoRemovedError => hasKind(e, "repo_removed");
+export const isSessionRequiredError = (e: unknown): e is SessionRequiredError => hasKind(e, "session_required");
 export const isServiceError = (e: unknown): e is ServiceError =>
 	isNotFoundError(e) ||
 	isForbiddenError(e) ||
@@ -161,7 +180,10 @@ export const isServiceError = (e: unknown): e is ServiceError =>
 	isGithubError(e) ||
 	isApprovalChannelError(e) ||
 	isGithubOwnedError(e) ||
-	isRepoNotInstalledError(e);
+	isRepoNotInstalledError(e) ||
+	isTenantMismatchError(e) ||
+	isRepoRemovedError(e) ||
+	isSessionRequiredError(e);
 export const isRetryableError = (e: unknown): boolean => isRateLimitedError(e) || isNetworkError(e);
 
 export const notFound = (resource: string, id?: string, ctx?: Record<string, unknown>): Result<never, NotFoundError> =>
@@ -283,6 +305,24 @@ export const repoNotInstalled = (
 		},
 		ctx,
 	);
+export const tenantMismatch = (message?: string, ctx?: Record<string, unknown>): Result<never, TenantMismatchError> =>
+	logAndReturn(
+		{
+			kind: "tenant_mismatch",
+			message: message ?? "The project does not belong to the installation's claimant — treating it as unmapped",
+		},
+		ctx,
+	);
+export const repoRemoved = (message?: string, ctx?: Record<string, unknown>): Result<never, RepoRemovedError> =>
+	logAndReturn({ kind: "repo_removed", message: message ?? "The repo is no longer part of the installation" }, ctx);
+export const sessionRequired = (message?: string, ctx?: Record<string, unknown>): Result<never, SessionRequiredError> =>
+	logAndReturn(
+		{
+			kind: "session_required",
+			message: message ?? "This action needs the user channel — destructive tenant operations are human-only",
+		},
+		ctx,
+	);
 
 export const errors = {
 	notFound,
@@ -306,6 +346,9 @@ export const errors = {
 	approvalChannel,
 	githubOwned,
 	repoNotInstalled,
+	tenantMismatch,
+	repoRemoved,
+	sessionRequired,
 	is: {
 		notFound: isNotFoundError,
 		forbidden: isForbiddenError,
@@ -328,6 +371,9 @@ export const errors = {
 		approvalChannel: isApprovalChannelError,
 		githubOwned: isGithubOwnedError,
 		repoNotInstalled: isRepoNotInstalledError,
+		tenantMismatch: isTenantMismatchError,
+		repoRemoved: isRepoRemovedError,
+		sessionRequired: isSessionRequiredError,
 		serviceError: isServiceError,
 		retryable: isRetryableError,
 	},

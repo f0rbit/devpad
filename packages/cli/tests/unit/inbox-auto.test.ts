@@ -84,6 +84,7 @@ const issue_read = (overrides: Partial<TaskIssueRead> = {}): TaskIssueRead => ({
 	comments: 0,
 	author_login: "devpad[bot]",
 	trusted_author: true,
+	autonomy: "notify",
 	complete_on: "closed",
 	detached: false,
 	...overrides,

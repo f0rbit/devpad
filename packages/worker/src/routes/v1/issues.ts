@@ -91,6 +91,17 @@ const file_upstream_error_response = (c: HonoContext, error: FileUpstreamError):
 			return c.json({ error: "approval_channel", task_id: error.task_id }, 403);
 		case "forbidden":
 			return c.json({ error: "forbidden" }, 403);
+		// AD-22 — a tenant mismatch must be indistinguishable from "not found".
+		case "tenant_mismatch":
+			return c.json(null, 404);
+		// AD-24 — destructive/human-only operations off an API key; the claim
+		// flow's `session_required` wire code, reused.
+		case "session_required":
+			return c.json({ error: "session_required" }, 403);
+		// Task 6.2/6.3 — the mapped repo left the installation (removed or
+		// transferred away); 6.4's route-level map owns the final shape.
+		case "repo_removed":
+			return c.json({ error: "repo_removed" }, 409);
 		case "api_error":
 		case "auth_expired":
 		case "network_error":

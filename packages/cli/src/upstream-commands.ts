@@ -13,9 +13,7 @@
 import type { ApiClient, ApiResult } from "@devpad/api";
 import { err, ok, try_catch, try_catch_async, type Result } from "@f0rbit/corpus";
 import {
-	FILE_UPSTREAM_AUTONOMY,
 	file_upstream_error_wire,
-	type FileUpstreamAutonomy,
 	type FileUpstreamDuplicateCandidate,
 	type FileUpstreamRequestInput,
 	type FileUpstreamResponse,
@@ -38,7 +36,6 @@ export type UpstreamFileFlags = {
 	instructions?: string;
 	attach?: string;
 	forceNew?: boolean;
-	autonomy?: string;
 	json?: boolean;
 };
 
@@ -91,10 +88,6 @@ export const build_upstream_request = (
 	if (flags.until !== undefined && complete_on === undefined)
 		return err(`--until must be closed or released, got "${flags.until}"`);
 
-	const autonomy: FileUpstreamAutonomy | undefined = FILE_UPSTREAM_AUTONOMY.find((value) => value === flags.autonomy);
-	if (flags.autonomy !== undefined && autonomy === undefined)
-		return err(`--autonomy must be one of ${FILE_UPSTREAM_AUTONOMY.join("|")}, got "${flags.autonomy}"`);
-
 	if (flags.needsHuman === undefined && flags.instructions !== undefined)
 		return err("--instructions needs --needs-human <title>");
 	const needs_human =
@@ -117,7 +110,6 @@ export const build_upstream_request = (
 		body,
 		consumer: consumer.value,
 		...(complete_on !== undefined ? { complete_on } : {}),
-		...(autonomy !== undefined ? { autonomy } : {}),
 		...(needs_human !== undefined ? { needs_human } : {}),
 		...(attach_to !== undefined ? { attach_to } : {}),
 		...(flags.forceNew === true ? { force_new: true } : {}),
@@ -275,7 +267,6 @@ export function register_upstream_commands(program: Command, get_client: ClientF
 		.option("--instructions <text>", "Instructions for the human blocker (needs --needs-human)")
 		.option("--attach <owner/name#N>", "Attach to an existing upstream issue instead of filing")
 		.option("--force-new", "File even when duplicates are found")
-		.option("--autonomy <mode>", "Upstream autonomy: notify (default) | queue | auto")
 		.option("--json", "Print the response as JSON (only JSON on stdout)")
 		.action(async (flags: UpstreamFileFlags) => {
 			const body = await body_for(flags);

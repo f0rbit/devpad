@@ -33,6 +33,7 @@ const MIRROR_ISSUE: TaskIssueRead = {
 	author_login: "octo-author",
 	trusted_author: false,
 	complete_on: "closed",
+	autonomy: "notify",
 	detached: false,
 };
 
@@ -47,6 +48,7 @@ const DETACHED_ISSUE: TaskIssueRead = {
 	author_login: null,
 	trusted_author: false,
 	complete_on: "released",
+	autonomy: "notify",
 	detached: true,
 };
 
