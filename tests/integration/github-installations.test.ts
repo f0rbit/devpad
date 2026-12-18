@@ -196,6 +196,21 @@ const session_cookie_for = async (user_id: string): Promise<string> =>
 		return `auth_session=${session_id}`;
 	});
 
+/** AD-24 (task 6.4): disconnect is session-only, so tests drive it with the browser cookie. */
+const disconnect_via_session = async (
+	installation_id: number,
+	cookie: string,
+): Promise<{ status: number; body: unknown }> => {
+	const response = await fetch(`${TEST_BASE_URL}/github/installations/${String(installation_id)}`, {
+		method: "DELETE",
+		headers: { cookie },
+	});
+	const text = await response.text();
+	if (text === "") return { status: response.status, body: null };
+	const parsed: unknown = JSON.parse(text);
+	return { status: response.status, body: parsed };
+};
+
 // ─── request helpers ─────────────────────────────────────────────
 
 let session_a_cookie = "";
@@ -583,12 +598,18 @@ describe("devpad-inbox GitHub App management API (AD-19)", () => {
 			});
 		});
 
-		const result = await t.client.github.installations.disconnect(INSTALLATION_USER);
-		expect(result.ok).toBe(true);
-		const body = result.ok ? result.value : null;
-		expect(body?.unclaimed).toBe(true);
-		expect(body?.detached).toBe(1);
-		expect(body?.uninstall_url).toBe(`https://github.com/settings/installations/${String(INSTALLATION_USER)}`);
+		// AD-24 (task 6.4): disconnect is session-only — a browser cookie, not
+		// the Bearer-key ApiClient.
+		const disconnect_response = await disconnect_via_session(INSTALLATION_USER, session_a_cookie);
+		expect(disconnect_response.status).toBe(200);
+		const body = disconnect_response.body as {
+			unclaimed?: boolean;
+			detached?: number;
+			uninstall_url?: string;
+		};
+		expect(body.unclaimed).toBe(true);
+		expect(body.detached).toBe(1);
+		expect(body.uninstall_url).toBe(`https://github.com/settings/installations/${String(INSTALLATION_USER)}`);
 
 		await with_test_db(async (db) => {
 			const rows = await db
@@ -606,9 +627,10 @@ describe("devpad-inbox GitHub App management API (AD-19)", () => {
 		const a_ids = a_result.ok ? a_result.value.map((row) => row.installation_id) : [];
 		expect(a_ids).not.toContain(INSTALLATION_USER);
 
-		// Disconnecting someone else's installation is a 404.
-		const foreign = await user_b_client?.github.installations.disconnect(INSTALLATION_ADMIN_ORG);
-		expect(foreign && !foreign.ok ? foreign.error.status_code : null).toBe(404);
+		// Disconnecting someone else's installation is a 404 (session auth,
+		// ownership check inside the handler).
+		const foreign = await disconnect_via_session(INSTALLATION_ADMIN_ORG, session_b_cookie);
+		expect(foreign.status).toBe(404);
 	});
 });
 

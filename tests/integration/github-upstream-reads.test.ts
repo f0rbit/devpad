@@ -8,9 +8,10 @@ import { eq } from "drizzle-orm";
 import { edge_summary_for } from "../../packages/core/src/services/graph/edge-summary.js";
 import { project_graph } from "../../packages/core/src/services/graph/project-graph.js";
 import { setupIntegration } from "../shared/base-integration-test";
+import { createUserSessionCookie } from "../shared/test-utils";
 import { with_test_db } from "../shared/test-db";
 import { TestDataFactory } from "./factories";
-import { TEST_USER_ID } from "./setup";
+import { TEST_BASE_URL, TEST_USER_ID } from "./setup";
 
 /**
  * devpad inbox task 1.8 — the two read gaps phase 5's demo answers need:
@@ -310,24 +311,34 @@ describe("installation manage_url + uninstall_url (devpad-inbox task 1.8, G3)", 
 	});
 
 	test("disconnect answers uninstall_url per account type", async () => {
+		// AD-24 (task 6.4): disconnect needs a live browser session — drive it
+		// with the session cookie, not the Bearer-key ApiClient.
+		const session_cookie = await createUserSessionCookie();
+		const disconnect = async (installation_id: number): Promise<{ status: number; body: unknown }> => {
+			const response = await fetch(`${TEST_BASE_URL}/github/installations/${String(installation_id)}`, {
+				method: "DELETE",
+				headers: { cookie: session_cookie },
+			});
+			const text = await response.text();
+			if (text === "") return { status: response.status, body: null };
+			const parsed: unknown = JSON.parse(text);
+			return { status: response.status, body: parsed };
+		};
+
 		const user_installation = await with_test_db((db) => seed_claimed_installation(db, "User", "octo-person"));
 		const org_installation = await with_test_db((db) => seed_claimed_installation(db, "Organization", "acme-org"));
 
-		const user_disconnect = await t.client.github.installations.disconnect(user_installation);
-		expect(user_disconnect.ok).toBe(true);
-		if (user_disconnect.ok) {
-			expect(user_disconnect.value.uninstall_url).toBe(
-				`https://github.com/settings/installations/${String(user_installation)}`,
-			);
-		}
+		const user_disconnect = await disconnect(user_installation);
+		expect(user_disconnect.status).toBe(200);
+		const user_body = user_disconnect.body as { uninstall_url?: string };
+		expect(user_body.uninstall_url).toBe(`https://github.com/settings/installations/${String(user_installation)}`);
 
-		const org_disconnect = await t.client.github.installations.disconnect(org_installation);
-		expect(org_disconnect.ok).toBe(true);
-		if (org_disconnect.ok) {
-			expect(org_disconnect.value.uninstall_url).toBe(
-				`https://github.com/organizations/acme-org/settings/installations/${String(org_installation)}`,
-			);
-		}
+		const org_disconnect = await disconnect(org_installation);
+		expect(org_disconnect.status).toBe(200);
+		const org_body = org_disconnect.body as { uninstall_url?: string };
+		expect(org_body.uninstall_url).toBe(
+			`https://github.com/organizations/acme-org/settings/installations/${String(org_installation)}`,
+		);
 	});
 });
 
