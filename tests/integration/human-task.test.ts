@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import type { Project } from "@devpad/schema";
-import { api_keys } from "@devpad/schema/database/schema";
+import { api_keys, task } from "@devpad/schema/database/schema";
 import { edge_summary_for } from "../../packages/core/src/services/graph/edge-summary.js";
 import { setupIntegration } from "../shared/base-integration-test";
 import { with_test_db } from "../shared/test-db";
@@ -184,5 +185,117 @@ describe("human-only completion + human_task review items (devpad-inbox task 2.3
 		const { id, rev } = await create_task({ title: "plain: unaffected" });
 		const api_done = await done_task(bearer_auth(api_key), id, rev);
 		expect(api_done.status).toBe(200);
+	});
+});
+
+/**
+ * H1 hotfix — an api-channel request could rewrite `kind` (client-settable
+ * on upsert_todo) and complete in ONE call: upsertTask wrote the new kind
+ * before delegating the fresh-complete to SqlCompletionEngine, whose
+ * human-only guard reads the row's post-write kind. The pre-write guards in
+ * upsertTask/apply update close that; these tests pin every listed path.
+ */
+const row_of = async (task_id: string) =>
+	with_test_db(async (db) => {
+		const rows = await db.select().from(task).where(eq(task.id, task_id));
+		expect(rows.length).toBe(1);
+		return rows[0];
+	});
+
+describe("H1 hotfix — kind changes crossing a human-only kind are user-channel-only", () => {
+	let api_key: string;
+	let user_cookie: string;
+
+	beforeAll(async () => {
+		api_key = await mint_api_key();
+		user_cookie = await createUserSessionCookie();
+	});
+
+	const patch_task = async (auth: Auth, body: Record<string, unknown>): Promise<DoneResponse> => {
+		const res = await fetch(`${TEST_BASE_URL}/tasks`, {
+			method: "PATCH",
+			headers: { "content-type": "application/json", ...auth },
+			body: JSON.stringify({ owner_id: TEST_USER_ID, ...body }),
+		});
+		return { status: res.status, json: await json_of(res) };
+	};
+
+	const apply_ops = async (auth: Auth, ops: unknown[]): Promise<DoneResponse> => {
+		const res = await fetch(`${TEST_BASE_URL}/tasks/apply`, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...auth },
+			body: JSON.stringify({ idempotency_key: `h1_${crypto.randomUUID()}`, ops }),
+		});
+		return { status: res.status, json: await json_of(res) };
+	};
+
+	const unchanged = async (task_id: string, kind: string) => {
+		const row = await row_of(task_id);
+		expect(row.kind).toBe(kind);
+		expect(row.progress).toBe("UNSTARTED");
+	};
+
+	test("api PATCH kind:task + COMPLETED on an approval task is 403 and changes nothing", async () => {
+		const { id } = await create_task({ title: "approval: ship", kind: "approval" });
+		const res = await patch_task(bearer_auth(api_key), { id, kind: "task", progress: "COMPLETED" });
+		expect(res.status).toBe(403);
+		expect(res.json.task_id).toBe(id);
+		expect(String(res.json.error)).toContain("human-only kind");
+		await unchanged(id, "approval");
+	});
+
+	test("api PATCH kind:task + COMPLETED on a human task is 403 and changes nothing", async () => {
+		const { id } = await create_task({ title: "human: ship", kind: "human" });
+		const res = await patch_task(bearer_auth(api_key), { id, kind: "task", progress: "COMPLETED" });
+		expect(res.status).toBe(403);
+		expect(res.json.task_id).toBe(id);
+		await unchanged(id, "human");
+	});
+
+	test("apply update-kind then complete in one batch is rejected and rolls the whole batch back", async () => {
+		const { id, rev } = await create_task({ title: "human: apply bypass", kind: "human" });
+		const res = await apply_ops(bearer_auth(api_key), [
+			{ op: "update", id, base_rev: rev, data: { kind: "task" } },
+			{ op: "complete", id, base_rev: rev },
+		]);
+		expect(res.status).toBe(403);
+		expect(String(res.json.error)).toContain("human-only kind");
+		await unchanged(id, "human");
+	});
+
+	test("apply update-kind alone is rejected loudly (not silently ignored)", async () => {
+		const { id, rev } = await create_task({ title: "human: apply kind", kind: "human" });
+		const res = await apply_ops(bearer_auth(api_key), [{ op: "update", id, base_rev: rev, data: { kind: "task" } }]);
+		expect(res.status).toBe(403);
+		await unchanged(id, "human");
+	});
+
+	test("api PATCH kind:task alone (no completion) is 403, and a follow-up api /done stays 403", async () => {
+		const { id, rev } = await create_task({ title: "human: two-step", kind: "human" });
+		const patch = await patch_task(bearer_auth(api_key), { id, kind: "task" });
+		expect(patch.status).toBe(403);
+		await unchanged(id, "human");
+
+		const done = await done_task(bearer_auth(api_key), id, rev);
+		expect(done.status).toBe(403);
+		expect(done.json.task_id).toBe(id);
+		await unchanged(id, "human");
+	});
+
+	test("the same kind change succeeds on the user channel", async () => {
+		const { id } = await create_task({ title: "human: user rewrites", kind: "human" });
+		const patch = await patch_task(cookie_auth(user_cookie), { id, kind: "task" });
+		expect(patch.status).toBe(200);
+		const row = await row_of(id);
+		expect(row.kind).toBe("task");
+	});
+
+	test("an api-channel update that does not touch kind is unaffected", async () => {
+		const { id } = await create_task({ title: "plain: retitled" });
+		const patch = await patch_task(bearer_auth(api_key), { id, title: "plain: retitled again" });
+		expect(patch.status).toBe(200);
+		const row = await row_of(id);
+		expect(row.kind).toBe("task");
+		expect(row.title).toBe("plain: retitled again");
 	});
 });

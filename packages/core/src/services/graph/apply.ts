@@ -12,6 +12,7 @@ import { add_link, claim, type GraphError, get_task_row, remove_link, set_parent
 import { type EmitEventInput, write_with_event } from "./outbox.js";
 import { GITHUB_OWNED_TASK_FIELDS, HUMAN_ONLY_KINDS } from "@devpad/schema";
 import { check_owned_fields } from "./ownership.js";
+import { check_human_kind_change } from "./human-kind.js";
 import { refresh_rollup_chain } from "./rollup.js";
 
 export type ApplyOpResult = ApplyLogResponse["results"][number];
@@ -126,6 +127,14 @@ async function update_task_row(
 		"api",
 	);
 	if (!owned_check.ok) return owned_check;
+
+	// H1 hotfix — apply runs on the api channel only, and a kind change into
+	// or out of HUMAN_ONLY_KINDS is user-channel-only. This op's UPDATE
+	// statement doesn't write `kind` (it is silently ignored), but a
+	// supplied change must fail loudly rather than no-op — the caller may
+	// believe the row is now a plain task.
+	const kind_change = check_human_kind_change(id, current.kind, data.kind, "api");
+	if (!kind_change.ok) return kind_change;
 
 	const attempt = await write_with_event(
 		db,
