@@ -465,7 +465,7 @@ const mark_repo_removed = async (
 	row: GithubRepoSync,
 ): Promise<Result<{ detached: number }, ServiceError>> => {
 	await db.update(github_repo_sync).set({ removed_at: now_iso() }).where(eq(github_repo_sync.repo_id, row.repo_id));
-	return detach_mirrors(db, { repo_id: row.repo_id });
+	return detach_mirrors(db, { installation_id: row.installation_id, repo_id: row.repo_id });
 };
 
 const sweep_repo = async (

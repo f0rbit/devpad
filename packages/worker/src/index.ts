@@ -493,7 +493,7 @@ async function runGithubReconcile(db: Database, env: Bindings): Promise<void> {
 		console.log(`[worker] github purge removed ${String(purge.value.purged)} unclaimed installation(s)`);
 	}
 
-	const result = await reconcile_tick(db, provider, new Date(), sink);
+	const result = await reconcile_tick(db, provider, new Date(), sink, github_app.mirror_create_cap_per_repo_hour);
 	if (!result.ok) {
 		console.error("[worker] github reconcile tick failed:", result.error);
 		return;

@@ -75,7 +75,7 @@ export const backfill_repo = async (
 					.update(github_repo_sync)
 					.set({ removed_at: now_iso() })
 					.where(eq(github_repo_sync.repo_id, row.repo_id));
-				const detached = await detach_mirrors(db, { repo_id: row.repo_id });
+				const detached = await detach_mirrors(db, { installation_id: row.installation_id, repo_id: row.repo_id });
 				if (!detached.ok) return detached;
 				return ok({
 					kind: "removed",

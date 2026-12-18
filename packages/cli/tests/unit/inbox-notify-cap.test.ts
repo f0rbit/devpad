@@ -17,7 +17,7 @@ const now_iso = new Date(NOW).toISOString();
 const HOUR_AGO = new Date(NOW - NOTIFY_HOUR_MS - 1).toISOString();
 const HALF_HOUR_AGO = new Date(NOW - NOTIFY_HOUR_MS / 2).toISOString();
 
-const issue_item = (number: number): InboxItem => ({
+const issue_item = (number: number): Extract<InboxItem, { kind: "issue_opened" }> => ({
 	...unblocked_item(),
 	kind: "issue_opened",
 	key: `issue_opened:task_${String(number)}`,
