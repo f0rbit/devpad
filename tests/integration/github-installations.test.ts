@@ -866,7 +866,9 @@ describe("devpad-inbox claim liveness (task 6.3, AD-23)", () => {
 		state.org_roles.set(LIVENESS_ORG, new Map([[LIVENESS_GITHUB_ID, "member"]]));
 
 		const report = await run_tick();
-		expect(ours(report.claims_released)).toEqual([{ installation_id: LIVENESS_INSTALLATION, reason: "membership_lost" }]);
+		expect(ours(report.claims_released)).toEqual([
+			{ installation_id: LIVENESS_INSTALLATION, reason: "membership_lost" },
+		]);
 
 		const row = await liveness_row();
 		expect(row?.user_id).toBeNull();
