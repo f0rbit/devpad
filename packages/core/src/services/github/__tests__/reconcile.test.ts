@@ -759,7 +759,7 @@ describe("claim liveness — org-admin membership re-check (task 6.3, AD-23)", (
 		const claim = await seed_org_claim(db, provider, { org: "acme", login: "admin-a", role: "member" });
 
 		// an attached mirror behind a mapped sync row the release must clear
-		const { project } = await seed_project(db, claim.user_id);
+		const project = await seed_project(db, claim.user_id);
 		const task_row = await seed_task(db, claim.user_id, { project_id: project.id });
 		await db.insert(task_issue).values({
 			task_id: task_row.id,
@@ -885,11 +885,13 @@ describe("reconcile tenancy (task 6.3, H3/M1)", () => {
 		const db = create_test_db();
 		const provider = fresh_provider();
 		const claim = await seed_org_claim(db, provider, { org: "acme", login: "admin-a" });
+		const other_user = await seed_user(db, { id: "user_foreign_owner" });
+		const foreign = await seed_project(db, other_user.id);
 		await db.insert(github_repo_sync).values({
 			repo_id: 7801,
 			installation_id: claim.installation_id,
 			repo: "acme/widgets",
-			project_id: "project_foreign",
+			project_id: foreign.id,
 		});
 
 		const run = await reconcile_tick(db, provider, new Date(NOW));
@@ -897,7 +899,7 @@ describe("reconcile tenancy (task 6.3, H3/M1)", () => {
 		// the foreign mapping stays on the row (unmapped, not rewritten) and
 		// no mirror write ever landed in it
 		const sync_rows = await db.select().from(github_repo_sync).where(eq(github_repo_sync.repo_id, 7801));
-		expect(sync_rows[0]?.project_id).toBe("project_foreign");
+		expect(sync_rows[0]?.project_id).toBe(foreign.id);
 	});
 
 	test("a repo 404 marks the repo removed and detaches its mirrors", async () => {
