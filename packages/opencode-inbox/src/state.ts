@@ -15,6 +15,7 @@
 
 import { err, ok, type Result } from "@f0rbit/corpus";
 import {
+	fence_untrusted,
 	inbox_machine_config,
 	inbox_state_file,
 	type InboxItem,
@@ -23,6 +24,9 @@ import {
 	type InboxStateFile,
 } from "@devpad/schema/inbox";
 import type { DirEnv } from "./paths";
+
+/** Re-exported so plugin callers (and tests) keep one fence implementation. */
+export { fence_untrusted } from "@devpad/schema/inbox";
 
 /* ─── parsing ─────────────────────────────────────────────────────── */
 
@@ -174,20 +178,11 @@ export const message_id_for = (key: string): string => {
 /* ─── prompt building ─────────────────────────────────────────────── */
 
 /**
- * Fenced quote for untrusted text. Four backticks outrank the three
- * backticks that could appear in the quote itself; a run of four or more
- * backticks inside is broken up so the fence cannot be closed early.
- */
-export const fence_untrusted = (text: string): string => {
-	const safe = text.replace(/`{4,}/g, (run) => `${run.slice(0, 3)} ${run.slice(3)}`);
-	return "````\n" + safe + "\n````";
-};
-
-/**
  * The prompt delivered on accept. It carries the issue context from the
  * state file (repo#N, url, kind, the task it unblocks) and tells the agent
  * to fetch the issue body itself — untrusted issue text is never inlined,
- * the title appears only inside a quoted fence.
+ * and no issue-derived string appears outside the shared
+ * `@devpad/schema/inbox` fence (M3, task 6.5).
  */
 export const pending_prompt = (item: InboxItem): string => {
 	const lines: string[] = [
@@ -196,7 +191,9 @@ export const pending_prompt = (item: InboxItem): string => {
 		`Kind: ${item.kind}`,
 	];
 
+	let fenced_source: string | null = null;
 	if ("issue" in item) {
+		fenced_source = item.task.title;
 		lines.push(
 			`Upstream issue: ${item.issue.repo}#${String(item.issue.number)} (${item.issue_url})`,
 			"",
@@ -212,7 +209,13 @@ export const pending_prompt = (item: InboxItem): string => {
 	}
 
 	if (item.task !== null) {
-		lines.push("", `The task this unblocks: ${item.task.title} — ${item.task.url}`);
+		// M3 — the mirror task's title IS the issue title already fenced
+		// above, so the "task this unblocks" line is omitted rather than
+		// inlined a second time unfenced; for non-issue items the title is
+		// still untrusted and gets its own fence.
+		if (item.task.title !== fenced_source) {
+			lines.push("", `The task this unblocks: ${fence_untrusted(item.task.title)} — ${item.task.url}`);
+		}
 	}
 
 	if (item.kind === "unmapped_repo") {

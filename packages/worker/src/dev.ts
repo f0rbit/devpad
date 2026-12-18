@@ -7,6 +7,7 @@ import { GitHubProvider } from "@devpad/core/services/media/platforms";
 import { create_memory_backend } from "@devpad/schema/blog";
 import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
 import type { AppConfig, OAuthSecrets } from "./bindings.js";
+import { DEFAULT_MIRROR_CREATE_CAP } from "./env-schema.js";
 import { dev_session_introspector } from "./lib/session-introspector.js";
 import { createApi } from "./index.js";
 import type { MediaOAuthProvider } from "./routes/v1/media/oauth-provider.js";
@@ -79,6 +80,7 @@ export function createBunApp(options: BunServerOptions) {
 			private_key: process.env.GITHUB_APP_PRIVATE_KEY ?? "dev-not-a-real-key",
 			webhook_secret: process.env.GITHUB_APP_WEBHOOK_SECRET ?? "dev-github-webhook-secret",
 			client_secret: process.env.GITHUB_APP_CLIENT_SECRET ?? "dev-client-secret",
+			mirror_create_cap_per_repo_hour: DEFAULT_MIRROR_CREATE_CAP,
 		},
 	};
 

@@ -86,7 +86,9 @@ export async function linkTaskToTag(
 	db: Database,
 	task_id: string,
 	tag_id: string,
+	/** AD-25 — the writer's channel; autonomy reads user-channel tags only. */
+	added_via: "user" | "api",
 ): Promise<Result<boolean, ServiceError>> {
-	await db.insert(task_tag).values({ task_id, tag_id });
+	await db.insert(task_tag).values({ task_id, tag_id, added_via });
 	return ok(true);
 }

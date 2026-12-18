@@ -108,7 +108,13 @@ let error_buffer: string[];
 let orig_log: typeof console.log;
 let orig_error: typeof console.error;
 
+// `resolve_owner_id` short-circuits on $DEVPAD_USER_ID before it ever
+// reaches the fake session — the operator's shell may export it, so each
+// test must see an env without it.
+const saved_owner_env = process.env.DEVPAD_USER_ID;
+
 beforeEach(() => {
+	delete process.env.DEVPAD_USER_ID;
 	log_buffer = [];
 	error_buffer = [];
 	orig_log = console.log;
@@ -120,6 +126,7 @@ beforeEach(() => {
 afterEach(() => {
 	console.log = orig_log;
 	console.error = orig_error;
+	if (saved_owner_env !== undefined) process.env.DEVPAD_USER_ID = saved_owner_env;
 });
 
 describe("action_packages_list", () => {

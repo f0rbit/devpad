@@ -17,8 +17,9 @@ import type { Project, TaskIssueRead, TaskWithDetails } from "@devpad/schema";
 import { inArray, eq } from "drizzle-orm";
 import { with_test_db } from "../shared/test-db";
 import { setupIntegration } from "../shared/base-integration-test";
+import { createUserSessionCookie } from "../shared/test-utils";
 import { TestDataFactory } from "./factories";
-import { TEST_USER_ID } from "./setup";
+import { TEST_BASE_URL, TEST_USER_ID } from "./setup";
 
 const t = setupIntegration();
 
@@ -186,6 +187,17 @@ function expectPlain(item: Ownable): void {
 	expect(item.locked_fields).toEqual([]);
 }
 
+/** AD-25 — the tag payload a task PATCH re-sends (schema-valid `upsert_tag`). */
+const tag_of = (title: string) => ({ title, owner_id: TEST_USER_ID });
+
+/** A user-channel (session cookie) task PATCH, since `t.client` is always the api channel. */
+const session_patch = async (body: Record<string, unknown>, cookie: string): Promise<Response> =>
+	fetch(`${TEST_BASE_URL}/tasks`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json", cookie },
+		body: JSON.stringify(body),
+	});
+
 describe("issue + ownership metadata on task reads (task 1.7)", () => {
 	test("GET /tasks?project (list) carries issue + locked_fields", async () => {
 		const listed = await t.client.tasks.getByProject(mirror_project.id);
@@ -301,22 +313,76 @@ describe("issue + ownership metadata on task reads (task 1.7)", () => {
 	});
 });
 
-// AD-16 — `trusted_author` is the server's decision (the CLI's auto gate
-// reads it verbatim). The integration server's App slug is `devpad-dev`.
-describe("trusted_author on mirrored issues (AD-16)", () => {
-	const CASES: Array<{ name: string; association: string | null; login: string; trusted: boolean }> = [
-		{ name: "OWNER", association: "OWNER", login: "octo-owner", trusted: true },
-		{ name: "MEMBER", association: "MEMBER", login: "octo-member", trusted: true },
-		{ name: "COLLABORATOR", association: "COLLABORATOR", login: "octo-collab", trusted: true },
-		{ name: "CONTRIBUTOR", association: "CONTRIBUTOR", login: "octo-contrib", trusted: false },
-		{ name: "NONE", association: "NONE", login: "octo-stranger", trusted: false },
-		{ name: "missing association, stranger", association: null, login: "octo-stranger", trusted: false },
-		{ name: "the devpad App bot", association: "NONE", login: "devpad-dev[bot]", trusted: true },
-		{ name: "the App bot, case-insensitive", association: null, login: "DevPad-Dev[bot]", trusted: true },
-		{ name: "another App's bot", association: "NONE", login: "dependabot[bot]", trusted: false },
+// AD-16/AD-25 — `trusted_author` is the server's decision (the CLI's auto
+// gate reads it verbatim). The integration server's App slug is `devpad-dev`.
+// AD-25: the App bot counts only when the filing came from the user channel
+// (`task_issue.filed_via = "user"`); an api-key filing or a pre-0032 row
+// (null) fails closed, while the association rule is unchanged.
+describe("trusted_author on mirrored issues (AD-16/AD-25)", () => {
+	const CASES: Array<{
+		name: string;
+		association: string | null;
+		login: string;
+		filed_via: "user" | "api" | null;
+		trusted: boolean;
+	}> = [
+		{ name: "OWNER", association: "OWNER", login: "octo-owner", filed_via: null, trusted: true },
+		{ name: "MEMBER", association: "MEMBER", login: "octo-member", filed_via: null, trusted: true },
+		{ name: "COLLABORATOR", association: "COLLABORATOR", login: "octo-collab", filed_via: null, trusted: true },
+		{ name: "CONTRIBUTOR", association: "CONTRIBUTOR", login: "octo-contrib", filed_via: null, trusted: false },
+		{ name: "NONE", association: "NONE", login: "octo-stranger", filed_via: null, trusted: false },
+		{
+			name: "missing association, stranger",
+			association: null,
+			login: "octo-stranger",
+			filed_via: null,
+			trusted: false,
+		},
+		{
+			name: "the devpad App bot, filed via session",
+			association: "NONE",
+			login: "devpad-dev[bot]",
+			filed_via: "user",
+			trusted: true,
+		},
+		{
+			name: "the App bot, case-insensitive, filed via session",
+			association: null,
+			login: "DevPad-Dev[bot]",
+			filed_via: "user",
+			trusted: true,
+		},
+		{
+			name: "the App bot, filed via API key",
+			association: "NONE",
+			login: "devpad-dev[bot]",
+			filed_via: "api",
+			trusted: false,
+		},
+		{
+			name: "the App bot, pre-0032 row (filed_via null)",
+			association: "NONE",
+			login: "devpad-dev[bot]",
+			filed_via: null,
+			trusted: false,
+		},
+		{
+			name: "the App bot via api key still untrusted when association NONE",
+			association: null,
+			login: "devpad-dev[bot]",
+			filed_via: "api",
+			trusted: false,
+		},
+		{
+			name: "another App's bot, filed via session",
+			association: "NONE",
+			login: "dependabot[bot]",
+			filed_via: "user",
+			trusted: false,
+		},
 	];
 
-	test("every association/login case is decided server-side, on get and list reads", async () => {
+	test("every association/login/filed_via case is decided server-side, on get and list reads", async () => {
 		const seeded: Array<{ task_id: string; expected: boolean; name: string }> = [];
 		try {
 			for (const [index, tc] of CASES.entries()) {
@@ -343,6 +409,7 @@ describe("trusted_author on mirrored issues (AD-16)", () => {
 						labels: [],
 						author_login: tc.login,
 						author_association: tc.association,
+						filed_via: tc.filed_via,
 						comments: 0,
 						complete_on: "closed",
 						synced_at: new Date().toISOString(),
@@ -375,5 +442,187 @@ describe("trusted_author on mirrored issues (AD-16)", () => {
 				);
 			});
 		}
+	});
+});
+
+// AD-25 (task 6.5) — `issue.autonomy` is the server's ladder decision over
+// the mirror's labels plus ONLY the autonomy tags whose `task_tag.added_via
+// = "user"`. An api-channel tag (an agent, a hook, any API key) can never
+// opt a task into auto, and a user re-saving the task must not re-bless an
+// api-added tag. The CLI reads the decision verbatim — proven by these
+// wire-level reads, not by re-deriving tags client-side.
+describe("autonomy is a server decision (AD-25)", () => {
+	const mirror_task_ids: string[] = [];
+	// The mirror rows are DB-seeded and the cleanup manager only knows the
+	// API-created tasks: drop them BEFORE the file-level cleanup deletes the
+	// tasks, or the task_issue FK blocks the delete (FKs are ON, matching D1).
+	afterAll(async () => {
+		if (mirror_task_ids.length === 0) return;
+		await with_test_db(async (db) => {
+			await db.delete(task_issue).where(inArray(task_issue.task_id, mirror_task_ids));
+		});
+	});
+
+	const autonomy_of = async (task_id: string): Promise<string | undefined> => {
+		const found = await t.client.tasks.find(task_id);
+		expect(found.ok).toBe(true);
+		if (!found.ok || !found.value) return undefined;
+		return found.value.issue?.autonomy;
+	};
+
+	test("an api-added inbox:auto stays notify; the same tag via a session is auto", async () => {
+		const created = await t.client.tasks.create({
+			title: "autonomy via api tag",
+			project_id: mirror_project.id,
+			owner_id: TEST_USER_ID,
+			progress: "UNSTARTED",
+		});
+		if (!created.ok) throw new Error(`Failed to create task: ${created.error.message}`);
+		t.cleanup.registerTask(created.value);
+		const task_id = created.value.task.id;
+		mirror_task_ids.push(task_id);
+
+		await with_test_db(async (db) => {
+			await db.insert(task_issue).values({
+				task_id,
+				installation_id,
+				repo_id,
+				repo: "octo-lab/widgets",
+				number: 950,
+				url: "https://github.com/octo-lab/widgets/issues/950",
+				node_id: "I_auto_api",
+				state: "open",
+				labels: [],
+				comments: 0,
+				complete_on: "closed",
+				synced_at: new Date().toISOString(),
+			});
+		});
+
+		const patched = await t.client.tasks.update(task_id, { tags: [tag_of("inbox:auto")] });
+		expect(patched.ok).toBe(true);
+		expect(await autonomy_of(task_id)).toBe("notify");
+		expect(patched.ok ? (patched.value.issue?.autonomy ?? null) : null).toBe("notify");
+	});
+
+	test("a session-added inbox:auto resolves auto; labels still count", async () => {
+		const created = await t.client.tasks.create({
+			title: "autonomy via session tag",
+			project_id: mirror_project.id,
+			owner_id: TEST_USER_ID,
+			progress: "UNSTARTED",
+		});
+		if (!created.ok) throw new Error(`Failed to create task: ${created.error.message}`);
+		t.cleanup.registerTask(created.value);
+		const task_id = created.value.task.id;
+		mirror_task_ids.push(task_id);
+
+		await with_test_db(async (db) => {
+			await db.insert(task_issue).values({
+				task_id,
+				installation_id,
+				repo_id,
+				repo: "octo-lab/widgets",
+				number: 951,
+				url: "https://github.com/octo-lab/widgets/issues/951",
+				node_id: "I_auto_user",
+				state: "open",
+				labels: [],
+				comments: 0,
+				complete_on: "closed",
+				synced_at: new Date().toISOString(),
+			});
+		});
+
+		const cookie = await createUserSessionCookie();
+		const res = await session_patch({ id: task_id, owner_id: TEST_USER_ID, tags: [tag_of("inbox:auto")] }, cookie);
+		expect(res.status).toBe(200);
+
+		const found = await t.client.tasks.find(task_id);
+		expect(found.ok).toBe(true);
+		if (!found.ok || !found.value) return;
+		expect(found.value.issue?.autonomy).toBe("auto");
+	});
+
+	test("a later session re-save does not upgrade an api-added tag", async () => {
+		const created = await t.client.tasks.create({
+			title: "autonomy re-save does not bless",
+			project_id: mirror_project.id,
+			owner_id: TEST_USER_ID,
+			progress: "UNSTARTED",
+		});
+		if (!created.ok) throw new Error(`Failed to create task: ${created.error.message}`);
+		t.cleanup.registerTask(created.value);
+		const task_id = created.value.task.id;
+		mirror_task_ids.push(task_id);
+
+		await with_test_db(async (db) => {
+			await db.insert(task_issue).values({
+				task_id,
+				installation_id,
+				repo_id,
+				repo: "octo-lab/widgets",
+				number: 952,
+				url: "https://github.com/octo-lab/widgets/issues/952",
+				node_id: "I_auto_resave",
+				state: "open",
+				labels: [],
+				comments: 0,
+				complete_on: "closed",
+				synced_at: new Date().toISOString(),
+			});
+		});
+
+		// The tag arrives first on the api channel.
+		const api_patched = await t.client.tasks.update(task_id, { tags: [tag_of("inbox:auto")] });
+		expect(api_patched.ok).toBe(true);
+		expect(api_patched.ok ? (api_patched.value.issue?.autonomy ?? null) : null).toBe("notify");
+
+		// A session re-save that re-sends the tag (plus an unrelated field)
+		// must keep the api-added provenance: the diff sees the link as
+		// untouched, so added_via is never rewritten.
+		const cookie = await createUserSessionCookie();
+		const res = await session_patch(
+			{ id: task_id, owner_id: TEST_USER_ID, summary: "unrelated edit", tags: [tag_of("inbox:auto")] },
+			cookie,
+		);
+		expect(res.status).toBe(200);
+
+		const found = await t.client.tasks.find(task_id);
+		expect(found.ok).toBe(true);
+		if (!found.ok || !found.value) return;
+		expect(found.value.issue?.autonomy).toBe("notify");
+	});
+
+	test("GitHub labels still count (labels are triage-gated upstream)", async () => {
+		const created = await t.client.tasks.create({
+			title: "autonomy via label",
+			project_id: mirror_project.id,
+			owner_id: TEST_USER_ID,
+			progress: "UNSTARTED",
+		});
+		if (!created.ok) throw new Error(`Failed to create task: ${created.error.message}`);
+		t.cleanup.registerTask(created.value);
+		const task_id = created.value.task.id;
+		mirror_task_ids.push(task_id);
+
+		await with_test_db(async (db) => {
+			await db.insert(task_issue).values({
+				task_id,
+				installation_id,
+				repo_id,
+				repo: "octo-lab/widgets",
+				number: 953,
+				url: "https://github.com/octo-lab/widgets/issues/953",
+				node_id: "I_auto_label",
+				state: "open",
+				labels: ["devpad:auto", "bug"],
+				comments: 0,
+				complete_on: "closed",
+				synced_at: new Date().toISOString(),
+			});
+		});
+
+		expect(await autonomy_of(task_id)).toBe("auto");
 	});
 });

@@ -42,6 +42,7 @@ export const empty_state = (): InboxStateFile => ({
 	last_poll: null,
 	last_error: null,
 	auto: { in_flight: null, recent: [] },
+	notify: { windows: {} },
 });
 
 const json_of = (raw: string): Result<unknown, string> =>

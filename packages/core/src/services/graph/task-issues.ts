@@ -9,10 +9,12 @@
  * side lives in `graph/ownership.ts` (task 1.4).
  */
 import { GITHUB_OWNED_TASK_FIELDS, type TaskOwnershipMeta } from "@devpad/schema";
-import { task_issue } from "@devpad/schema/database/schema";
+import { task_issue, task_tag, tag } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import type { TaskIssue } from "@devpad/schema/types";
+import { AUTONOMY_TAGS, resolve_autonomy } from "@devpad/schema/inbox";
 import { err, ok, type Result } from "@f0rbit/corpus";
+import { and, eq } from "drizzle-orm";
 import { batchedQuery } from "../batch.js";
 import type { ServiceError } from "../errors.js";
 
@@ -25,14 +27,22 @@ export const TRUSTED_AUTHOR_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"] a
  * of issues filed through file-upstream). With no App slug (unconfigured, or
  * a caller that does not serve the wire) only the association counts, so a
  * missing slug can only ever fail closed. GitHub logins are case-insensitive.
+ *
+ * AD-25 (task 6.5): the bot counts ONLY when the filing request came from
+ * the user channel (`filed_via === "user"` — AD-6's channel recorded by
+ * `file_upstream`). An issue the App filed on behalf of an API key, or a
+ * pre-0032 row (`filed_via` null), is untrusted; the association rule is
+ * unchanged (GitHub computes it server-side from the signed payload).
  */
 export function is_trusted_author(
 	association: string | null,
 	author_login: string | null,
 	app_slug: string | null,
+	filed_via: "user" | "api" | null = null,
 ): boolean {
 	if (association !== null && (TRUSTED_AUTHOR_ASSOCIATIONS as readonly string[]).includes(association.toUpperCase()))
 		return true;
+	if (filed_via !== "user") return false;
 	if (app_slug === null || author_login === null) return false;
 	return author_login.toLowerCase() === `${app_slug.toLowerCase()}[bot]`;
 }
@@ -41,9 +51,15 @@ export function is_trusted_author(
  * The ownership facts for one task: the mirror binding projected onto the
  * wire shape (`TaskIssueRead` — no installation/repo ids or sync bookkeeping,
  * just what the UI needs) plus the GitHub-owned lock. `detached` mirrors
- * keep the `issue` link but unlock every field.
+ * keep the `issue` link but unlock every field. `autonomy` (AD-25) is the
+ * server's ladder decision over the mirror's labels and `user_autonomy_tags`
+ * — the `task_tag.added_via = "user"` autonomy tags only, never raw tags.
  */
-export function ownership_meta_of(row: TaskIssue, app_slug: string | null): TaskOwnershipMeta {
+export function ownership_meta_of(
+	row: TaskIssue,
+	app_slug: string | null,
+	user_autonomy_tags: readonly string[] = [],
+): TaskOwnershipMeta {
 	return {
 		issue: {
 			repo: row.repo,
@@ -54,16 +70,42 @@ export function ownership_meta_of(row: TaskIssue, app_slug: string | null): Task
 			labels: row.labels,
 			comments: row.comments,
 			author_login: row.author_login,
-			trusted_author: is_trusted_author(row.author_association, row.author_login, app_slug),
-			// AD-25 — a SERVER decision. Task 6.5 replaces this fail-closed
-			// placeholder with `resolve_autonomy(labels, user-channel tags)`
-			// (batched read); the schema's `.default("notify")` matches.
-			autonomy: "notify",
+			trusted_author: is_trusted_author(row.author_association, row.author_login, app_slug, row.filed_via),
+			autonomy: resolve_autonomy(row.labels, user_autonomy_tags),
 			complete_on: row.complete_on,
 			detached: row.detached_at !== null,
 		},
 		locked_fields: row.detached_at !== null ? [] : [...GITHUB_OWNED_TASK_FIELDS],
 	};
+}
+
+/**
+ * AD-25 — the autonomy tags each task carries on the USER channel only
+ * (`task_tag.added_via = "user"`, restricted to `AUTONOMY_TAGS`' titles).
+ * One chunked `task_tag ⋈ tag` read; a task id with no such tags is absent
+ * from the map (callers fall back to `[]`). `Partial<Record>` keeps the
+ * `?? []` fallback honest — noUncheckedIndexedAccess is off, so a plain
+ * Record lies about missing keys.
+ */
+async function user_autonomy_tags_of(db: Database, task_ids: string[]): Promise<Partial<Record<string, string[]>>> {
+	const autonomy_tag_titles = new Set<string>(Object.values(AUTONOMY_TAGS));
+	const rows = await batchedQuery(
+		task_ids,
+		(condition) =>
+			db
+				.select({ task_id: task_tag.task_id, title: tag.title })
+				.from(task_tag)
+				.innerJoin(tag, eq(task_tag.tag_id, tag.id))
+				.where(and(condition, eq(task_tag.added_via, "user"))),
+		task_tag.task_id,
+		1,
+	);
+	const tags: Partial<Record<string, string[]>> = {};
+	for (const row of rows) {
+		if (!autonomy_tag_titles.has(row.title)) continue;
+		(tags[row.task_id] ??= []).push(row.title);
+	}
+	return tags;
 }
 
 /**
@@ -85,8 +127,12 @@ export async function issues_for(
 		(condition) => db.select().from(task_issue).where(condition),
 		task_issue.task_id,
 	);
+	// AD-25 — autonomy needs the user-channel tags of the MIRRORED tasks
+	// only, so the extra chunked read covers at most `rows.length` ids.
+	const mirrored_ids = rows.map((row) => row.task_id);
+	const user_tags = await user_autonomy_tags_of(db, mirrored_ids);
 	for (const row of rows) {
-		metas[row.task_id] = ownership_meta_of(row, app_slug);
+		metas[row.task_id] = ownership_meta_of(row, app_slug, user_tags[row.task_id] ?? []);
 	}
 	return ok(metas);
 }

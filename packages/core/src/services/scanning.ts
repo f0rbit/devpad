@@ -1,9 +1,18 @@
 import type { ScanDiffProposal, ScanDiffResult, TodoUpdate, TrackerResult, UpsertTodo } from "@devpad/schema";
 import { scan_diff_results_stored, scan_parsed_tasks_stored } from "@devpad/schema/validation";
-import { action, codebase_tasks, project, task, todo_updates, tracker_result } from "@devpad/schema/database/schema";
+import {
+	action,
+	codebase_tasks,
+	HUMAN_ONLY_KINDS,
+	project,
+	task,
+	task_issue,
+	todo_updates,
+	tracker_result,
+} from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, notInArray, sql } from "drizzle-orm";
 import { parseContextToArray } from "../utils/context-parser.js";
 import type { ServiceError } from "./errors.js";
 import { add_link, set_parent } from "./graph/graph.js";
@@ -300,9 +309,15 @@ async function processScanItem(
 	}
 
 	if (item_action === "COMPLETE") {
-		const complete_tasks = await db.select().from(task).where(eq(task.codebase_task_id, update_item.id));
+		const complete_tasks = await db
+			.select()
+			.from(task)
+			.where(and(eq(task.codebase_task_id, update_item.id), scan_completable));
 		if (complete_tasks.length > 0) {
-			await db.update(task).set({ progress: "COMPLETED" }).where(eq(task.codebase_task_id, update_item.id));
+			await db
+				.update(task)
+				.set({ progress: "COMPLETED" })
+				.where(and(eq(task.codebase_task_id, update_item.id), scan_completable));
 			await db.insert(action).values({
 				owner_id: user_id,
 				type: "UPDATE_TASK",
@@ -313,6 +328,26 @@ async function processScanItem(
 		return;
 	}
 }
+
+/**
+ * The scan-accept COMPLETE action writes `progress = "COMPLETED"` directly
+ * by `codebase_task_id`, outside the completion engine (whose SQL guards
+ * would route through cascades, outbox events and per-row OCC). The one
+ * invariant that MUST hold even on this legacy path is the engine's own
+ * human-only + mirror rule: a scan can never flip a `kind:"human"` /
+ * `kind:"approval"` task, or complete a task whose completion is owned by
+ * an ACTIVE GitHub mirror (completion requires the `github` actor). The
+ * guard is one WHERE clause instead of an engine reroute because the
+ * engine's cascade/event semantics are a behavior change beyond this
+ * hardening scope — and `codebase_task_id` rows are scanner-created
+ * `kind:"task"` rows, so the filtered-out cases are exactly the anomalies
+ * the guard exists for.
+ */
+const scan_completable = and(
+	// inarray-small: HUMAN_ONLY_KINDS is a fixed 2-entry enum
+	notInArray(task.kind, [...HUMAN_ONLY_KINDS]),
+	sql`NOT EXISTS (SELECT 1 FROM ${task_issue} WHERE ${task_issue.task_id} = ${task.id} AND ${task_issue.detached_at} IS NULL)`,
+);
 
 export async function processScanResults(
 	db: Database,
