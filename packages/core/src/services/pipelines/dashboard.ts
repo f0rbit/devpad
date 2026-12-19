@@ -198,15 +198,36 @@ export const count_rollbacks = (
  * shared exhaustive `RUN_IN_FLIGHT` map (also used by the runs tab), so the
  * dashboard KPI and the runs list always agree.
  */
+/**
+ * Status → counter slot. `total` counts every run; "in flight" reads the
+ * shared exhaustive `RUN_IN_FLIGHT` map (also used by the runs tab), so the
+ * dashboard KPI and the runs list always agree. Exhaustive over
+ * `RunStatus`: `superseded` counts toward `total` only (`null` slot — a
+ * superseded run is not a rollback).
+ */
+const STATUS_SLOT: Record<RunStatus, "completed" | "failed" | "cancelled" | "rolled_back" | null> = {
+	queued: null,
+	deploying: null,
+	unconfirmed: null,
+	baking: null,
+	awaiting_approval: null,
+	rolling_back: null,
+	completed: "completed",
+	rolled_back: "rolled_back",
+	failed: "failed",
+	cancelled: "cancelled",
+	superseded: null,
+};
+
 export const count_runs = (runs: ReadonlyArray<{ status: RunStatus }>): DashboardResponse["run_counts"] => {
 	const counts = { total: 0, completed: 0, failed: 0, cancelled: 0, rolled_back: 0, in_flight: 0 };
 	for (const r of runs) {
 		counts.total += 1;
 		if (RUN_IN_FLIGHT[r.status]) counts.in_flight += 1;
-		else if (r.status === "completed") counts.completed += 1;
-		else if (r.status === "failed") counts.failed += 1;
-		else if (r.status === "cancelled") counts.cancelled += 1;
-		else counts.rolled_back += 1;
+		else {
+			const slot = STATUS_SLOT[r.status];
+			if (slot) counts[slot] += 1;
+		}
 	}
 	return counts;
 };

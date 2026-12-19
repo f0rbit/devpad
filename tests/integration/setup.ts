@@ -45,6 +45,19 @@ export { TEST_USER_ID, DEBUG_LOGGING };
 // `performSetup` — and the stub must live for the whole process. The stub
 // records received requests; `pipelines-proxy.test.ts` asserts on them.
 
+/**
+ * The workerd target's hook-queue batch timeout (wrangler.toml batches for
+ * up to 30s; the suite flushes immediately). Hook-delivery assertions derive
+ * their deadline from it: the batch timeout plus a drain margin for the
+ * consumer working through messages queued by earlier suites. It drains
+ * ~100 messages/s; the slow CI run that exposed this had ~1,250 queued (about
+ * 12s), of which 4/5 were `not_found` retries that are now acked terminally,
+ * leaving ~2.5s of worst-case backlog — the 10s margin is ~4x that.
+ */
+export const HOOK_QUEUE_BATCH_TIMEOUT_S = 0;
+const HOOK_DELIVERY_DRAIN_MARGIN_MS = 10_000;
+export const HOOK_DELIVERY_DEADLINE_MS = HOOK_QUEUE_BATCH_TIMEOUT_S * 1000 + HOOK_DELIVERY_DRAIN_MARGIN_MS;
+
 export const PIPELINES_STUB_PORT = 3793;
 export const PIPELINES_STUB_TOKEN = "test-pipelines-token";
 
@@ -612,7 +625,7 @@ async function start_workerd_server(): Promise<TestDb> {
 		session_introspector: bridge_introspect,
 		// wrangler.toml batches the hook consumer for up to 30s; the suite
 		// asserts deliveries within seconds (the bun target drains inline).
-		queue_batch_timeout_s: 0,
+		queue_batch_timeout_s: HOOK_QUEUE_BATCH_TIMEOUT_S,
 	});
 	if (!handle.ok) throw new Error(`workerd harness failed to start: ${JSON.stringify(handle.error)}`);
 	workerd_server = {

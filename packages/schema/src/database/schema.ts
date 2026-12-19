@@ -879,13 +879,13 @@ export type RolloutShape = (typeof ROLLOUT_SHAPES)[number];
 export const RUN_KINDS = ["deploy", "rollback"] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
 
-export const RUN_STATUSES = ["queued", "deploying", "unconfirmed", "baking", "awaiting_approval", "rolling_back", "completed", "rolled_back", "failed", "cancelled"] as const;
+export const RUN_STATUSES = ["queued", "deploying", "unconfirmed", "baking", "awaiting_approval", "rolling_back", "completed", "rolled_back", "failed", "cancelled", "superseded"] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 export const FORCED_ATOMIC_REASONS = ["do_migrations", "asset_affinity_none"] as const;
 export type ForcedAtomicReason = (typeof FORCED_ATOMIC_REASONS)[number];
 
-export const STAGE_EVENT_KINDS = ["deploy_started", "deploy_completed", "deploy_failed", "dispatch_requested", "dispatch_failed", "timed_out", "bake_started", "bake_completed", "gate_verdict", "approval_requested", "rollback_started", "rollback_completed", "warning", "error"] as const;
+export const STAGE_EVENT_KINDS = ["deploy_started", "deploy_completed", "deploy_failed", "dispatch_requested", "dispatch_failed", "timed_out", "bake_started", "bake_completed", "gate_verdict", "approval_requested", "rollback_started", "rollback_completed", "warning", "error", "superseded"] as const;
 export type StageEventKind = (typeof STAGE_EVENT_KINDS)[number];
 
 export const APPROVAL_DECISIONS = ["approved", "denied"] as const;
@@ -929,6 +929,11 @@ export const pipeline_run = sqliteTable("pipeline_run", {
 	kind: text("kind", { enum: RUN_KINDS }).notNull().default("deploy"),
 	status: text("status", { enum: RUN_STATUSES }).notNull().default("queued"),
 	current_stage: text("current_stage"),
+	// Superseded runs (pipeline-supersede plan): set to the winning run's id
+	// when a newer deploy run of the same package supersedes this one at the
+	// same gate stage. Nullable, no FK — code is the only writer and always
+	// names a real row; a self-FK via ALTER would force a table rebuild.
+	superseded_by: text("superseded_by"),
 	resolved_rollout: text("resolved_rollout", { mode: "json" }).$type<ResolvedRollout>().notNull(),
 	resolved_gates: text("resolved_gates", { mode: "json" }).$type<ResolvedGates>().notNull(),
 	forced_atomic_reason: text("forced_atomic_reason", { enum: FORCED_ATOMIC_REASONS }),

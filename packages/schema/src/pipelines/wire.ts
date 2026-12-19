@@ -86,6 +86,9 @@ export const pipeline_run_wire = z.object({
 	started_at: z.string().nullable(),
 	finished_at: z.string().nullable(),
 	error: z.string().nullable(),
+	// `.default(null)` is load-bearing for deploy order: the main-worker proxy
+	// parses an OLD orchestrator's response (no key) to null instead of 502.
+	superseded_by: z.string().nullable().default(null),
 });
 
 export const pipeline_stage_event_wire = z.object({
@@ -173,6 +176,22 @@ export const pipelines_deleted_wire = z.object({ deleted: z.literal(true) });
 /** `POST /grants/:id/deny` ack. */
 export const pipelines_deny_wire = z.object({ success: z.literal(true) });
 
+/**
+ * `POST /packages/:id/supersede-stale` value (pipeline-supersede plan).
+ * `SupersededRun` mirrors the core service's fixed signature:
+ * `{ id, stage, superseded_by }`.
+ */
+export const pipelines_supersede_stale_wire = z.object({
+	dry_run: z.boolean(),
+	superseded: z.array(
+		z.object({
+			id: z.string().min(1),
+			stage: z.string(),
+			superseded_by: z.string().min(1),
+		}),
+	),
+});
+
 /** Mirrors `pipeline_analysis_template` (`@devpad/schema/types`) field-for-field. */
 export const pipeline_analysis_template_wire = z
 	.object({
@@ -231,6 +250,7 @@ export type PipelineDispatches = z.infer<typeof pipeline_dispatch_ledger_wire>;
 export type PipelineIngestTick = z.infer<typeof ingest_tick>;
 export type PipelineIngestResponseWire = z.infer<typeof pipeline_ingest_response_wire>;
 export type PipelineRunStartWire = z.infer<typeof pipeline_run_start_wire>;
+export type PipelinesSupersedeStaleWire = z.infer<typeof pipelines_supersede_stale_wire>;
 export type PipelinesDashboardWire = z.infer<typeof pipelines_dashboard_wire>;
 
 /* ─── Schema-typed serialisers (orchestrator side) ───────────────── */

@@ -6,6 +6,7 @@ import {
 	COMPLETION_POLICIES,
 	DOCUMENT_KINDS,
 	GITHUB_OWNED_TASK_FIELDS,
+	RUN_STATUSES,
 	SDLC_STAGES,
 	SIGNOFF_CHECKPOINTS,
 	SIGNOFF_DECISIONS,
@@ -218,37 +219,13 @@ export type RolloutShapeZ = z.infer<typeof rollout_shape>;
 export const run_kind = z.union([z.literal("deploy"), z.literal("rollback")]);
 export type RunKindZ = z.infer<typeof run_kind>;
 
-export const run_status = z.union([
-	z.literal("queued"),
-	z.literal("deploying"),
-	z.literal("unconfirmed"),
-	z.literal("baking"),
-	z.literal("awaiting_approval"),
-	z.literal("rolling_back"),
-	z.literal("completed"),
-	z.literal("rolled_back"),
-	z.literal("failed"),
-	z.literal("cancelled"),
-]);
+// Derived from the drizzle consts so a new status/kind cannot desync the
+// two sources (pipeline-supersede plan).
+export const run_status = z.enum(RUN_STATUSES);
 
 export const forced_atomic_reason = z.union([z.literal("do_migrations"), z.literal("asset_affinity_none")]);
 
-export const stage_event_kind = z.union([
-	z.literal("deploy_started"),
-	z.literal("deploy_completed"),
-	z.literal("deploy_failed"),
-	z.literal("dispatch_requested"),
-	z.literal("dispatch_failed"),
-	z.literal("timed_out"),
-	z.literal("bake_started"),
-	z.literal("bake_completed"),
-	z.literal("gate_verdict"),
-	z.literal("approval_requested"),
-	z.literal("rollback_started"),
-	z.literal("rollback_completed"),
-	z.literal("warning"),
-	z.literal("error"),
-]);
+export const stage_event_kind = z.enum(STAGE_EVENT_KINDS);
 
 export const approval_decision = z.union([z.literal("approved"), z.literal("denied")]);
 

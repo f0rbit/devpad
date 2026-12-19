@@ -185,4 +185,11 @@ describe("run status facts", () => {
 	test("every needs-human run is still in flight", () => {
 		for (const status of RUN_NEEDS_HUMAN_STATUSES) expect(RUN_IN_FLIGHT[status]).toBe(true);
 	});
+
+	test("superseded is neutral, inert and out of flight — not a second 'cancelled'", () => {
+		expect(RUN_STATUS.superseded.tone).toBe("neutral");
+		expect(RUN_STATUS.superseded.icon).not.toBe(RUN_STATUS.cancelled.icon);
+		expect(RUN_IN_FLIGHT.superseded).toBe(false);
+		expect(STAGE_EVENT.superseded.tone).toBe("neutral");
+	});
 });

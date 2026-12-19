@@ -9,6 +9,7 @@ import type { PipelineRun, RunStatus } from "@devpad/schema";
 import { Empty, ListRow, Section } from "@f0rbit/ui";
 import ChevronRight from "lucide-solid/icons/chevron-right";
 import { For, Show } from "solid-js";
+import { run_stage_line } from "@/utils/pipeline-plan";
 import { short_sha } from "@/utils/pipeline-external";
 import { format_duration, formatRelativeTime } from "@/utils/time-utils";
 
@@ -23,6 +24,7 @@ const ACTIONABLE: Record<RunStatus, boolean> = {
 	rolled_back: false,
 	failed: false,
 	cancelled: false,
+	superseded: false,
 };
 
 const target_of = (run: PipelineRun): string | null => {
@@ -41,13 +43,13 @@ const age_of = (run: PipelineRun): string | null => {
 	return at === null ? null : formatRelativeTime(new Date(at));
 };
 
-/** In flight: where it is and since when. Finished: how long it took. */
+/** In flight: where it's going and since when (a gate wait names the gate's TARGET stage). Finished: how long it took. */
 const detail_of = (run: PipelineRun): string[] => {
 	const started = time_of(run.started_at);
 	const finished = time_of(run.finished_at);
 	if (finished !== null && started !== null) return [`took ${format_duration(finished - started)}`, run.shape];
 	if (finished !== null) return [run.shape];
-	const stage = run.current_stage ?? "queued";
+	const stage = run_stage_line(run) ?? "queued";
 	return started === null ? [stage] : [stage, `started ${formatRelativeTime(new Date(started))}`];
 };
 

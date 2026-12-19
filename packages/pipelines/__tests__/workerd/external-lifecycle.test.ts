@@ -27,14 +27,18 @@ import {
 	get_run,
 	ingest,
 	run_awaiting_approval,
+	run_events,
 	seed_user,
 	start_run,
 	vault_calls,
+	wait_for_status,
 } from "./orchestrator";
 
 const OWNER = "user_lifecycle_owner";
 const APPROVER = "user_lifecycle_approver";
 const PACKAGE = "pipeline-package_lifecycle";
+const ARM_PACKAGE = "pipeline-package_arm";
+const ARM_TIMEOUT_MS = 1_000;
 
 let handle: WorkerdHandle | null = null;
 
@@ -51,6 +55,7 @@ beforeAll(async () => {
 	await seed_user(handle, OWNER);
 	await seed_user(handle, APPROVER);
 	await create_external_package(handle, { id: PACKAGE, owner_id: OWNER });
+	await create_external_package(handle, { id: ARM_PACKAGE, owner_id: OWNER, timeout_ms: ARM_TIMEOUT_MS });
 }, 60_000);
 
 afterAll(async () => {
@@ -131,6 +136,32 @@ describe("external run lifecycle (workerd)", () => {
 		expect(failed.value.tick).toBe("applied");
 		expect((await get_run(h, run_id)).status).toBe("failed");
 		expect(await dispatches_for(h, run_id)).toHaveLength(1);
+	}, 30_000);
+
+	// The arm_after funnel (pipeline-supersede plan, finding 2): every
+	// advancing handler arms through ONE helper, so the approve path
+	// re-arms the deploy-timeout alarm it had when the run was in
+	// `deploying`. External gates are `z.literal("manual")`, so
+	// `needs_deploy` after a CI event is unreachable today — the
+	// reachable contract is asserted behaviourally here (the armed alarm
+	// parks the run when CI never reports production); the external-event
+	// call site is covered by reading the diff (worker can't read DO
+	// storage directly).
+	test("the approve handler re-arms the deploy-timeout alarm (CI never reports production → unconfirmed)", async () => {
+		const h = orchestrator();
+		const run_id = await run_awaiting_approval(h, ARM_PACKAGE);
+		const approved = await approve(h, run_id, APPROVER);
+		expect(approved.status).toBe(200);
+		const deploying = await get_run(h, run_id);
+		expect(deploying.status).toBe("deploying");
+		expect(deploying.current_stage).toBe("production");
+
+		const parked = await wait_for_status(h, run_id, "unconfirmed", ARM_TIMEOUT_MS + 9_000);
+		expect(parked.status).toBe("unconfirmed");
+		expect(parked.current_stage).toBe("production");
+		const timed_out = (await run_events(h, run_id)).filter((e) => e.kind === "timed_out");
+		expect(timed_out).toHaveLength(1);
+		expect(timed_out[0]?.payload).toMatchObject({ stage: "production", sha: SHA_A });
 	}, 30_000);
 
 	test("GET /ops/exceptions crosses CloudflareVault with a contract-valid call", async () => {

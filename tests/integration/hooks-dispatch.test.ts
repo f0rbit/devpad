@@ -2,11 +2,11 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import type { Project } from "@devpad/schema";
 import { setupIntegration } from "../shared/base-integration-test";
 import { TestDataFactory } from "./factories";
-import { TEST_USER_ID } from "./setup";
+import { HOOK_DELIVERY_DEADLINE_MS, TEST_USER_ID } from "./setup";
 
 const t = setupIntegration();
 
-async function waitFor(check: () => Promise<boolean>, timeout_ms = 2000): Promise<boolean> {
+async function waitFor(check: () => Promise<boolean>, timeout_ms = HOOK_DELIVERY_DEADLINE_MS): Promise<boolean> {
 	const started = Date.now();
 	while (Date.now() - started < timeout_ms) {
 		if (await check()) return true;

@@ -94,21 +94,43 @@ export const read_rollout = (raw: unknown): PlanResult<Rollout> => flex_read(res
 /**
  * The gate governing `current_stage`'s transition. Transition keys are
  * `{from}→{to}`; the gate for a stage is the transition OUT of it (live shape:
- * `current_stage: "staging"` + key `staging→production`), so an exact source
- * match wins, falling back to the historical substring behaviour (first key
- * containing the stage).
+ * `current_stage: "staging"` + key `staging→production`). Exact source match
+ * only: the historical substring fallback is gone — a run waiting at a gate
+ * always has `current_stage` equal to the gate's SOURCE stage (the state
+ * machine persists `stages[stage_index].name`, the just-deployed stage), and
+ * the substring fallback used to mask fixtures that seeded the target instead.
  */
 export const gate_for_stage = (gates: Record<string, GateEntry>, current_stage: string): GateTransition | null => {
 	const by_source = Object.entries(gates).find(([key]) => key.startsWith(`${current_stage}→`));
-	const loose = by_source ?? Object.entries(gates).find(([key]) => key.includes(current_stage));
-	if (!loose) return null;
-	return { key: loose[0], gate: loose[1] };
+	if (!by_source) return null;
+	return { key: by_source[0], gate: by_source[1] };
 };
 
 /** `{from}→{to}` transition key → the `to` stage, or null for malformed keys. */
 export const target_stage_of = (gate_key: string): string | null => {
 	const parts = gate_key.split("→");
 	return parts[1] ?? null;
+};
+
+/**
+ * The stage a run is "at" for display. For a gate wait (`awaiting_approval`)
+ * `current_stage` names the stage the gate LEAVES — the human answer is where
+ * the run is GOING, so this returns the gate's TARGET stage (read from the
+ * resolved gates by source key). Every other status returns `current_stage`
+ * verbatim; unreadable gates or a gate-less wait fall back to it too, never
+ * null-ier than the run's own record.
+ */
+export const run_stage_line = (run: {
+	status: string;
+	current_stage: string | null;
+	resolved_gates: unknown;
+}): string | null => {
+	if (run.status !== "awaiting_approval" || run.current_stage === null) return run.current_stage;
+	const gates = read_gates(run.resolved_gates);
+	if (!gates.ok) return run.current_stage;
+	const gate = gate_for_stage(gates.value, run.current_stage);
+	if (gate === null) return run.current_stage;
+	return target_stage_of(gate.key) ?? run.current_stage;
 };
 
 /**

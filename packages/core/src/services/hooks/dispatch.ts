@@ -290,6 +290,19 @@ export async function process_task_event(
 }
 
 /**
+ * What the queue consumer does with one message's result. `not_found` is
+ * terminal: the outbox row was deleted (retention, or its task) after the
+ * producer enqueued it, and no retry can bring it back. Retrying it anyway
+ * multiplies a dead message by the queue's `max_retries`; under load that
+ * retry backlog queues live deliveries behind it (the CI hook-dispatch
+ * flake). Every other error is retried.
+ */
+export function delivery_disposition(result: Result<ProcessOutcome, ServiceError>): ProcessOutcome {
+	if (result.ok) return result.value;
+	return result.error.kind === "not_found" ? "ack" : "retry";
+}
+
+/**
  * v2.4 (task A3.4) — the `POST /tasks/:id/done` response's `hooks_fired`
  * field reads this after forcing an immediate dispatch attempt for the
  * events that completion just emitted. Only ever reflects hooks that

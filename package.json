@@ -58,6 +58,7 @@
 		"db:migration-check": "bun scripts/d1-migration-check.ts",
 		"db:migration-lint": "bun scripts/migration-lint.ts",
 		"pipelines:pulse-check": "bun packages/pipelines/scripts/pulse-roundtrip-check.ts",
+		"pipelines:stale": "bun packages/cli/src/index.ts pipelines runs stale",
 		"deploy:orchestrator": "bun scripts/deploy-orchestrator.ts",
 		"smoke": "bun scripts/smoke.ts",
 		"check": "bun scripts/check.ts",

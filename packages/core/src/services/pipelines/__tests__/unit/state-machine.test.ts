@@ -345,6 +345,26 @@ describe("state-machine: terminal states reject most events", () => {
 	});
 });
 
+describe("state-machine: superseded is terminal", () => {
+	test("superseded rejects every event as terminal_state (the machine never produces it — supersede.ts writes it)", () => {
+		const s: RunState = { status: "superseded", stage_index: 0, last_deployed_index: 0 };
+		for (const ev of [
+			{ kind: "start" as const },
+			{ kind: "deploy_complete" as const },
+			{ kind: "deploy_failed" as const },
+			{ kind: "deploy_timeout" as const },
+			{ kind: "bake_complete" as const },
+			{ kind: "gate_verdict" as const, verdict: "Pass" as const },
+			{ kind: "rollback_requested" as const },
+			{ kind: "cancel" as const },
+		]) {
+			const r = transition(s, ev, plan_gradual());
+			expect(r.ok).toBe(false);
+			if (!r.ok) expect(r.error.code).toBe("terminal_state");
+		}
+	});
+});
+
 describe("state-machine: error cases", () => {
 	test("empty plan stages returns empty_plan", () => {
 		const empty_plan: ResolvedPlan = {

@@ -29,6 +29,7 @@
  */
 
 import { error_message_with_causes } from "../../utils/error-message.js";
+import { createLogger } from "../../utils/logger.js";
 import type { CloudflareProvider } from "@devpad/pipeline-fakes";
 import type { PulseSummaryProvider } from "@devpad/pipeline-fakes/pulse-summary";
 import type { Gate, PipelineTemplate, Stage, TransitionKey } from "@devpad/pipeline-templates";
@@ -41,7 +42,7 @@ import type {
 	StageEventKind,
 	UpsertPipelineRun,
 } from "@devpad/schema";
-import { pipeline_run } from "@devpad/schema/database/schema";
+import { type RunStatus, pipeline_run } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import type { VersionSetManifest } from "@f0rbit/corpus";
 import { err, ok, type Result } from "@f0rbit/corpus";
@@ -66,6 +67,7 @@ import { type RollbackError, rollback_run, type VersionSetRef } from "./rollback
 import { parse_run_row } from "./row-parse.js";
 import { resolve_script_name } from "./script-name.js";
 import { record_stage_event_row } from "./stage-events.js";
+import { supersede_waiting } from "./supersede.js";
 import {
 	is_terminal_status,
 	type ResolvedPlan,
@@ -424,32 +426,55 @@ export const list_runs = async (
 	}
 };
 
-const update_run_state = async (
+const log = createLogger("pipelines.runs");
+
+/**
+ * THE guarded run-state writer. Compare-and-set: `WHERE id = ? AND
+ * status = <from_status>` — both callers pass the status they read, so
+ * another writer that moved the run between the read and this write
+ * (typically a supersede) makes the update match zero rows and the
+ * Result is a 409-shaped conflict. Zero rows is a conflict, never a
+ * silent no-op: an approval that races a supersede must not revive the
+ * superseded run. Every run-status writer must go through this, never a
+ * bare `db.update(pipeline_run).set({ status })`.
+ */
+export const update_run_state = async (
 	db: Database,
 	run_id: string,
+	from_status: RunStatus,
 	state: RunState,
 	stages: Stage[],
 ): Promise<Result<void, ServiceError>> => {
 	const current_stage_name = stages[state.stage_index]?.name ?? null;
-	const finished =
-		state.status === "completed" ||
-		state.status === "rolled_back" ||
-		state.status === "failed" ||
-		state.status === "cancelled";
+	const finished = is_terminal_status(state.status);
+	const now = new Date().toISOString();
 	try {
-		await db
+		const updated = await db
 			.update(pipeline_run)
 			.set({
 				status: state.status,
 				current_stage: current_stage_name,
-				updated_at: new Date().toISOString(),
+				updated_at: now,
 				modified_by: "api",
-				...(finished ? { finished_at: new Date().toISOString() } : {}),
+				...(finished ? { finished_at: now } : {}),
 			})
-			.where(eq(pipeline_run.id, run_id));
+			.where(and(eq(pipeline_run.id, run_id), eq(pipeline_run.status, from_status)))
+			.returning({ id: pipeline_run.id });
+		if (updated.length === 0) {
+			return err({
+				kind: "conflict",
+				resource: "pipeline_run",
+				id: run_id,
+				reason: "status_changed",
+				message: `run ${run_id} is no longer ${from_status}; state write rejected`,
+			} satisfies ServiceError);
+		}
 		return ok(undefined);
 	} catch (e) {
-		return err({ kind: "db_error", message: `failed to update pipeline_run ${run_id}: ${String(e)}` });
+		return err({
+			kind: "db_error",
+			message: `failed to update pipeline_run ${run_id}: ${error_message_with_causes(e)}`,
+		});
 	}
 };
 
@@ -551,7 +576,7 @@ export const cancel_run = async (
 	const state = derive_state_from_row(row_result.value, plan);
 	const t = transition(state, { kind: "cancel" }, plan);
 	if (!t.ok) return t;
-	const persisted = await update_run_state(db, run_id, t.value.next, plan.stages);
+	const persisted = await update_run_state(db, run_id, row_result.value.status, t.value.next, plan.stages);
 	if (!persisted.ok) return persisted;
 	const cancel_event = await record_stage_event_row(db, {
 		run_id,
@@ -568,12 +593,32 @@ export const cancel_run = async (
  * SINGLE writer of `pipeline_approval` rows — `decided_by` is the human
  * actor (a real `user.id`; the column carries a FK to `user`). The
  * verdict is then fed back through {@link advance_run}.
+ *
+ * Pre-check: the run must still be `awaiting_approval` BEFORE any
+ * decision is written. A superseded (or otherwise no-longer-waiting) run
+ * answers a 409-shaped conflict naming the status and `superseded_by`,
+ * and writes nothing — an approval can never revive a superseded run.
+ * The CAS in {@link update_run_state} covers the remaining window
+ * between this read and the state write.
  */
 export const approve_stage = async (
 	deps: RunDeps,
 	input: { run_id: string; stage_name: string; decision: ApprovalDecision; user_id: string; reason?: string },
 	plan: ResolvedPlan,
 ): Promise<Result<TransitionOutput, AdvanceError>> => {
+	const run = await get_run(deps.db, input.run_id);
+	if (!run.ok) return run;
+	if (run.value.status !== "awaiting_approval") {
+		const superseded_note = run.value.superseded_by === null ? "" : ` (superseded by ${run.value.superseded_by})`;
+		return err({
+			kind: "conflict",
+			resource: "pipeline_run",
+			id: input.run_id,
+			reason: run.value.status,
+			message: `run ${input.run_id} is ${run.value.status}, not awaiting_approval${superseded_note}`,
+		} satisfies ServiceError);
+	}
+
 	const write = await deps.approvals.write_decision(
 		input.run_id,
 		input.stage_name,
@@ -847,8 +892,32 @@ export const advance_run = async (
 	const t = transition(state, event, plan);
 	if (!t.ok) return t;
 
-	const persisted = await update_run_state(deps.db, run_id, t.value.next, plan.stages);
+	const persisted = await update_run_state(deps.db, run_id, row_result.value.status, t.value.next, plan.stages);
 	if (!persisted.ok) return persisted;
+
+	// Supersede on arrival: a deploy run that just reached
+	// `awaiting_approval` collapses every older waiter of the same
+	// package at the same stage into `superseded` (convergent, one
+	// statement). A failed supersede is logged and the arriving run
+	// carries on — failing the arrival would strand an auto-gate run in
+	// `awaiting_approval`. Runs BEFORE `execute_output`, so auto-gate
+	// runs supersede too.
+	if (
+		row_result.value.kind === "deploy" &&
+		state.status !== "awaiting_approval" &&
+		t.value.next.status === "awaiting_approval"
+	) {
+		const arrival_stage = plan.stages.at(t.value.next.stage_index)?.name ?? null;
+		if (arrival_stage !== null) {
+			const superseded = await supersede_waiting(deps.db, {
+				package_id: row_result.value.package_id,
+				stage: arrival_stage,
+				now: new Date().toISOString(),
+			});
+			if (!superseded.ok)
+				log.error(`supersede after arrival of run ${run_id} failed: ${error_message_with_causes(superseded.error)}`);
+		}
+	}
 
 	const executed = await execute_output(deps, run_id, plan, t.value.next, t.value.emit, actor_from_event(event));
 	if (!executed.ok) return executed;

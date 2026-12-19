@@ -58,6 +58,7 @@ import {
 	update_package,
 } from "@devpad/core/services/pipelines/packages";
 import type { PipelineTemplate } from "@devpad/pipeline-templates";
+import { supersede_stale } from "@devpad/core/services/pipelines/supersede";
 import {
 	pipeline_dispatch,
 	pipeline_package,
@@ -77,6 +78,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { deploy_mode as deploy_mode_zod, external_target as external_target_zod } from "@devpad/schema/validation";
 import {
+	pipelines_supersede_stale_wire,
 	wire_dispatch_entry,
 	wire_grant,
 	wire_package,
@@ -172,6 +174,15 @@ export const update_package_body = z.object({
 	script_name_overrides: z.record(z.string(), z.string()).nullable().optional(),
 	deploy_mode: deploy_mode_zod.optional(),
 	external_target: external_target_zod.nullable().optional(),
+});
+
+/**
+ * `POST /packages/:id/supersede-stale` body (pipeline-supersede plan).
+ * `dry_run` runs the exact waiting-set predicate as a SELECT — the real
+ * run is then guaranteed to supersede the same ids.
+ */
+export const supersede_stale_body = z.object({
+	dry_run: z.boolean(),
 });
 
 export const oidc_exchange_body = z.object({
@@ -1107,6 +1118,49 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		const result = await delete_package(deps.db, c.req.param("id"));
 		if (!result.ok) return wire_err(result.error);
 		return json_ok({ deleted: true });
+	});
+
+	// ─── POST /packages/:id/supersede-stale (admin-only ops verb) ────
+	//
+	// Collapses every older `awaiting_approval` deploy run of the package
+	// waiting at a given stage into `superseded` (pipeline-supersede
+	// plan). The arrival hook already does this convergently on every
+	// transition into `awaiting_approval`; this route exists for the
+	// legacy waiting piles no arrival will ever touch. `dry_run: true`
+	// answers the exact set the real run would supersede.
+	//
+	// Auth mirrors `POST /grants` / `/oidc-trust`: admin identity only —
+	// a session JWT can never mint itself this power, unauthenticated
+	// callers 401, an unset gate 503 fail-closed. NOT forwarded by the
+	// main-Worker proxy (admin/ops surface).
+	app.post("/packages/:id/supersede-stale", async (c) => {
+		const deps = c.get("deps");
+		const auth_result = await apply_auth(deps, c.req.raw);
+		if (auth_result instanceof Response) return auth_result;
+		if (auth_result.identity.kind !== "admin")
+			return wire_err({ code: "forbidden", message: "supersede-stale requires admin auth" }, 403);
+
+		const body = await read_json(c.req);
+		const parsed = supersede_stale_body.safeParse(body);
+		if (!parsed.success) return wire_err({ code: "invalid_body", issues: parsed.error.issues }, 400);
+
+		const package_id = c.req.param("id");
+		const package_rows = await deps.db.select().from(pipeline_package).where(eq(pipeline_package.id, package_id));
+		if (first_row(package_rows) === undefined)
+			return wire_err({ code: "not_found", resource: "pipeline_package", id: package_id });
+
+		const result = await supersede_stale(deps.db, {
+			package_id,
+			dry_run: parsed.data.dry_run,
+			now: new Date().toISOString(),
+		});
+		if (!result.ok) return wire_err(result.error, undefined, { route: "POST /packages/:id/supersede-stale" });
+
+		const value = pipelines_supersede_stale_wire.parse({
+			dry_run: parsed.data.dry_run,
+			superseded: result.value.superseded,
+		});
+		return json_ok(value);
 	});
 
 	// ─── OIDC exchange route ────────────────────────────────────────
