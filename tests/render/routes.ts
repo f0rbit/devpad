@@ -47,6 +47,7 @@ import {
 	E2E_RUN_AWAITING,
 	E2E_RUN_COMPLETED,
 	E2E_RUN_EXT_AWAITING,
+	E2E_RUN_EXT_SUPERSEDED,
 	E2E_RUN_EXT_UNCONFIRMED,
 	E2E_USER_ID,
 } from "../e2e/fixtures/pipeline-ids";
@@ -224,6 +225,17 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 			params: { project_id: slug_of(E2E_EXTERNAL_PROJECT_ID), run_id: E2E_RUN_EXT_UNCONFIRMED },
 			only: PIPELINE_TEMPLATES,
 			require: { [RUN_ROUTE]: ["run-unconfirmed"] },
+			...live_pipeline,
+		},
+		{
+			// A superseded run renders its terminal state plus the
+			// "superseded by <short sha>" link to the run that replaced it.
+			name: "external · superseded",
+			app: "main",
+			tag: "ext-superseded",
+			params: { project_id: slug_of(E2E_EXTERNAL_PROJECT_ID), run_id: E2E_RUN_EXT_SUPERSEDED },
+			only: PIPELINE_TEMPLATES,
+			require: { [RUN_ROUTE]: ["run-superseded-by", "run-status"] },
 			...live_pipeline,
 		},
 		{

@@ -5,6 +5,7 @@ import {
 	gate_for_stage,
 	read_gates,
 	read_rollout,
+	run_stage_line,
 	stages_for_run,
 	target_stage_of,
 } from "./pipeline-plan";
@@ -51,7 +52,7 @@ describe("read_gates", () => {
 });
 
 describe("gate_for_stage", () => {
-	test("prefers the transition out of the stage over a substring match", () => {
+	test("matches the transition out of the stage (exact source key)", () => {
 		const read = read_gates({
 			"production→live": { type: "auto" },
 			"staging→production": { type: "manual" },
@@ -61,6 +62,16 @@ describe("gate_for_stage", () => {
 			expect(gate_for_stage(read.value, "production")?.key).toBe("production→live");
 			expect(gate_for_stage(read.value, "staging")?.key).toBe("staging→production");
 		}
+	});
+
+	test("the substring fallback is gone: a key that only ends with the stage does not match", () => {
+		// A run waiting at a gate has current_stage = the gate's SOURCE stage; a
+		// run parked ON the target stage has no outbound gate. The old `includes`
+		// fallback matched the target too and masked fixtures seeded with the
+		// wrong stage.
+		const read = read_gates({ "staging→atomic-prod": { type: "manual" } });
+		expect(read.ok).toBe(true);
+		if (read.ok) expect(gate_for_stage(read.value, "atomic-prod")).toBeNull();
 	});
 
 	test("returns null when no key matches", () => {
@@ -73,6 +84,62 @@ describe("gate_for_stage", () => {
 		const read = read_gates({ "staging→production": { type: "manual", verdict: "approved" } });
 		expect(read.ok).toBe(true);
 		if (read.ok) expect(gate_for_stage(read.value, "staging")?.gate.verdict).toBe("approved");
+	});
+});
+
+describe("run_stage_line", () => {
+	test("an external wait names the gate's TARGET stage, not the stage it left", () => {
+		// current_stage "staging" (the state machine persists the just-deployed
+		// stage) + gate `staging→production` → the human answer is "production".
+		expect(run_stage_line(LIVE_EXTERNAL_RUN)).toBe("production");
+	});
+
+	test("an orchestrated wait names the gate's target too", () => {
+		// A gradual run waiting at `onebox→wave1` has current_stage "onebox".
+		expect(
+			run_stage_line({
+				status: "awaiting_approval",
+				current_stage: "onebox",
+				resolved_gates: {
+					"staging→onebox": { type: "manual" },
+					"onebox→wave1": { type: "auto", afterBake: true },
+				},
+			}),
+		).toBe("wave1");
+	});
+
+	test("deploying returns current_stage verbatim", () => {
+		expect(
+			run_stage_line({
+				status: "deploying",
+				current_stage: "production",
+				resolved_gates: { "staging→production": { type: "manual" } },
+			}),
+		).toBe("production");
+	});
+
+	test("unreadable gates fall back to current_stage, not null", () => {
+		expect(
+			run_stage_line({
+				status: "awaiting_approval",
+				current_stage: "staging",
+				resolved_gates: { "staging→production": { type: "nonsense" } },
+			}),
+		).toBe("staging");
+	});
+
+	test("a wait whose gate is missing falls back to current_stage", () => {
+		expect(
+			run_stage_line({
+				status: "awaiting_approval",
+				current_stage: "staging",
+				resolved_gates: {},
+			}),
+		).toBe("staging");
+	});
+
+	test("a null current_stage stays null", () => {
+		expect(run_stage_line({ status: "awaiting_approval", current_stage: null, resolved_gates: {} })).toBeNull();
 	});
 });
 

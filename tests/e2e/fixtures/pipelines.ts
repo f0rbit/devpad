@@ -6,9 +6,10 @@
  * (`createBunDatabase` / `migrateBunDatabase` from `@devpad/schema/database/bun`)
  * so the migrated schema matches exactly. Seeds — idempotently, via
  * delete-then-insert on FIXED ids — a user, a project, a pipeline_package, and
- * four pipeline_run rows (orchestrated completed + awaiting_approval, external
- * awaiting_approval + unconfirmed) with a realistic `pipeline_stage_event`
- * history each, plus one analysis_template, mirroring the insert shapes in
+ * five pipeline_run rows (orchestrated completed + awaiting_approval, external
+ * awaiting_approval + superseded + unconfirmed) with a realistic
+ * `pipeline_stage_event` history each, plus one analysis_template, mirroring
+ * the insert shapes in
  * `packages/worker/src/__tests__/pipelines-dashboard.test.ts` (`seed_baseline`)
  * and `packages/pipelines/__tests__/integration/helpers.ts`.
  *
@@ -45,6 +46,7 @@ import { in_chunks, rows_per_insert } from "./d1-batch";
 import {
 	E2E_AWAITING_STAGE,
 	E2E_COMMIT_SHA,
+	E2E_COMMIT_SHA_SUPERSEDED,
 	E2E_DISPATCH_ID,
 	E2E_EXTERNAL_PROJECT_ID,
 	E2E_PKG_EXTERNAL_ID,
@@ -54,6 +56,7 @@ import {
 	E2E_RUN_AWAITING,
 	E2E_RUN_COMPLETED,
 	E2E_RUN_EXT_AWAITING,
+	E2E_RUN_EXT_SUPERSEDED,
 	E2E_RUN_EXT_UNCONFIRMED,
 	E2E_SESSION_ID,
 	E2E_TEMPLATE_ID,
@@ -68,6 +71,7 @@ import {
 export {
 	E2E_AWAITING_STAGE,
 	E2E_COMMIT_SHA,
+	E2E_COMMIT_SHA_SUPERSEDED,
 	E2E_EXTERNAL_PROJECT_ID,
 	E2E_PKG_EXTERNAL_ID,
 	E2E_PKG_ID,
@@ -76,6 +80,7 @@ export {
 	E2E_RUN_AWAITING,
 	E2E_RUN_COMPLETED,
 	E2E_RUN_EXT_AWAITING,
+	E2E_RUN_EXT_SUPERSEDED,
 	E2E_RUN_EXT_UNCONFIRMED,
 	E2E_SESSION_ID,
 	E2E_TEMPLATE_ID,
@@ -100,6 +105,10 @@ const SEED_AT = Date.now();
 const SEED_NOW = new Date(SEED_AT).toISOString();
 const RUN_STARTED = new Date(SEED_AT - 2 * 60 * 60 * 1000).toISOString();
 const RUN_FINISHED = new Date(SEED_AT - 2 * 60 * 60 * 1000 + 5 * 60 * 1000).toISOString();
+// The superseded run is the OLDER waiter: created 15 minutes before the run
+// that superseded it, and finished (marked superseded) at the same moment as
+// the other finished fixture. Both stay well inside the 24h dashboard window.
+const RUN_SUPERSEDED_STARTED = new Date(SEED_AT - 2 * 60 * 60 * 1000 - 15 * 60 * 1000).toISOString();
 
 /**
  * Open `file` with the shipped bun drizzle helpers, creating + migrating it if
@@ -274,7 +283,10 @@ export async function seed_pipeline_fixtures(db: DrizzleDatabase): Promise<void>
 		shape: "atomic",
 		kind: "deploy",
 		status: "awaiting_approval",
-		current_stage: E2E_AWAITING_STAGE,
+		// Real shape: a gate wait parks the run on the stage the gate LEAVES
+		// (`stages[stage_index].name`, the just-deployed stage). The gate key
+		// below targets atomic-prod.
+		current_stage: "staging",
 		resolved_rollout: { type: "atomic" },
 		resolved_gates: { [`staging→${E2E_AWAITING_STAGE}`]: { type: "manual" } },
 		forced_atomic_reason: null,
@@ -291,7 +303,9 @@ export async function seed_pipeline_fixtures(db: DrizzleDatabase): Promise<void>
 	// External runs target a COMMIT (`version_set_id` null, exactly-one
 	// invariant is code-enforced at the service boundary). The external
 	// plan walks staging (CI-own, skipped here) then production with an
-	// always-manual gate, so `awaiting_approval` sits on `production`.
+	// always-manual gate, so the production-gate wait parks the run on
+	// `staging` — the stage the gate LEAVES (same shape the state machine
+	// persists for orchestrated runs).
 	await db.insert(pipeline_run).values({
 		id: E2E_RUN_EXT_AWAITING,
 		package_id: E2E_PKG_EXTERNAL_ID,
@@ -300,7 +314,7 @@ export async function seed_pipeline_fixtures(db: DrizzleDatabase): Promise<void>
 		shape: "atomic",
 		kind: "deploy",
 		status: "awaiting_approval",
-		current_stage: "production",
+		current_stage: "staging",
 		resolved_rollout: { type: "atomic" },
 		resolved_gates: { "staging→production": { type: "manual" } },
 		forced_atomic_reason: null,
@@ -308,6 +322,34 @@ export async function seed_pipeline_fixtures(db: DrizzleDatabase): Promise<void>
 		finished_at: null,
 		created_at: RUN_STARTED,
 		updated_at: RUN_STARTED,
+		created_by: "api",
+		modified_by: "api",
+		protected: false,
+		deleted: false,
+	} as never);
+
+	// `superseded` (pipeline-supersede plan): this OLDER external run was
+	// waiting at the same (package, stage) gate when the awaiting run above
+	// arrived, so the convergent supersede marked it terminal and pointed
+	// `superseded_by` at the newer run. The run-detail page renders
+	// "superseded by <short sha>" linking to that run.
+	await db.insert(pipeline_run).values({
+		id: E2E_RUN_EXT_SUPERSEDED,
+		package_id: E2E_PKG_EXTERNAL_ID,
+		version_set_id: null,
+		commit_sha: E2E_COMMIT_SHA_SUPERSEDED,
+		shape: "atomic",
+		kind: "deploy",
+		status: "superseded",
+		current_stage: "staging",
+		superseded_by: E2E_RUN_EXT_AWAITING,
+		resolved_rollout: { type: "atomic" },
+		resolved_gates: { "staging→production": { type: "manual" } },
+		forced_atomic_reason: null,
+		started_at: RUN_SUPERSEDED_STARTED,
+		finished_at: RUN_FINISHED,
+		created_at: RUN_SUPERSEDED_STARTED,
+		updated_at: RUN_FINISHED,
 		created_by: "api",
 		modified_by: "api",
 		protected: false,
@@ -477,6 +519,37 @@ const STAGE_EVENTS: readonly StageEventSeed[] = [
 		at_min: 4.5,
 		payload: { gate: "manual" },
 	},
+	// The superseded run: same staging deploy, then replaced while it waited
+	// for the same production gate. The `superseded` event's stage_name is the
+	// stage it was waiting on; `by_target` is the newer run's commit.
+	{
+		run_id: E2E_RUN_EXT_SUPERSEDED,
+		stage_name: "staging",
+		kind: "deploy_started",
+		at_min: 0,
+		payload: { sha: E2E_COMMIT_SHA_SUPERSEDED },
+	},
+	{
+		run_id: E2E_RUN_EXT_SUPERSEDED,
+		stage_name: "staging",
+		kind: "deploy_completed",
+		at_min: 4,
+		payload: { sha: E2E_COMMIT_SHA_SUPERSEDED },
+	},
+	{
+		run_id: E2E_RUN_EXT_SUPERSEDED,
+		stage_name: "production",
+		kind: "approval_requested",
+		at_min: 4.5,
+		payload: { gate: "manual" },
+	},
+	{
+		run_id: E2E_RUN_EXT_SUPERSEDED,
+		stage_name: "staging",
+		kind: "superseded",
+		at_min: 5,
+		payload: { superseded_by: E2E_RUN_EXT_AWAITING, by_target: E2E_COMMIT_SHA },
+	},
 	{
 		run_id: E2E_RUN_EXT_UNCONFIRMED,
 		stage_name: "staging",
@@ -514,7 +587,13 @@ const STAGE_EVENTS: readonly StageEventSeed[] = [
 	},
 ];
 
-const STAGE_EVENT_RUNS = [E2E_RUN_COMPLETED, E2E_RUN_AWAITING, E2E_RUN_EXT_AWAITING, E2E_RUN_EXT_UNCONFIRMED];
+const STAGE_EVENT_RUNS = [
+	E2E_RUN_COMPLETED,
+	E2E_RUN_AWAITING,
+	E2E_RUN_EXT_AWAITING,
+	E2E_RUN_EXT_SUPERSEDED,
+	E2E_RUN_EXT_UNCONFIRMED,
+];
 
 const stage_event_rows = () =>
 	STAGE_EVENTS.map((event, i) => ({
@@ -533,6 +612,7 @@ async function delete_fixtures(db: DrizzleDatabase): Promise<void> {
 	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_AWAITING));
 	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_COMPLETED));
 	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_EXT_AWAITING));
+	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_EXT_SUPERSEDED));
 	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_EXT_UNCONFIRMED));
 	await db.delete(pipeline_analysis_template).where(eq(pipeline_analysis_template.id, E2E_TEMPLATE_ID));
 	await db.delete(pipeline_package).where(eq(pipeline_package.id, E2E_PKG_ID));
