@@ -196,9 +196,16 @@ describe("count_runs", () => {
 		const counts = count_runs(statuses.map((status) => ({ status })));
 		expect(counts.total).toBe(statuses.length);
 		expect(counts.in_flight).toBe(statuses.filter((s) => RUN_IN_FLIGHT[s]).length);
-		expect(counts.completed + counts.failed + counts.cancelled + counts.rolled_back + counts.in_flight).toBe(
-			counts.total,
-		);
+		// `superseded` counts toward total only — it is not a rollback.
+		const named = counts.completed + counts.failed + counts.cancelled + counts.rolled_back + counts.in_flight;
+		expect(counts.total - named).toBe(1);
+	});
+
+	test("superseded counts toward total only", () => {
+		const counts = count_runs([{ status: "superseded" }]);
+		expect(counts.total).toBe(1);
+		expect(counts.in_flight).toBe(0);
+		expect(counts.completed + counts.failed + counts.cancelled + counts.rolled_back).toBe(0);
 	});
 
 	test("unconfirmed runs count as in flight", () => {

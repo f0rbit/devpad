@@ -23,6 +23,7 @@ const ACTIONABLE: Record<RunStatus, boolean> = {
 	rolled_back: false,
 	failed: false,
 	cancelled: false,
+	superseded: false,
 };
 
 const target_of = (run: PipelineRun): string | null => {

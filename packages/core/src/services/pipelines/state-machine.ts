@@ -142,7 +142,7 @@ export type TransitionResult = {
 	emit: TransitionOutput;
 };
 
-const TERMINAL: ReadonlySet<RunStatus> = new Set(["completed", "rolled_back", "failed", "cancelled"]);
+const TERMINAL: ReadonlySet<RunStatus> = new Set(["completed", "rolled_back", "failed", "cancelled", "superseded"]);
 
 export const is_terminal_status = (status: RunStatus): boolean => TERMINAL.has(status);
 
@@ -415,6 +415,7 @@ export const transition = (
 		case "failed":
 		case "cancelled":
 		case "rolled_back":
+		case "superseded":
 		default: {
 			return err({
 				code: "invalid_event",

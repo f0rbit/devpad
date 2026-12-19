@@ -22,6 +22,7 @@ export const RUN_IN_FLIGHT = {
 	rolled_back: false,
 	failed: false,
 	cancelled: false,
+	superseded: false,
 } as const satisfies Record<RunStatus, boolean>;
 
 /** A human needs to look: a gate waits on them, or CI never reported back. */
@@ -36,6 +37,7 @@ export const RUN_NEEDS_HUMAN = {
 	rolled_back: false,
 	failed: false,
 	cancelled: false,
+	superseded: false,
 } as const satisfies Record<RunStatus, boolean>;
 
 /** `RUN_NEEDS_HUMAN` as a list, for per-status queries (the project tab count). */

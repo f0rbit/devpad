@@ -110,6 +110,7 @@ export const RUN_STATUS = {
 	rolled_back: { tone: "neutral", label: "rolled back", icon: "rotate-ccw" },
 	failed: { tone: "error", label: "failed", icon: "x" },
 	cancelled: { tone: "neutral", label: "cancelled", icon: "ban" },
+	superseded: { tone: "neutral", label: "superseded", icon: "archive" },
 } as const satisfies Record<RunStatus, StatusSpec>;
 
 // Pure per-status facts live with the pipelines service (no UI dependency); re-exported here so the
@@ -132,6 +133,7 @@ export const STAGE_EVENT = {
 	rollback_completed: { tone: "neutral", label: "rollback completed", icon: "rotate-ccw" },
 	warning: { tone: "warning", label: "warning", icon: "triangle-alert" },
 	error: { tone: "error", label: "error", icon: "x" },
+	superseded: { tone: "neutral", label: "superseded", icon: "archive" },
 } as const satisfies Record<StageEventKind, StatusSpec>;
 
 /**
