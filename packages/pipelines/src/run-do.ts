@@ -29,8 +29,10 @@ import {
 	apply_external_event,
 	approve_stage,
 	cancel_run,
+	external_plan,
 	get_run,
 	is_terminal_status,
+	parse_external_target,
 	redispatch,
 	request_rollback,
 	tick_bake_complete,
@@ -39,11 +41,13 @@ import {
 import type {
 	AdvanceError,
 	ExternalEventInput,
+	ExternalEventOutcome,
 	ResolvedPlan,
 	RunDeps,
 	RunEvent,
 	TransitionOutput,
 } from "@devpad/core/services/pipelines";
+import { get_package } from "@devpad/core/services/pipelines/packages";
 import type { Result } from "@f0rbit/corpus";
 import { z } from "zod";
 import { resolved_plan_schema } from "./plan-schema";
@@ -225,9 +229,51 @@ export const make_run_handler = (ctx: DoCtx, services: RunDoServices) => {
 		await ctx.storage.put(STORAGE_KEYS.alarm_purpose, "bake" satisfies AlarmPurpose);
 	};
 
+	/**
+	 * The ONE alarm-arming funnel for every advancing handler
+	 * (pipeline-supersede plan, finding 2): advance, approve, alarm and
+	 * external-event. Arming happens ONLY through this helper, so no
+	 * path can skip it — `handle_external_event` used to return without
+	 * re-arming at all. Accepts a plain `TransitionOutput` result (from
+	 * `advance_run`/`approve_stage`/`tick_*`) or an
+	 * `ExternalEventOutcome` (arming only when `acted`). Non-ok results
+	 * arm nothing.
+	 */
+	const arm_after = async (
+		result: Result<TransitionOutput | ExternalEventOutcome, AdvanceError>,
+		plan: ResolvedPlan,
+	): Promise<void> => {
+		if (!result.ok) return;
+		const value = result.value;
+		if ("acted" in value) {
+			if (value.acted) await schedule_alarm_if_needed(value.output, plan);
+			return;
+		}
+		await schedule_alarm_if_needed(value, plan);
+	};
+
+	/**
+	 * The package-derived plan for THIS run — the same reconstruction
+	 * core's external-event path uses (`external_event_plan` in
+	 * `runs.ts`). Plan reconstruction, not transition logic: the DO must
+	 * not keep business rules, but it needs a plan to arm against, and
+	 * the stored snapshot can go stale when the package's timeout is
+	 * updated. `null` = cannot reconstruct → arming is skipped, exactly
+	 * like `plan_unavailable` in the route layer.
+	 */
+	const package_plan_for_run = async (): Promise<ResolvedPlan | null> => {
+		const run = await get_run(services.deps.db, run_id);
+		if (!run.ok) return null;
+		const pkg = await get_package(services.deps.db, run.value.package_id);
+		if (!pkg.ok) return null;
+		const external_target = parse_external_target(pkg.value.external_target);
+		if (!external_target.ok) return null;
+		return external_plan(external_target.value, run.value.commit_sha ?? "", run.value.kind);
+	};
+
 	const advance = async (plan: ResolvedPlan, event: RunEvent): Promise<Result<TransitionOutput, AdvanceError>> => {
 		const result = await advance_run(services.deps, run_id, event, plan);
-		if (result.ok) await schedule_alarm_if_needed(result.value, plan);
+		await arm_after(result, plan);
 		return result;
 	};
 
@@ -256,7 +302,7 @@ export const make_run_handler = (ctx: DoCtx, services: RunDoServices) => {
 			},
 			plan,
 		);
-		if (result.ok) await schedule_alarm_if_needed(result.value, plan);
+		await arm_after(result, plan);
 		return result_to_response(result, { route: "approve", run_id });
 	};
 
@@ -304,6 +350,10 @@ export const make_run_handler = (ctx: DoCtx, services: RunDoServices) => {
 			payload: parsed.data.payload,
 		};
 		const result = await apply_external_event(services.deps, run_id, input);
+		if (result.ok) {
+			const plan = await package_plan_for_run();
+			if (plan !== null) await arm_after(result, plan);
+		}
 		return result_to_response(result, { route: "external-event", run_id });
 	};
 
@@ -383,14 +433,14 @@ export const make_run_handler = (ctx: DoCtx, services: RunDoServices) => {
 			await ctx.storage.deleteAlarm();
 			if (!run.ok || run.value.status !== "deploying") return;
 			const timed_out = await tick_deploy_timeout(services.deps, run_id, plan);
-			if (timed_out.ok) await schedule_alarm_if_needed(timed_out.value, plan);
-			else log_5xx("alarm:external_timeout", run_id, error_to_status(timed_out.error), timed_out.error);
+			if (!timed_out.ok) log_5xx("alarm:external_timeout", run_id, error_to_status(timed_out.error), timed_out.error);
+			await arm_after(timed_out, plan);
 			return;
 		}
 
 		const result = await tick_bake_complete(services.deps, run_id, plan);
-		if (result.ok) await schedule_alarm_if_needed(result.value, plan);
-		else log_5xx("alarm:bake", run_id, error_to_status(result.error), result.error);
+		if (!result.ok) log_5xx("alarm:bake", run_id, error_to_status(result.error), result.error);
+		await arm_after(result, plan);
 	};
 
 	return { handle, fire_alarm, persist_plan, advance };
