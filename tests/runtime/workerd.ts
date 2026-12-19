@@ -77,6 +77,57 @@ export type OutboundHandler = (request: Request) => Response | Promise<Response>
 
 type MiniflareD1 = Awaited<ReturnType<Miniflare["getD1Database"]>>;
 
+const is_connection_reset = (error: unknown): boolean => {
+	if (!(error instanceof Error)) return false;
+	const code = "code" in error ? error.code : undefined;
+	return code === "ECONNRESET" || error.message.includes("ECONNRESET") || is_connection_reset(error.cause);
+};
+
+/**
+ * Miniflare drives every uncached proxy-stub property read and first call
+ * synchronously: `SynchronousFetcher` (miniflare/dist/src/index.js:92258) runs
+ * the POST (`MF-Op-Sync`) in a worker thread on an undici `Pool` with default
+ * keep-alive (:92216) that the harness cannot configure. After an idle gap
+ * workerd can close a pooled socket just as the next call reuses it; undici
+ * never retries a POST, so the call dies with ECONNRESET ~1ms in, before
+ * workerd has read the request. Every D1 call here is one POST to a local
+ * workerd, so re-issuing it once is the transport-level recovery the pool
+ * lacks; a second reset (workerd really gone) propagates unchanged.
+ *
+ * Accepted risk (test-only): the error shape cannot say whether workerd had
+ * already executed the statement, so a reset AFTER execution would apply a
+ * write twice. The observed failures are all pre-read stale-socket resets, and
+ * a double-applied insert fails loudly (UNIQUE/FK), never silently.
+ */
+const retry_reset = <T>(call: () => T): T => {
+	const first = try_catch(call, (error) => error);
+	if (first.ok) {
+		const value = first.value;
+		if (!(value instanceof Promise)) return value;
+		// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- T is the Promise's own type
+		return value.catch((error: unknown) => {
+			if (!is_connection_reset(error)) throw error;
+			return call();
+		}) as T;
+	}
+	if (!is_connection_reset(first.error)) throw first.error;
+	return call();
+};
+
+const RESETTABLE_CHAIN = new Set<PropertyKey>(["prepare", "bind"]);
+
+const resilient = <T extends object>(target: T): T =>
+	new Proxy(target, {
+		get: (stub, key) => {
+			const value: unknown = retry_reset((): unknown => Reflect.get(stub, key));
+			if (typeof value !== "function") return value;
+			return (...args: unknown[]) => {
+				const result: unknown = retry_reset((): unknown => Reflect.apply(value, stub, args));
+				return RESETTABLE_CHAIN.has(key) && typeof result === "object" && result !== null ? resilient(result) : result;
+			};
+		},
+	});
+
 export type WorkerdHandle = {
 	/** Base URL of the booted Worker (`http://127.0.0.1:<port>/`). */
 	url: string;
@@ -912,10 +963,11 @@ export const start_workerd = async (options: StartOptions): Promise<Result<Worke
 		return err({ kind: "start_failed", message: d1.error });
 	}
 
+	const guarded_d1 = resilient(d1.value);
 	return ok({
 		url,
-		d1: d1.value,
-		drizzle: createD1Database(d1.value),
+		d1: guarded_d1,
+		drizzle: createD1Database(guarded_d1),
 		outbound: () => recorder.requests,
 		persist_dir,
 		fetch_fixture: async (script, path, init = {}) => {
