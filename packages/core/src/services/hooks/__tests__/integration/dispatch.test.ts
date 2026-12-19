@@ -7,6 +7,7 @@ import {
 	type ActionExecutor,
 	type ActionResult,
 	drain_pending_events,
+	delivery_disposition,
 	drain_stale_events,
 	InMemoryDispatcher,
 	process_task_event,
@@ -208,5 +209,19 @@ describe("hook dispatch (task A3.3)", () => {
 		expect(result).toEqual({ ok: true, value: 1 });
 		expect(dispatcher.sent.map((m) => m.event_id)).toEqual([stale_event.event_id]);
 		expect(dispatcher.sent.map((m) => m.event_id)).not.toContain(fresh_event.event_id);
+	});
+});
+
+describe("queue delivery disposition", () => {
+	test("a not_found event is acked (terminal), never retried", () => {
+		expect(
+			delivery_disposition({ ok: false, error: { kind: "not_found", resource: "task_event", id: "evt_gone" } }),
+		).toBe("ack");
+	});
+
+	test("other errors retry; ok outcomes pass through", () => {
+		expect(delivery_disposition({ ok: false, error: { kind: "db_error", message: "boom" } })).toBe("retry");
+		expect(delivery_disposition({ ok: true, value: "retry" })).toBe("retry");
+		expect(delivery_disposition({ ok: true, value: "ack" })).toBe("ack");
 	});
 });

@@ -5,6 +5,7 @@ import {
 	type ActionExecutor,
 	CFQueueProvider,
 	compose_executors,
+	delivery_disposition,
 	type DispatchProvider,
 	InMemoryDispatcher,
 	PipelineActionExecutor,
@@ -602,12 +603,8 @@ export function createUnifiedWorker(
 
 			for (const message of batch.messages) {
 				const result = await process_task_event(db, { pulse, executor }, message.body.event_id);
-				if (!result.ok) {
-					console.error("[worker] hook dispatch failed:", result.error);
-					message.retry();
-					continue;
-				}
-				if (result.value === "retry") {
+				if (!result.ok) console.error("[worker] hook dispatch failed:", result.error);
+				if (delivery_disposition(result) === "retry") {
 					message.retry();
 				} else {
 					message.ack();
