@@ -51,6 +51,7 @@
 		"./services/pipelines/packages": "./src/services/pipelines/packages.ts",
 		"./services/pipelines/state-machine": "./src/services/pipelines/state-machine.ts",
 		"./services/pipelines/runs": "./src/services/pipelines/runs.ts",
+		"./services/pipelines/supersede": "./src/services/pipelines/supersede.ts",
 		"./services/pipelines/deploy": "./src/services/pipelines/deploy.ts",
 		"./services/pipelines/rollback": "./src/services/pipelines/rollback.ts",
 		"./ui": "./src/ui/index.ts",
