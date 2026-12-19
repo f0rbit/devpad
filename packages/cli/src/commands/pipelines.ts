@@ -13,6 +13,13 @@ import { createInterface } from "node:readline/promises";
 import { try_catch } from "@f0rbit/corpus";
 import { type ApiClient, ApiClient as ApiClientCtor } from "@devpad/api";
 import {
+	type PipelineRunWire,
+	pipeline_run_list_wire,
+	type PipelinesSupersedeStaleWire,
+	pipelines_supersede_stale_wire,
+	pipelines_wire_envelope,
+} from "@devpad/schema/pipelines";
+import {
 	derive_template_vars,
 	render_template as render_pkg_template,
 	SCAFFOLDER_TEMPLATES,
@@ -41,9 +48,23 @@ import {
 	is_sha_like,
 	type OrchestratorHttpInput,
 	resolve_runs_start_flags,
+	type Verified,
 } from "../pipelines-verify";
+import {
+	describe_run,
+	type StaleGroup,
+	type TidyHttpEnv,
+	type TidyRun,
+	group_stale,
+	in_flight_statuses,
+	parse_duration,
+	resolve_tidy_http,
+	run_age_ms,
+	run_mode,
+	select_stuck,
+} from "../pipelines-tidy";
 import { created_output_mode, print_created } from "../output";
-import { fail_with, make_spinner, print_next_steps as print_next_steps_shared } from "../printer";
+import { type Spinner, fail_with, make_spinner, print_next_steps as print_next_steps_shared } from "../printer";
 import { type ScaffolderError, scaffold_package } from "../scaffolder/index";
 import type { DefaultGateKind, RolloutMode } from "../scaffolder/types";
 
@@ -994,6 +1015,306 @@ export const action_runs_verify_dispatch = async (options: RunsVerifyDispatchOpt
 	spinner.succeed(`dispatch verified: run ${options.run} @ ${options.sha.slice(0, 7)} (stage ${options.stage})`);
 };
 
+// ─── runs stale + runs supersede-stale (pipeline-supersede ops) ────
+//
+// Both verbs use direct-orchestrator HTTP, the same mode as
+// `runs start --sha` — no new ApiClient methods. The admin bearer comes
+// from DEVPAD_PIPELINES_TOKEN (PIPELINES_TOKEN fallback, the operator's
+// .env) and is never printed. Responses parse through the
+// `@devpad/schema/pipelines` wire schemas; the decision/filter logic is
+// the pure `../pipelines-tidy` helpers (unit-tested).
+
+type RunsStaleOptions = {
+	olderThan?: string;
+	json?: boolean;
+	orchestratorUrl?: string;
+	token?: string;
+};
+
+type RunsSupersedeStaleOptions = {
+	package: string;
+	dryRun?: boolean;
+	cancelStuckOlderThan?: string;
+	json?: boolean;
+	orchestratorUrl?: string;
+	token?: string;
+};
+
+const LIST_RUNS_LIMIT = 200;
+
+const RUN_LIST_ENVELOPE = pipelines_wire_envelope(pipeline_run_list_wire);
+const SUPERSEDE_STALE_ENVELOPE = pipelines_wire_envelope(pipelines_supersede_stale_wire);
+
+type WireEnvelopeData<T> = { ok: true; value: T } | { ok: false; error: { code?: string; message?: string } };
+type WireEnvelopeParser<T> = {
+	safeParse: (
+		data: unknown,
+	) => { success: true; data: WireEnvelopeData<T> } | { success: false; error: { message?: string } };
+};
+
+const error_message_of = (raw: unknown): string | null => {
+	if (typeof raw !== "object" || raw === null) return null;
+	const error = Reflect.get(raw, "error");
+	if (typeof error !== "object" || error === null) return null;
+	const code = Reflect.get(error, "code");
+	const message = Reflect.get(error, "message");
+	const label = typeof code === "string" ? code : "unknown_error";
+	return typeof message === "string" ? `${label}: ${message}` : label;
+};
+
+/**
+ * GET/POST a `{ ok, value | error }`-enveloped orchestrator route and
+ * parse the body with the given wire envelope. Non-2xx AND a parsed
+ * `{ ok: false }` body both surface as a typed error carrying the
+ * server's code/message.
+ */
+const fetch_envelope = async <T>(
+	http: OrchestratorHttpInput,
+	method: "GET" | "POST",
+	route_path: string,
+	parser: WireEnvelopeParser<T>,
+	body?: string,
+): Promise<Verified<T>> => {
+	let response: Response;
+	const init: RequestInit = {
+		method,
+		headers: {
+			authorization: `Bearer ${http.pipelines_token}`,
+			...(body !== undefined ? { "content-type": "application/json" } : {}),
+		},
+	};
+	if (body !== undefined) init.body = body;
+	try {
+		response = await fetch(`${http.pipelines_url.replace(/\/$/, "")}${route_path}`, init);
+	} catch (cause) {
+		return { ok: false, error: `orchestrator unreachable: ${cause instanceof Error ? cause.message : String(cause)}` };
+	}
+	const text = await response.text();
+	let raw: unknown = null;
+	if (text !== "") {
+		const parsed = try_catch(
+			(): unknown => JSON.parse(text),
+			(e: unknown) => e,
+		);
+		if (parsed.ok) raw = parsed.value;
+	}
+	const checked = parser.safeParse(raw);
+	if (!checked.success) {
+		return {
+			ok: false,
+			error: `${method} ${route_path} answered HTTP ${String(response.status)} with an unexpected body shape (${
+				checked.error.message ?? "no detail"
+			})`,
+		};
+	}
+	if (!checked.data.ok) {
+		const detail = read_envelope_error(checked.data.error);
+		return { ok: false, error: `${method} ${route_path} failed: ${detail}` };
+	}
+	return { ok: true, value: checked.data.value };
+};
+
+const read_envelope_error = (error: { code?: string; message?: string }): string => {
+	const parts = [error.code ?? "unknown_error"];
+	if (error.message !== undefined) parts.push(error.message);
+	return parts.join(": ");
+};
+
+/**
+ * POST `/runs/:id/cancel`. The DO's ack value (`{ kind: "done" }`) has
+ * no wire schema; the CLI only needs the ok/error split, so the body is
+ * read defensively without a cast.
+ */
+const cancel_run_over_http = async (http: OrchestratorHttpInput, run_id: string): Promise<Verified<null>> => {
+	let response: Response;
+	try {
+		response = await fetch(`${http.pipelines_url.replace(/\/$/, "")}/runs/${encodeURIComponent(run_id)}/cancel`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${http.pipelines_token}` },
+		});
+	} catch (cause) {
+		return { ok: false, error: `orchestrator unreachable: ${cause instanceof Error ? cause.message : String(cause)}` };
+	}
+	const text = await response.text();
+	let raw: unknown = null;
+	if (text !== "") {
+		const parsed = try_catch(
+			(): unknown => JSON.parse(text),
+			(e: unknown) => e,
+		);
+		if (parsed.ok) raw = parsed.value;
+	}
+	const message = error_message_of(raw) ?? `HTTP ${String(response.status)} ${response.statusText}`;
+	if (!response.ok) return { ok: false, error: `POST /runs/${run_id}/cancel failed: ${message}` };
+	if (typeof raw === "object" && raw !== null && Reflect.get(raw, "ok") === false)
+		return { ok: false, error: `POST /runs/${run_id}/cancel failed: ${message}` };
+	return { ok: true, value: null };
+};
+
+const tidy_env = (): TidyHttpEnv => ({
+	devpad_pipelines_url: process.env.DEVPAD_PIPELINES_URL,
+	devpad_pipelines_token: process.env.DEVPAD_PIPELINES_TOKEN,
+	pipelines_token: process.env.PIPELINES_TOKEN,
+});
+
+/** One `GET /runs?status=<s>&limit=<cap>` per in-flight status. */
+const fetch_runs_by_status = async (http: OrchestratorHttpInput, spinner: Spinner): Promise<PipelineRunWire[]> => {
+	const all: PipelineRunWire[] = [];
+	for (const status of in_flight_statuses()) {
+		const fetched = await fetch_envelope<PipelineRunWire[]>(
+			http,
+			"GET",
+			`/runs?status=${status}&limit=${String(LIST_RUNS_LIMIT)}`,
+			RUN_LIST_ENVELOPE,
+		);
+		if (!fetched.ok) return fail_with(spinner, `stale census failed: ${fetched.error}`);
+		if (fetched.value.length >= LIST_RUNS_LIMIT) {
+			console.error(
+				chalk.yellow(
+					`warning: status ${status} returned the ${String(LIST_RUNS_LIMIT)} row cap; older runs may be missing`,
+				),
+			);
+		}
+		all.push(...fetched.value);
+	}
+	return all;
+};
+
+/**
+ * `pipelines runs stale` - read-only census of non-terminal runs,
+ * grouped by status, one line per run (id, package, kind, mode, stage,
+ * age). Wired as root `bun run pipelines:stale`.
+ */
+export const action_runs_stale = async (options: RunsStaleOptions): Promise<void> => {
+	const spinner = make_spinner("Listing stale pipeline runs...").start();
+	let older_than_ms = 0;
+	if (options.olderThan !== undefined) {
+		const older = parse_duration(options.olderThan);
+		if (!older.ok) return fail_with(spinner, `--older-than: ${older.error}`);
+		older_than_ms = older.value;
+	}
+	const http = resolve_tidy_http(options, tidy_env());
+	if (!http.ok) return fail_with(spinner, `stale census ${http.error}`);
+
+	const now = Date.now();
+	const runs = await fetch_runs_by_status(http.value, spinner);
+	const groups = group_stale(runs, now, older_than_ms);
+	if (options.json === true) {
+		console.log(
+			JSON.stringify({
+				now: new Date(now).toISOString(),
+				older_than_ms,
+				groups: groups.map((group: StaleGroup) => ({
+					status: group.status,
+					runs: group.runs.map((run: TidyRun) => ({
+						id: run.id,
+						package_id: run.package_id,
+						kind: run.kind,
+						mode: run_mode(run),
+						stage: run.current_stage,
+						age_ms: run_age_ms(run, now),
+					})),
+				})),
+			}),
+		);
+		return;
+	}
+
+	const stale_count = groups.reduce((sum, group) => sum + group.runs.length, 0);
+	spinner.succeed(
+		`${String(stale_count)} non-terminal run(s) in ${String(groups.length)} status group(s)` +
+			(older_than_ms > 0 ? ` (older than ${options.olderThan ?? ""})` : ""),
+	);
+	if (stale_count === 0) return;
+	for (const group of groups) {
+		console.log(`  ${chalk.cyan(group.status)} (${String(group.runs.length)})`);
+		for (const run of group.runs) console.log(`    ${describe_run(run, now)}`);
+	}
+};
+
+/**
+ * `pipelines runs supersede-stale --package <id>` - supersede every
+ * `awaiting_approval` deploy run of the package except the newest per
+ * stage, and (with `--cancel-stuck-older-than`) cancel orchestrated
+ * runs stuck in `deploying` past the duration. `--dry-run` only prints.
+ */
+export const action_runs_supersede_stale = async (options: RunsSupersedeStaleOptions): Promise<void> => {
+	const spinner = make_spinner(`Superseding stale runs for ${options.package}...`).start();
+	const dry_run = options.dryRun === true;
+	const http = resolve_tidy_http(options, tidy_env());
+	if (!http.ok) return fail_with(spinner, `supersede-stale ${http.error}`);
+
+	const posted = await fetch_envelope<PipelinesSupersedeStaleWire>(
+		http.value,
+		"POST",
+		`/packages/${encodeURIComponent(options.package)}/supersede-stale`,
+		SUPERSEDE_STALE_ENVELOPE,
+		JSON.stringify({ dry_run }),
+	);
+	if (!posted.ok) return fail_with(spinner, `supersede-stale failed: ${posted.error}`);
+
+	let stuck: TidyRun[] = [];
+	if (options.cancelStuckOlderThan !== undefined) {
+		const older = parse_duration(options.cancelStuckOlderThan);
+		if (!older.ok) return fail_with(spinner, `--cancel-stuck-older-than: ${older.error}`);
+		const fetched = await fetch_envelope<PipelineRunWire[]>(
+			http.value,
+			"GET",
+			`/runs?package_id=${encodeURIComponent(options.package)}&status=deploying&limit=${String(LIST_RUNS_LIMIT)}`,
+			RUN_LIST_ENVELOPE,
+		);
+		if (!fetched.ok) return fail_with(spinner, `stuck-run lookup failed: ${fetched.error}`);
+		stuck = select_stuck(fetched.value, Date.now(), older.value);
+	}
+
+	if (options.json === true) {
+		const cancelled: Array<{ id: string; result: string; error?: string }> = [];
+		if (!dry_run && stuck.length > 0) {
+			for (const run of stuck) {
+				const res = await cancel_run_over_http(http.value, run.id);
+				if (res.ok) cancelled.push({ id: run.id, result: "cancelled" });
+				else cancelled.push({ id: run.id, result: "failed", error: res.error });
+			}
+		}
+		console.log(
+			JSON.stringify({
+				dry_run,
+				package_id: options.package,
+				superseded: posted.value.superseded,
+				would_cancel: stuck.map((run: TidyRun) => run.id),
+				cancelled,
+			}),
+		);
+		return;
+	}
+
+	for (const s of posted.value.superseded) {
+		console.log(`  superseded ${chalk.bold(s.id)} @ ${s.stage} -> superseded by ${s.superseded_by}`);
+	}
+	spinner.succeed(
+		`${dry_run ? "(dry run) " : ""}${String(posted.value.superseded.length)} waiting run(s) superseded for ${options.package}`,
+	);
+	if (stuck.length === 0) return;
+	if (dry_run) {
+		for (const run of stuck) console.log(`  ${chalk.yellow("would cancel")}  ${describe_run(run, Date.now())}`);
+		console.log(chalk.yellow(`(dry run) ${String(stuck.length)} stuck run(s) would be cancelled`));
+		return;
+	}
+	let cancelled_count = 0;
+	let failed_count = 0;
+	for (const run of stuck) {
+		const res = await cancel_run_over_http(http.value, run.id);
+		if (res.ok) {
+			cancelled_count += 1;
+			console.log(`  ${chalk.green("cancelled")}  ${run.id}`);
+		} else {
+			failed_count += 1;
+			console.log(`  ${chalk.red("cancel failed")}  ${run.id}: ${res.error}`);
+		}
+	}
+	console.log(`cancel pass: ${String(cancelled_count)} cancelled, ${String(failed_count)} failed`);
+};
+
 // ─── packages subcommand actions ───────────────────────────────────
 //
 // `packages list / get / create / update / delete` wrap the API client
@@ -1739,6 +2060,36 @@ export const register_pipelines_commands = (
 		.option("--orchestrator-url <url>", "Orchestrator base URL (default: $DEVPAD_PIPELINES_URL)")
 		.option("--token <token>", "Bearer token (default: $DEVPAD_PIPELINES_TOKEN)")
 		.action(action_runs_verify_dispatch);
+
+	runs
+		.command("stale")
+		.description(
+			"Read-only census of non-terminal runs, grouped by status with per-run age " +
+				"(direct orchestrator HTTP via $DEVPAD_PIPELINES_URL + $DEVPAD_PIPELINES_TOKEN / $PIPELINES_TOKEN).",
+		)
+		.option("--older-than <dur>", "Only list runs older than this (30m|8h|7d; default: any age)")
+		.option("--json", "Machine-readable JSON output")
+		.option("--orchestrator-url <url>", "Orchestrator base URL (default: $DEVPAD_PIPELINES_URL)")
+		.option("--token <token>", "Bearer token (default: $DEVPAD_PIPELINES_TOKEN / $PIPELINES_TOKEN)")
+		.action(action_runs_stale);
+
+	runs
+		.command("supersede-stale")
+		.description(
+			"Ops cleanup (pipeline-supersede plan): supersede every awaiting_approval deploy run of --package " +
+				"except the newest per stage, optionally cancelling orchestrated runs stuck in deploying past " +
+				"--cancel-stuck-older-than. Admin bearer, direct orchestrator HTTP; use --dry-run first.",
+		)
+		.requiredOption("--package <id>", "Package ID")
+		.option("--dry-run", "Print what would be superseded/cancelled without writing")
+		.option(
+			"--cancel-stuck-older-than <dur>",
+			"Also cancel ORCHESTRATED runs stuck in deploying older than this (30m|8h|7d)",
+		)
+		.option("--json", "Machine-readable JSON output")
+		.option("--orchestrator-url <url>", "Orchestrator base URL (default: $DEVPAD_PIPELINES_URL)")
+		.option("--token <token>", "Bearer token (default: $DEVPAD_PIPELINES_TOKEN / $PIPELINES_TOKEN)")
+		.action(action_runs_supersede_stale);
 
 	const events = runs
 		.command("events")
