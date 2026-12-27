@@ -33,7 +33,7 @@ how runs roll out, but **does not deploy directly**.
   silently shipping a version without your bindings.
 - **Packages with their own infra should prefer `deploy_mode: external`.**
   While orchestrated mode preserves your existing bindings on every
-  promotion (see above), it never *provisions* new bindings — a
+  promotion (see above), it never _provisions_ new bindings — a
   binding declared in `infra.ts` but not yet live on Cloudflare won't
   appear on promoted versions. Solutions that add, rename, or re-edge
   bindings between deploys fit `deploy_mode: "external"` (see issue
@@ -52,7 +52,9 @@ directory-bundle/
 ├── grants.ts          # Upstream scopes per stage
 ├── wrangler.jsonc     # Wrangler-local dev only; CI uses infra.ts
 ├── e2e/               # Playwright tests against the live Worker URL
-└── .github/workflows/ # CI: build → upload artifacts → start pipeline run
+└── .github/
+    ├── ci.json        # Gate command + required status checks
+    └── workflows/     # Deploy: build → upload artifacts → start pipeline run
 ```
 
 ## Local dev
@@ -75,7 +77,7 @@ formatting.
 bun run lint       # oxlint . && eslint .
 bun run lint:fix   # oxlint --fix . && eslint --fix .
 bun run fmt        # oxfmt .
-bun run fmt:check  # oxfmt --check . (CI gate)
+bun run fmt:check  # oxfmt --check . (part of the gate)
 ```
 
 - **oxfmt owns formatting.** Don't hand-format — run `bun run fmt`
@@ -88,16 +90,27 @@ bun run fmt:check  # oxfmt --check . (CI gate)
   `.oxfmtrc.json` — oxfmt has no `extends`, so drift is only fixable by
   re-copying the canonical file.
 
-## CI flow (set up by `.github/workflows/deploy.yml`)
+## Shipping a change
 
-1. `bun install`, typecheck, unit tests
-2. `bun build` → bundle to `dist/`
-3. Upload bundle + `d1-plan.json` + `env.json` + `infra-plan.json` +
-   `grants.json` to corpus (version-set manifest)
-4. `wrangler versions upload` records a version ID against the manifest
-5. POST to the orchestrator's `/runs` endpoint with the manifest ID
+GitHub Actions does not test pull requests. The order is:
 
-Promotion past staging is the orchestrator's job, not the YAML's.
+1. Push the branch and open a PR.
+2. `ci signoff` runs `bun run gate` (typecheck, lint, format check, tests,
+   build) on your machine and posts the `signoff` status for that commit.
+3. `ship <pr#>` merges once `signoff` is green.
+
+Anything that must pass before a deploy belongs in the `gate` script.
+
+## Deploy flow (`.github/workflows/deploy.yml`, push to `main`)
+
+1. `bun install`
+2. `bun run build` → bundle to `dist/`
+3. Upload the bundle, `infra.ts`, `pipeline.ts` and `grants.ts` to corpus
+   (version-set manifest)
+4. POST to the orchestrator's `/runs` endpoint with the manifest ID
+
+The workflow does not re-run tests. Promotion past staging is the
+orchestrator's job, not the YAML's.
 
 ## Rollout
 

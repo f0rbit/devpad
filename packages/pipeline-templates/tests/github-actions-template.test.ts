@@ -72,7 +72,6 @@ describe("github-actions-template", () => {
 		expect(step_names.some((n: any) => String(n).includes("checkout"))).toBe(true);
 		expect(step_names.some((n: any) => String(n).includes("setup-bun"))).toBe(true);
 		expect(step_names.some((n: any) => String(n).includes("install"))).toBe(true);
-		expect(step_names.some((n: any) => String(n).includes("test"))).toBe(true);
 		expect(step_names.some((n: any) => String(n).includes("Build worker bundle"))).toBe(true);
 		expect(step_names.some((n: any) => String(n).includes("Upload artifacts"))).toBe(true);
 		expect(step_names.some((n: any) => String(n).includes("Start pipeline run"))).toBe(true);
@@ -119,7 +118,7 @@ describe("github-actions-template", () => {
 		expect(template).not.toContain("versions deploy");
 	});
 
-	test("start-run step conditionally runs on main branch", () => {
+	test("deploys on push to main only, never cancelling a running deploy", () => {
 		const template_path = new URL("../src/scaffolder/templates/.github/workflows/deploy.yml.hbs", import.meta.url);
 		const template = readFileSync(template_path, "utf8");
 
@@ -132,10 +131,12 @@ describe("github-actions-template", () => {
 		if (!render_result.ok) return;
 
 		const parsed = yaml.load(render_result.value) as any;
-		const start_run_step = parsed.jobs.build.steps.find((s: any) => s.name === "Start pipeline run");
+		const commands = parsed.jobs.build.steps.map((s: any) => s.run ?? "").join("\n");
 
-		expect(start_run_step).toBeDefined();
-		expect(start_run_step.if).toContain("main");
+		expect(parsed.on).toEqual({ push: { branches: ["main"] } });
+		expect(parsed.concurrency["cancel-in-progress"]).toBe(false);
+		expect(parsed.jobs.build["timeout-minutes"]).toBeGreaterThan(0);
+		expect(commands).not.toMatch(/bun run (test|lint|typecheck|fmt|gate)/);
 	});
 
 	test("credentials are injected via GitHub secrets", () => {

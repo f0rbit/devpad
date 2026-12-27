@@ -12,7 +12,11 @@ permissions:
 on:
   push:
     branches: [main]
-  pull_request:
+
+# A running deploy is never cancelled; newer pushes queue behind it.
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   DEVPAD_REF: ${{ vars.DEVPAD_REF || 'main' }}
@@ -20,6 +24,7 @@ env:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       version_set_id: ${{ steps.upload.outputs.version_set_id }}
     steps:
@@ -31,11 +36,15 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
 
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+
+      # Tests and lint are not repeated here: `ci signoff` runs `bun run gate`
+      # before the merge (see .github/ci.json).
       - run: bun install --frozen-lockfile
-
-      - run: bun run lint && bun run fmt:check
-
-      - run: bun run test
 
       - name: Build worker bundle
         run: |
@@ -130,8 +139,7 @@ jobs:
       # corpus upload above carries the bundle bytes; the orchestrator
       # streams them straight into CF when it advances the run.
 
-      - if: github.ref == 'refs/heads/main'
-        name: Start pipeline run
+      - name: Start pipeline run
         env:
           DEVPAD_PIPELINES_URL: ${{ vars.DEVPAD_PIPELINES_URL || 'https://devpad-pipelines.dev-818.workers.dev' }}
           DEVPAD_PIPELINES_TOKEN: ${{ steps.auth.outputs.session }}

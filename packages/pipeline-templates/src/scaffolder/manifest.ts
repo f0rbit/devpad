@@ -18,6 +18,7 @@ export type TemplateEntry = {
 };
 
 export const SCAFFOLDER_TEMPLATES: TemplateEntry[] = [
+	{ template_path: ".github/ci.json.hbs", relative_path: ".github/ci.json" },
 	{ template_path: ".github/workflows/deploy.yml.hbs", relative_path: ".github/workflows/deploy.yml" },
 	{ template_path: ".gitignore.hbs", relative_path: ".gitignore" },
 	{ template_path: ".oxfmtrc.json.hbs", relative_path: ".oxfmtrc.json" },

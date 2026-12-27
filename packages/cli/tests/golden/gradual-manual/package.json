@@ -10,7 +10,8 @@
 		"build": "bun build src/index.ts --outdir dist --target browser --external cloudflare:*",
 		"deploy:plan": "bunx alchemy run infra.ts --dry-run",
 		"typecheck": "tsc --noEmit",
-		"test": "find src -name '*.test.ts' -o -name '*.spec.ts' | grep -q . && bun test --concurrency 1 src || echo 'no unit tests'",
+		"test": "if find src -name '*.test.ts' -o -name '*.spec.ts' | grep -q .; then bun test --concurrency 1 src; else echo 'no unit tests'; fi",
+		"gate": "bun run typecheck && bun run lint && bun run fmt:check && bun run test && bun run build",
 		"e2e": "playwright test",
 		"lint": "oxlint . && eslint .",
 		"lint:fix": "oxlint --fix . && eslint --fix .",
@@ -18,7 +19,7 @@
 		"fmt:check": "oxfmt --check ."
 	},
 	"dependencies": {
-		"@f0rbit/corpus": "latest",
+		"@f0rbit/corpus": "^0.6.0",
 		"zod": "latest"
 	},
 	"devDependencies": {
@@ -26,9 +27,9 @@
 		"@f0rbit/lint": "0.4.0",
 		"@playwright/test": "latest",
 		"@types/bun": "latest",
-		"alchemy": "latest",
+		"alchemy": "^0.93.7",
 		"playwright": "latest",
-		"typescript": "latest",
+		"typescript": "~6.0.3",
 		"wrangler": "latest"
 	}
 }
