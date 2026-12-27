@@ -6,6 +6,9 @@ set -e
 # bun test rejects `.only`; vite does not exit when stdin is closed (`ci signoff` has none).
 export CI=true
 
+# Tests must not see the developer's account: the CLI reads these before anything a test fakes.
+for name in "${!DEVPAD_@}"; do unset "$name"; done
+
 port_busy() {
   (exec 3<> "/dev/tcp/127.0.0.1/$1") 2> /dev/null || (exec 3<> "/dev/tcp/::1/$1") 2> /dev/null
 }
