@@ -12,7 +12,7 @@ bunx playwright install chromium
 # Run the full local suite (seeds the DB, then boots both servers)
 bun run e2e:local
 
-# Run only the green CI-gated selection (pipeline specs + pages.spec)
+# Run the selection the gate runs
 bun run e2e:ci
 ```
 
@@ -119,37 +119,24 @@ local worker; they false-green.
 
 ## Spec inventory
 
-| Spec                          | Status     | Covers                                                 |
-| ----------------------------- | ---------- | ------------------------------------------------------ |
-| `pages.spec.ts`               | green      | basic page render smoke (todo, etc.)                   |
-| `pipelines-smoke.spec.ts`     | green      | seeded pipeline page renders under fake auth           |
-| `pipelines-dashboard.spec.ts` | green      | dashboard aggregated counts match the seed             |
-| `pipelines-render.spec.ts`    | green      | tab render smoke, invalid-tab fallback, run-detail 404 |
-| `pipelines-degraded.spec.ts`  | green      | degraded-shell + pulse-unreachable render              |
-| `happy-path.spec.ts`          | **broken** | project-create workflow (see below)                    |
-| `pulse.spec.ts`               | **broken** | pulse page (depends on project-create)                 |
+| Spec                          | Status | Covers                                                 |
+| ----------------------------- | ------ | ------------------------------------------------------ |
+| `pages.spec.ts`               | green  | basic page render smoke (todo, etc.)                   |
+| `pipelines-smoke.spec.ts`     | green  | seeded pipeline page renders under fake auth           |
+| `pipelines-dashboard.spec.ts` | green  | dashboard aggregated counts match the seed             |
+| `pipelines-render.spec.ts`    | green  | tab render smoke, invalid-tab fallback, run-detail 404 |
+| `pipelines-degraded.spec.ts`  | green  | degraded-shell + pulse-unreachable render              |
 
-## Known-broken specs (separate follow-up)
-
-`happy-path.spec.ts` and `pulse.spec.ts` are **pre-existing failures, unrelated to
-pipelines**, and are deliberately **excluded from `e2e:ci`**. Root cause: `/project/create`
-renders no `#project_id` field under local fake auth (the project-create form selector
-has drifted / the create flow rotted independently of the server topology). Phase 0 of
-the pipelines-e2e plan restored page-serving so the page now returns 200, but the form
-itself is still broken. Repairing it is tracked as a separate follow-up — do NOT fix it as
-part of pipelines E2E work, and do NOT add these specs to `e2e:ci` until fixed.
+The table lists the original page and pipeline specs; the `e2e:ci` script in the root
+`package.json` is the authoritative list of what the gate runs.
 
 ## CI
 
-E2E now runs in CI as a **dedicated, non-blocking `e2e` job** in
-`.github/workflows/test.yml` (separate from the required `test` job). It runs
-`bun run e2e:ci` (the green pipeline specs + `pages.spec`, excluding the broken
-happy-path/pulse specs), installs Chromium with `--with-deps`, and uploads the Playwright
-HTML report as an artifact on failure.
-
-It is **NOT a required status check** — a red `e2e` does not gate merges. **Promotion
-criterion:** add `e2e` to branch protection (making it required) only once it has been
-observed stable across several CI runs.
+No workflow runs E2E on pull requests. `bun run gate` runs `bun run e2e:ci` as its last
+step, on a fresh `database/test.db`; `ci signoff` runs the gate locally and the nightly
+runs it on a clean runner. A red spec blocks signoff. The gate exports `CI=true`, so
+specs get one retry, a flaky pass fails, and a server already on :3000 or :3001 is never
+reused. No Playwright report is uploaded; read `.playwright/` after a local run.
 
 ## Test Environments
 
@@ -170,5 +157,5 @@ TEST_ENV=local bunx playwright test --headed                 # visible browser
 
 ## Configuration
 
-See `playwright.config.ts`. Key settings: per-test timeout 45s, retries 2 on CI / 0
+See `playwright.config.ts`. Key settings: per-test timeout 45s, retries 1 on CI / 0
 locally, workers 1 on CI, traces on first retry, Chromium only.

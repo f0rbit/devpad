@@ -5,10 +5,8 @@
  * per line, ~1000px tall) had no old bundle to rerun, so the layout is
  * rebuilt here at unit level.
  *
- * Self-skips where Chromium isn't installed: the gate's `test` job runs
- * `test:census` without `playwright install` (only the e2e/census jobs
- * install it), so this proof runs on dev machines and any browser-equipped
- * environment, and skips cleanly elsewhere.
+ * Self-skips where Chromium isn't installed. The gate requires Chromium, so
+ * the proof always runs there.
  */
 import { existsSync } from "node:fs";
 import { describe, expect, test } from "bun:test";

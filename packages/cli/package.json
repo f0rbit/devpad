@@ -1,11 +1,13 @@
 {
 	"name": "@devpad/cli",
 	"version": "2.0.0",
-	"description": "Command line interface for devpad project management",
+	"description": "Command line interface for devpad project management, and the devpad inbox plugin for opencode",
 	"keywords": [
 		"cli",
 		"command-line",
 		"devpad",
+		"opencode",
+		"plugin",
 		"project-management",
 		"task-management",
 		"todo"
@@ -32,13 +34,17 @@
 		"README.md"
 	],
 	"type": "module",
-	"main": "dist/index.js",
+	"exports": {
+		".": "./dist/opencode/index.js",
+		"./tui": "./dist/opencode/tui.js",
+		"./package.json": "./package.json"
+	},
 	"publishConfig": {
 		"access": "public",
 		"registry": "https://registry.npmjs.org/"
 	},
 	"scripts": {
-		"build": "bun build src/index.ts --outdir dist --target node --packages=bundle --external blake3-wasm",
+		"build": "bun build src/index.ts --outdir dist --target node --packages=bundle --external blake3-wasm && bun build src/opencode/index.ts src/opencode/tui.ts --outdir dist/opencode --target bun --packages=bundle --external @opencode/plugin",
 		"test": "bun test tests/unit tests/integration",
 		"typecheck": "tsc --noEmit",
 		"prepublishOnly": "bun run build"
@@ -55,6 +61,7 @@
 		"@devpad/pipeline-fakes": "workspace:*",
 		"@devpad/pipeline-templates": "workspace:*",
 		"@devpad/schema": "workspace:*",
+		"@opencode/plugin": "2.2.5",
 		"@types/node": "^20.11.24",
 		"bun-types": "latest",
 		"chalk": "^5.3.0",
@@ -64,6 +71,14 @@
 		"ora": "^8.0.1",
 		"typescript": "^5.9.2",
 		"zod": "^3.22.4"
+	},
+	"peerDependencies": {
+		"@opencode/plugin": ">=2.2 <3"
+	},
+	"peerDependenciesMeta": {
+		"@opencode/plugin": {
+			"optional": true
+		}
 	},
 	"engines": {
 		"node": ">=18.0.0"

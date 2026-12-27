@@ -102,6 +102,35 @@ devpad user history
 devpad user preferences --user-id <id> --view list
 ```
 
+## opencode plugin
+
+This package is also an [opencode](https://opencode.ai) plugin (opencode 2.2 or later) for the devpad inbox. Add it to `plugins` in `opencode.json(c)`; the global config covers every project:
+
+```jsonc
+{
+	"$schema": "https://opencode.ai/config.json",
+	"plugins": ["@devpad/cli"],
+}
+```
+
+opencode installs it automatically. A bare name stays on the version it first installed (`opencode plugin update @devpad/cli` moves it); use `@devpad/cli@latest` to follow releases.
+
+The plugin needs the CLI on your `PATH` and its daemon running, because it reads the daemon's state file and acks through the CLI:
+
+```bash
+bun install -g @devpad/cli
+devpad inbox install
+```
+
+`devpad inbox install` writes the machine config (`~/.config/devpad/inbox.json`), which says where your repos live, and starts the launchd daemon. Without it the plugin stays silent.
+
+One `plugins` entry loads both parts:
+
+- **`/upstream <owner/name> <summary>`** (server part) walks the agent through filing an upstream issue with the MCP tool `devpad_upstream_file` or `devpad upstream file`, and handling each outcome: `duplicates` (attach, or `--force-new`), `repo_not_installed` (show the install URL and stop), `filed_unlinked` (retry, it is idempotent) and `--until released` for library dependencies.
+- **Inbox delivery** (TUI part) toasts once per item, across all open TUIs, for items whose repo is this directory, a directory under it, or one of its git worktrees. **`/inbox`** lists them: **accept** queues an issue-context prompt into the current session (it runs when the session goes idle) and **dismiss** drops the item. Both ack through `devpad inbox accept|dismiss`.
+
+The state file is `$XDG_STATE_HOME/devpad/inbox.json` (else `~/.local/state/devpad/inbox.json`). The plugin never writes it, makes no API calls and holds no keys. Issue bodies are never put in a prompt, issue titles appear only inside a fence, and accepting is always a human action. Items accepted with no open session are delivered when one is next opened there.
+
 ## Output Formats
 
 All list and get commands support `--format` option:

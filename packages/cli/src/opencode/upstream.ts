@@ -1,5 +1,5 @@
 /**
- * @module opencode-inbox/upstream
+ * @module @devpad/cli/opencode/upstream
  *
  * The `/upstream` slash command's expansion (AD-17): a prompt that walks
  * the agent through filing an upstream issue with the devpad mirror —
