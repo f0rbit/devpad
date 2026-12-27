@@ -21,10 +21,10 @@ const current_dir = path.dirname(current_file);
 const rootDir = path.resolve(current_dir, "..");
 
 // Publishable packages
-const PUBLISHABLE_PACKAGES = ["api", "cli", "mcp", "opencode-inbox"];
+const PUBLISHABLE_PACKAGES = ["api", "cli", "mcp"];
 
 // All packages (for dependency updates)
-const ALL_PACKAGES = ["api", "cli", "mcp", "schema", "core", "worker", "opencode-inbox"];
+const ALL_PACKAGES = ["api", "cli", "mcp", "schema", "core", "worker"];
 
 /**
  * Read current version from .github/VERSION

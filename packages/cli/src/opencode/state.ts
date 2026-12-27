@@ -1,5 +1,5 @@
 /**
- * @module opencode-inbox/state
+ * @module @devpad/cli/opencode/state
  *
  * Pure logic for the devpad inbox opencode plugin (AD-17, task 4.2): state
  * parsing (`inbox_state_file` from `@devpad/schema/inbox` is the versioned
@@ -23,7 +23,7 @@ import {
 	type InboxMachineConfig,
 	type InboxStateFile,
 } from "@devpad/schema/inbox";
-import type { DirEnv } from "./paths";
+import type { DirEnv } from "../inbox/runtime";
 
 /** Re-exported so plugin callers (and tests) keep one fence implementation. */
 export { fence_untrusted } from "@devpad/schema/inbox";

@@ -3,10 +3,10 @@
  *
  * devpad-inbox (AD-15, task 3.1) — the daemon's local state file
  * (`~/.local/state/devpad/inbox.json`). Written by `devpad inbox daemon`,
- * read by `devpad inbox pick|status` and the published
- * `@devpad/opencode-inbox` plugin — the versioned Zod schema in
- * `@devpad/schema` is the single contract, so the plugin bundles this
- * instead of a mirrored shape (AD-17).
+ * read by `devpad inbox pick|status` and the opencode plugin published
+ * inside `@devpad/cli` — the versioned Zod schema in `@devpad/schema` is
+ * the single contract, so the plugin bundles this instead of a mirrored
+ * shape (AD-17).
  */
 
 import { z } from "zod";

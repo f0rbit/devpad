@@ -1,11 +1,11 @@
 /**
- * @module opencode-inbox/tui
+ * @module @devpad/cli/opencode/tui
  *
- * TUI part of the devpad inbox plugin (AD-17). All local, no network:
- * polls the daemon's state file (`inbox_state_file` from
- * `@devpad/schema/inbox`), matches items to THIS TUI's directory or one of
- * its repo's worktrees (git common dir), toasts once per item key across
- * TUIs (durable, live-synced storage), and delivers on accept through
+ * TUI part of the devpad inbox plugin (AD-17), exported as
+ * `@devpad/cli/tui`. All local, no network: polls the daemon's state file
+ * (`inbox_state_path`), matches items to THIS TUI's directory or one of its
+ * repo's worktrees (git common dir), toasts once per item key across TUIs
+ * (durable, live-synced storage), and delivers on accept through
  * `session.prompt({ delivery: "queue" })` with a deterministic
  * `msg_devpad_*` id — the server inbox owns queueing, durability and
  * idempotency. devpad is written to ONLY through CLI verbs
@@ -18,7 +18,8 @@ import { resolve } from "node:path";
 import { err, ok, try_catch, try_catch_async, type Result } from "@f0rbit/corpus";
 import type { InboxItem, InboxMachineConfig, InboxStateFile } from "@devpad/schema/inbox";
 import type { Plugin } from "@opencode/plugin/tui";
-import { env_from_process, inbox_config_path, inbox_state_path, type DirEnv } from "./paths";
+import { inbox_config_path, inbox_state_path } from "../inbox/paths";
+import { env_from_process, type DirEnv } from "../inbox/runtime";
 import {
 	item_label,
 	item_line,

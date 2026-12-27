@@ -124,6 +124,7 @@
         "@devpad/pipeline-fakes": "workspace:*",
         "@devpad/pipeline-templates": "workspace:*",
         "@devpad/schema": "workspace:*",
+        "@opencode/plugin": "2.2.5",
         "@types/node": "^20.11.24",
         "bun-types": "latest",
         "chalk": "^5.3.0",
@@ -134,6 +135,12 @@
         "typescript": "^5.9.2",
         "zod": "^3.22.4",
       },
+      "peerDependencies": {
+        "@opencode/plugin": ">=2.2 <3",
+      },
+      "optionalPeers": [
+        "@opencode/plugin",
+      ],
     },
     "packages/core": {
       "name": "@devpad/core",
@@ -181,20 +188,6 @@
         "@devpad/api": "workspace:*",
         "@types/node": "^24.3.0",
         "typescript": "^5.0.0",
-      },
-    },
-    "packages/opencode-inbox": {
-      "name": "@devpad/opencode-inbox",
-      "version": "0.1.0",
-      "devDependencies": {
-        "@devpad/schema": "workspace:*",
-        "@f0rbit/corpus": "^0.6.0",
-        "@opencode/plugin": "2.2.5",
-        "bun-types": "latest",
-        "typescript": "^5.9.2",
-      },
-      "peerDependencies": {
-        "@opencode/plugin": ">=2.2 <3",
       },
     },
     "packages/pipeline-fakes": {
@@ -433,8 +426,6 @@
     "@devpad/mcp": ["@devpad/mcp@workspace:packages/mcp"],
 
     "@devpad/media-app": ["@devpad/media-app@workspace:apps/media"],
-
-    "@devpad/opencode-inbox": ["@devpad/opencode-inbox@workspace:packages/opencode-inbox"],
 
     "@devpad/pipeline-fakes": ["@devpad/pipeline-fakes@workspace:packages/pipeline-fakes"],
 
@@ -2553,8 +2544,6 @@
     "@devpad/core/@types/node": ["@types/node@20.19.41", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-ECymXOukMnOoVkC2bb1Vc/w/836DXncOg5m8Xj1RH7xSHZJWNYY6Zh7EH477vcnD5egKNNfy2RpNOmuChhFPgQ=="],
 
     "@devpad/media-app/@astrojs/solid-js": ["@astrojs/solid-js@5.1.3", "", { "dependencies": { "vite": "^6.4.1", "vite-plugin-solid": "^2.11.8" }, "peerDependencies": { "solid-devtools": "^0.30.1", "solid-js": "^1.8.5" }, "optionalPeers": ["solid-devtools"] }, "sha512-KxfYt4y1d7BuSw6EsN1EaPoGYsIES7bEI6AtTbncuabRUUMZs+mOWOeOdmgnwVLj+jbNbhBjUZsqr77eUviZdw=="],
-
-    "@devpad/opencode-inbox/bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
     "@devpad/schema/@types/node": ["@types/node@20.19.41", "", { "dependencies": { "undici-types": "~6.21.0" } }, "sha512-ECymXOukMnOoVkC2bb1Vc/w/836DXncOg5m8Xj1RH7xSHZJWNYY6Zh7EH477vcnD5egKNNfy2RpNOmuChhFPgQ=="],
 

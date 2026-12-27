@@ -1,11 +1,13 @@
 /**
- * Unit tests for the pure logic in `state.ts`, `paths.ts` and
- * `upstream.ts` — no filesystem, no network, no opencode.
+ * Unit tests for the opencode plugin's pure logic (`src/opencode/state.ts`,
+ * `upstream.ts`) and the state paths it shares with the daemon — no
+ * filesystem, no network, no opencode.
  */
 
 import { describe, expect, test } from "bun:test";
 import type { InboxItem } from "@devpad/schema/inbox";
-import { inbox_config_path, inbox_state_path, type DirEnv } from "./paths";
+import { inbox_config_path, inbox_state_path } from "../../src/inbox/paths";
+import type { DirEnv } from "../../src/inbox/runtime";
 import {
 	common_dir_matches,
 	expand_home,
@@ -21,8 +23,8 @@ import {
 	pending_prompt,
 	resolve_workspace,
 	toast_message,
-} from "./state";
-import { parse_upstream_args, upstream_prompt } from "./upstream";
+} from "../../src/opencode/state";
+import { parse_upstream_args, upstream_prompt } from "../../src/opencode/upstream";
 
 /* ─── fixtures ────────────────────────────────────────────────────── */
 

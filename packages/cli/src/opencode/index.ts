@@ -1,5 +1,5 @@
 /**
- * Server part of the devpad inbox plugin (`@devpad/opencode-inbox`, AD-17).
+ * Server part of the devpad inbox plugin (AD-17), exported as `@devpad/cli`.
  * Registers `/upstream` via `ctx.command.transform`; its executor expands
  * the command into a prompt that walks the agent through filing an
  * upstream issue with the devpad mirror. Nothing else happens here —
