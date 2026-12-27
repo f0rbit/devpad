@@ -50,6 +50,12 @@ if ! bun -e 'process.exit(require("node:fs").existsSync(require("playwright").ch
 fi
 require_free_ports 3000 3001 3793
 
+# Seconds each, so a formatting slip fails before the slow suites.
+echo "Checking formatting, shell scripts and workflows..."
+bun run fmt:check
+bun run lint:sh
+bun run lint:actions
+
 echo "Checking lint manifest drift..."
 bunx f0rbit-lint check
 
@@ -121,9 +127,6 @@ bun run test:render:run
 
 echo "Running lint..."
 bun run lint
-bun run lint:sh
-bun run lint:actions
-bun run fmt:check
 
 echo "Running screenshot census checks (built bundles)..."
 bun run census:check:run
