@@ -19,6 +19,7 @@ import { type BuildShape, type DefaultGateKind, type RolloutMode, scaffold_packa
 const GOLDEN_ROOT = path.resolve(import.meta.dir, "..", "golden");
 const FIXED_NOW = new Date(Date.UTC(2026, 4, 17));
 const UPDATE_GOLDENS = process.env.UPDATE_GOLDENS === "1";
+const OXFMT = path.resolve(import.meta.dir, "../../../../node_modules/.bin/oxfmt");
 
 type Combo = {
 	dir_name: string;
@@ -117,6 +118,11 @@ describe("scaffold_package — golden tree", () => {
 			);
 			expect(result.ok).toBe(true);
 			if (!result.ok) throw new Error(`scaffold failed: ${result.error.message}`);
+
+			// A fresh package's gate runs `oxfmt --check .`, and the repo-wide
+			// check skips both the templates and the goldens.
+			const format = spawnSync(OXFMT, ["--check", "."], { cwd: target, encoding: "utf8" });
+			if (format.status !== 0) throw new Error(`rendered output is unformatted:\n${format.stdout}\n${format.stderr}`);
 
 			const golden_dir = path.join(GOLDEN_ROOT, combo.dir_name);
 			if (UPDATE_GOLDENS) {

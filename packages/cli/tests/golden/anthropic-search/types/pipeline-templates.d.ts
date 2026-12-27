@@ -13,6 +13,7 @@ declare module "@devpad/pipeline-templates" {
 	export const manual: (opts?: { reason?: string }) => unknown;
 	export const auto: (opts?: { afterBake?: boolean }) => unknown;
 	export const analysis: (ref: { template_id: string }) => unknown;
+	// eslint-disable-next-line @typescript-eslint/naming-convention -- the name the upstream package exports
 	export const extendTemplate: (overrides: ExtendTemplateOverrides) => {
 		ok: boolean;
 		value?: unknown;

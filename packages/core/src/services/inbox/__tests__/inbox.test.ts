@@ -612,7 +612,7 @@ describe("digest groups (task 3.1)", () => {
 			kind: "task.created",
 			actor: "api",
 			project_id: f.project_a.id,
-			occurred_at: "2026-12-15 00:00:00",
+			occurred_at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " "),
 			payload: { kind: "task.created", title: "fresh event" },
 		});
 
