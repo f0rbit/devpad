@@ -8,6 +8,11 @@ on:
       - "packages/cli/**"
       - "packages/mcp/**"
       - "packages/schema/**"
+      # Test-only changes alter no published package.
+      - "!packages/*/tests/**"
+      - "!packages/**/__tests__/**"
+      - "!packages/**/*.test.ts"
+      - "!packages/**/*.test.tsx"
   release:
     types: [published]
   workflow_dispatch:
@@ -31,7 +36,8 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
     outputs:
       skip: ${{ steps.released.outputs.skip }}
       already_published: ${{ steps.released.outputs.already_published }}
@@ -68,6 +74,8 @@ jobs:
     needs: check
     if: ${{ needs.check.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
+    # Covers each publish step's bounded registry re-check (about 4 minutes apiece).
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -131,7 +139,16 @@ jobs:
         uses: oven-sh/setup-bun@v2
         if: ${{ needs.check.outputs.already_published != 'true' }}
         with:
-          bun-version: latest
+          bun-version: "1.4.4"
+
+      - name: Cache dependencies
+        uses: actions/cache@v4
+        if: ${{ needs.check.outputs.already_published != 'true' }}
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
       - name: Install dependencies
         if: ${{ needs.check.outputs.already_published != 'true' }}

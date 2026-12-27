@@ -1,0 +1,21 @@
+name: nightly-setup
+description: What a clean ubuntu-24.04 runner lacks for the gate (shellcheck is preinstalled)
+runs:
+  using: composite
+  steps:
+    - name: Install lsof if missing
+      shell: bash
+      run: command -v lsof || { sudo apt-get update && sudo apt-get install -y lsof; }
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ runner.os }}-playwright-${{ hashFiles('bun.lock') }}
+    - name: Install Playwright Chromium
+      shell: bash
+      run: bun install --frozen-lockfile && bunx playwright install --with-deps chromium
+    - name: Install actionlint
+      shell: bash
+      run: |
+        mkdir -p "$HOME/bin"
+        curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash | bash -s -- 1.7.12 "$HOME/bin"
+        echo "$HOME/bin" >> "$GITHUB_PATH"

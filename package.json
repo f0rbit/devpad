@@ -92,5 +92,5 @@
 	"overrides": {
 		"drizzle-orm": "^0.44.7"
 	},
-	"packageManager": "bun@1.0.0"
+	"packageManager": "bun@1.4.4"
 }
