@@ -1,0 +1,102 @@
+# Rendered by `ci init --nightly`. Do not edit: re-run it instead.
+# ci-render: v1 sha256=27feaf15cc79c04d0de6a1b140a69da7bc2e7816e5d65ba723fb230f9562d0c7
+name: nightly
+
+on:
+  schedule:
+    - cron: "0 15 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly.yml-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # Runs the gate only for a commit no earlier nightly tested. A skipped run of a failed commit stays red.
+  changed:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.compare.outputs.run }}
+    steps:
+      - id: compare
+        name: Compare with the last run that tested
+        shell: node {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          (async () => {
+            const { appendFileSync } = require("node:fs");
+            const { env } = process;
+            // A job cancelled at its time limit counts as a failure; one cancelled earlier tested nothing.
+            const CAP_SECONDS = 25 * 60 - 30;
+            const get = async path => {
+              const response = await fetch(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/actions/${path}`, {
+                headers: { authorization: `Bearer ${env.GH_TOKEN}`, accept: "application/vnd.github+json" },
+              });
+              if (!response.ok) throw new Error(`GET ${path}: HTTP ${response.status}`);
+              return response.json();
+            };
+            const step = (job, name) => job?.steps?.find(entry => entry.name === name)?.conclusion;
+            const verdict = jobs => {
+              const changed = jobs.find(job => job.name === "changed");
+              if (step(changed, "Unchanged since a failing gate") === "failure") return "failed";
+              if (step(changed, "Unchanged since a passing gate") === "success") return "passed";
+              const gate = jobs.find(job => job.name === "gate");
+              if (!gate) return null;
+              const seconds = (Date.parse(gate.completed_at) - Date.parse(gate.started_at)) / 1000;
+              if (gate.conclusion === "timed_out" || (gate.conclusion === "cancelled" && seconds >= CAP_SECONDS)) return "failed";
+              const ran = step(gate, "Gate");
+              if (ran === "success") return "passed";
+              return ran === "failure" ? "failed" : null;
+            };
+            const previous = async () => {
+              const branch = encodeURIComponent(env.GITHUB_REF_NAME);
+              const { workflow_runs } = await get(`workflows/nightly.yml/runs?branch=${branch}&status=completed&per_page=50`);
+              for (const run of workflow_runs) {
+                const { jobs } = await get(`runs/${run.id}/jobs?per_page=10`);
+                const result = verdict(jobs);
+                if (result) return { sha: run.head_sha, result };
+              }
+              return null;
+            };
+            const last = env.EVENT === "workflow_dispatch" ? null : await previous();
+            const state = last?.sha === env.GITHUB_SHA ? last.result : "changed";
+            appendFileSync(env.GITHUB_OUTPUT, `run=${state === "changed"}\nstate=${state}\n`);
+          })();
+      - name: Unchanged since a passing gate
+        if: steps.compare.outputs.state == 'passed'
+        run: echo "This commit already passed the gate."
+      - name: Unchanged since a failing gate
+        if: steps.compare.outputs.state == 'failed'
+        run: |
+          echo "::error::This commit failed the gate and has not changed. Push a fix, or run this workflow by hand."
+          exit 1
+
+  gate:
+    needs: changed
+    if: needs.changed.outputs.run == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('**/bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+      - uses: ./.github/actions/nightly-setup
+      - name: Gate
+        run: |
+          bun install --frozen-lockfile
+          bun run gate
