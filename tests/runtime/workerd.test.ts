@@ -24,8 +24,9 @@ const harness_tmp_dirs = (prefix: string): string[] =>
 // here before — the same before/after shape the `run-` check already uses.
 const cache_dirs_before = harness_tmp_dirs(HARNESS_TMP_PREFIXES.cache);
 
+// Children of this process only: other runs on the machine have their own workerd.
 const workerd_pids = (): string[] => {
-	const proc = Bun.spawnSync(["pgrep", "-f", "workerd serve"]);
+	const proc = Bun.spawnSync(["pgrep", "-P", String(process.pid), "-f", "workerd serve"]);
 	return proc.stdout
 		.toString()
 		.split("\n")
@@ -61,6 +62,8 @@ describe("workerd harness", () => {
 			const body: unknown = await res.json();
 			expect(res.status).toBe(200);
 			expect(health_schema_ok(body)).toBe(true);
+			// Guards the leak check below against matching nothing at all.
+			expect(workerd_pids().length).toBeGreaterThan(pids_before.length);
 			const { persist_dir, url } = handle.value;
 			await handle.value.dispose();
 			expect(existsSync(persist_dir)).toBe(false);

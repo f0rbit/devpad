@@ -321,7 +321,11 @@ describe("GET /runs/:id/events", () => {
 			auth,
 		);
 
-		const res = await setup.app.fetch(new Request(`http://run.local/runs/${SEEDED_RUN_ID}/events`));
+		const res = await setup.app.fetch(
+			new Request(`http://run.local/runs/${SEEDED_RUN_ID}/events`, {
+				headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+			}),
+		);
 		expect(res.status).toBe(200);
 		const raw_body: unknown = await res.json();
 		const body = raw_body as { ok: boolean; value: Array<{ kind: string; stage_name: string }> };
@@ -339,7 +343,11 @@ describe("GET /runs/:id/events", () => {
 
 	test("returns 404 when the run doesn't exist", async () => {
 		const setup = await build_setup();
-		const res = await setup.app.fetch(new Request(`http://run.local/runs/pipeline-run_missing/events`));
+		const res = await setup.app.fetch(
+			new Request(`http://run.local/runs/pipeline-run_missing/events`, {
+				headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+			}),
+		);
 		expect(res.status).toBe(404);
 	});
 });

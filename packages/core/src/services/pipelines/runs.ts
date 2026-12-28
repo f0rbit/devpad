@@ -46,7 +46,7 @@ import { type RunStatus, pipeline_run } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import type { VersionSetManifest } from "@f0rbit/corpus";
 import { err, ok, type Result } from "@f0rbit/corpus";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import type { ServiceError } from "../errors.js";
 import { environment_for_stage } from "./caller-identity.js";
 import { type BundleProvider, type DeployError, deploy_stage } from "./deploy.js";
@@ -396,6 +396,8 @@ export const get_run = async (db: Database, run_id: string): Promise<Result<Pipe
 export type ListRunsFilter = {
 	package_id?: string;
 	status?: PipelineRun["status"];
+	/** Restrict to these packages (a CI session's); empty matches nothing. */
+	package_ids?: readonly string[];
 	limit?: number;
 };
 
@@ -406,6 +408,8 @@ export const list_runs = async (
 	try {
 		const conditions = [];
 		if (filter.package_id !== undefined) conditions.push(eq(pipeline_run.package_id, filter.package_id));
+		// inarray-small: a session's package ids — a handful at most.
+		if (filter.package_ids !== undefined) conditions.push(inArray(pipeline_run.package_id, [...filter.package_ids]));
 		if (filter.status !== undefined) conditions.push(eq(pipeline_run.status, filter.status));
 
 		const limit = filter.limit ?? 50;

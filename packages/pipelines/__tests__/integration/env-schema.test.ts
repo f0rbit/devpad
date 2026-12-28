@@ -6,8 +6,8 @@
  * - a complete env validates ok
  * - missing a required binding (`CLOUDFLARE`) or a required deploy
  *   secret (`OIDC_SESSION_SIGNING_KEY`) → not ok, name reported
- * - `GET /health` reports `{ status, timestamp, config_ok, missing }`,
- *   503 when the env is incomplete, and `missing` carries NAMES only —
+ * - `GET /health` reports `{ status, timestamp, config_ok, missing: [] }`,
+ *   503 when the env is incomplete, and `missing` is always empty —
  *   the route is unauthenticated, so binding values must never appear.
  */
 
@@ -131,7 +131,7 @@ describe("GET /health", () => {
 		});
 	});
 
-	test("503 with names only when the env is incomplete", async () => {
+	test("503 naming nothing when the env is incomplete", async () => {
 		const { OIDC_SESSION_SIGNING_KEY: _omitted, ...incomplete } = full_env();
 		const app = make_routes(() => make_deps());
 		const res = await app.request("/health", {}, incomplete);
@@ -140,12 +140,12 @@ describe("GET /health", () => {
 		expect(body).toMatchObject({
 			status: "degraded",
 			config_ok: false,
-			missing: ["OIDC_SESSION_SIGNING_KEY"],
+			missing: [],
 		});
-		// names only — the unauthenticated response must never echo
-		// binding values from the env
+		// the unauthenticated response must echo neither binding names
+		// nor values from the env
 		const rendered = JSON.stringify(body);
-		for (const value of ["cf-token", "pipelines-token", "signing-key"]) {
+		for (const value of ["OIDC_SESSION_SIGNING_KEY", "cf-token", "pipelines-token", "signing-key"]) {
 			expect(rendered).not.toContain(value);
 		}
 	});
