@@ -34,6 +34,7 @@ import {
 	seed_package,
 	seed_user,
 	test_human_headers,
+	TEST_OPERATORS,
 } from "./helpers";
 import {
 	make_routes,
@@ -102,6 +103,7 @@ async function build_harness(): Promise<Harness> {
 
 	const routes_deps: RoutesDeps = {
 		db,
+		operators: TEST_OPERATORS,
 		do_router,
 		manifests,
 		templates,

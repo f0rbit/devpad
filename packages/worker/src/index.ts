@@ -1,10 +1,11 @@
 import { createSessionCookie, getSessionCookieName, validateSession } from "@devpad/core/auth";
 import { CHECK_SESSION_SCOPE, CHECK_SESSION_SENTINEL } from "@devpad/schema/contracts";
-import { graph, hooks } from "@devpad/core/services";
+import { graph, hooks, pipelines } from "@devpad/core/services";
 import {
 	type ActionExecutor,
 	CFQueueProvider,
 	compose_executors,
+	operator_only,
 	delivery_disposition,
 	type DispatchProvider,
 	InMemoryDispatcher,
@@ -400,7 +401,7 @@ async function resolveAuth(
  * isn't present — see each executor's own module doc for why that's the
  * right failure mode.
  */
-function buildHookExecutor(env: Bindings, db: Database): ActionExecutor {
+export function buildHookExecutor(env: Bindings, db: Database): ActionExecutor {
 	const webhook = WebhookActionExecutor({ encryption_key: env.ENCRYPTION_KEY });
 	const pipeline =
 		env.PIPELINES_API_BASE && env.PIPELINES_TOKEN
@@ -409,7 +410,12 @@ function buildHookExecutor(env: Bindings, db: Database): ActionExecutor {
 	const vault = env.VAULT_GITHUB
 		? VaultActionExecutor({ vault_github: env.VAULT_GITHUB, environment: env.ENVIRONMENT })
 		: undefined;
-	return compose_executors({ webhook, pipeline, vault });
+	const operators = pipelines.parse_operator_ids(env.PIPELINES_OPERATOR_IDS);
+	return compose_executors({
+		webhook,
+		pipeline: pipeline && operator_only(db, operators, pipeline),
+		vault: vault && operator_only(db, operators, vault),
+	});
 }
 
 function buildPulseForEnv(env: Bindings): ReturnType<typeof createPulse> | undefined {

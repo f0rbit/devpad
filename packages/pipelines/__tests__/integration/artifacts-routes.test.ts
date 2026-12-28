@@ -15,11 +15,11 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { Database } from "@devpad/schema/database/types";
 import { type Backend, create_memory_backend, type VersionSetManifest, version_set_store } from "@f0rbit/corpus";
 import type { AuthError, AuthIdentity } from "../../src/auth";
 import { is_bearer_valid, parse_bearer_header } from "../../src/auth";
 import { type AuthGate, make_routes, type PulseEmitterLite, type RoutesDeps } from "../../src/routes";
+import { create_test_db, seed_package, seed_user, TEST_OPERATORS } from "./helpers";
 
 const valid_manifest: VersionSetManifest = {
 	package: "test-pkg",
@@ -32,6 +32,11 @@ const valid_manifest: VersionSetManifest = {
 };
 
 const PIPELINES_TOKEN = "test-token-AAAAAAAAAA";
+
+/** Uploads are accepted only for a registered package an operator owns. */
+const db = create_test_db();
+const owner = await seed_user(db);
+for (const id of ["test-pkg", "fresh-pkg", "pkg-a", "pkg-b"]) await seed_package(db, owner.id, id);
 
 const build_routes_deps = (
 	overrides: Partial<RoutesDeps> = {},
@@ -56,7 +61,8 @@ const build_routes_deps = (
 		},
 	};
 	const deps: RoutesDeps = {
-		db: {} as unknown as Database,
+		db,
+		operators: TEST_OPERATORS,
 		do_router: { get: () => ({ fetch: async () => new Response("", { status: 500 }) }) },
 		manifests: { get: async () => null },
 		templates: { resolve: async () => null },

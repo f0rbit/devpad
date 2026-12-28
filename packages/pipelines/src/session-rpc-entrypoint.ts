@@ -16,6 +16,8 @@
  */
 
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { is_operator_session, parse_operator_ids } from "@devpad/core/services/pipelines";
+import { createD1Database } from "@devpad/schema/database/d1";
 import type { SessionIntrospectionInput, SessionIntrospectionResult } from "@devpad/schema/contracts";
 import type { PipelineEnv } from "./bindings";
 import { make_session_signer } from "./providers/session-signer";
@@ -31,6 +33,10 @@ export class PipelinesSessionEndpoint extends WorkerEntrypoint<PipelineEnv> impl
 	}
 
 	async introspect(input: SessionIntrospectionInput): Promise<SessionIntrospectionResult> {
-		return introspect_session(this.introspector, input.token);
+		const db = createD1Database(this.env.DB);
+		const operators = parse_operator_ids(this.env.PIPELINES_OPERATOR_IDS);
+		return introspect_session(this.introspector, input.token, (claims) =>
+			is_operator_session(db, operators, { trust_policy_id: claims.trust_policy_id, subject: claims.oidc.sub }),
+		);
 	}
 }

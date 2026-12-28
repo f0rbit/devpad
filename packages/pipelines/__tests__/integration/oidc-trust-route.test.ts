@@ -22,7 +22,7 @@ import { create_memory_backend } from "@f0rbit/corpus";
 import type { AuthError, AuthIdentity } from "../../src/auth";
 import { is_bearer_valid } from "../../src/auth";
 import { type AuthGate, make_routes, type PulseEmitterLite, type RoutesDeps } from "../../src/routes";
-import { create_test_db, seed_user } from "./helpers";
+import { create_test_db, seed_user, TEST_OPERATORS } from "./helpers";
 
 // Test bearer abbreviated in logs per token-logging guidance — the
 // literal value lives only in this file.
@@ -55,6 +55,7 @@ const build_setup = async (): Promise<RouteSetup> => {
 	const pulse: PulseEmitterLite = { emit: async () => undefined };
 	const deps: RoutesDeps = {
 		db,
+		operators: TEST_OPERATORS,
 		do_router: { get: () => ({ fetch: async () => new Response("", { status: 500 }) }) },
 		manifests: { get: async () => null },
 		templates: { resolve: async () => null },

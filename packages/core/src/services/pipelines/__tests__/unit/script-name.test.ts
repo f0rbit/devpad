@@ -1,5 +1,5 @@
 import { describe, test, expect } from "bun:test";
-import { resolve_script_name, type ScriptNameInput } from "../../script-name";
+import { is_deployable_script_name, resolve_script_name, type ScriptNameInput } from "../../script-name";
 
 describe("resolve_script_name", () => {
 	test("staging stage with no overrides returns {name}-staging", () => {
@@ -112,5 +112,17 @@ describe("resolve_script_name", () => {
 			};
 			expect(resolve_script_name(input)).toBe(expected);
 		}
+	});
+});
+
+describe("is_deployable_script_name", () => {
+	test("accepts plain Worker names", () => {
+		for (const name of ["chamber", "groundwork-staging", "my_worker2"])
+			expect(is_deployable_script_name(name)).toBe(true);
+	});
+
+	test("refuses reserved names and anything that isn't a plain Worker name", () => {
+		for (const name of ["devpad-unified", "devpad-pipelines", "vault", "", "a/b", "..", "A"])
+			expect(is_deployable_script_name(name)).toBe(false);
 	});
 });

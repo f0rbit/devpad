@@ -1,5 +1,6 @@
 import type { ActionExecutor, ActionResult } from "../dispatch.js";
 
+export { operator_only } from "./operator.js";
 export { PipelineActionExecutor, type PipelineExecutorDeps } from "./pipeline.js";
 export { type CallerIdentity, type GitHubVaultBinding, VaultActionExecutor, type VaultExecutorDeps } from "./vault.js";
 export { hmac_sha256_hex, WebhookActionExecutor, type WebhookExecutorDeps, webhook_payload } from "./webhook.js";

@@ -30,6 +30,8 @@
  *     channels; for EXTERNAL-package rollbacks the orchestrator additionally
  *     enforces human-only itself, and that upstream 403 passes through this
  *     proxy unchanged (same `{ error: code }` shape, preserved status).
+ *     Project-scoped API keys additionally cannot roll back, delete a
+ *     package or change its deploy target (`guard_scoped_key`).
  *  5. Forward `${pipelines_api_base}${path}` with the orchestrator bearer
  *     token, `X-Devpad-Actor: <user.id>` and
  *     `X-Devpad-Actor-Channel: <user|api|check>` (`check` only on allowlisted
@@ -72,11 +74,14 @@ import {
 import { try_catch } from "@f0rbit/corpus";
 import { and, eq, inArray, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { ZodTypeAny } from "zod";
 import { pipeline_grant, pipeline_package, project } from "@devpad/schema";
+import { pipeline_package_id } from "@devpad/schema/validation";
 import type { AppContext } from "../../bindings.js";
 import { is_record } from "../../lib/is-record.js";
+import { upstream_url } from "../../lib/upstream-url.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 import { contentful_status } from "../../utils/response.js";
@@ -119,6 +124,20 @@ const parse_body = async (c: Context<AppContext>): Promise<Record<string, unknow
 };
 
 /* ─── Guards ─────────────────────────────────────────────────────── */
+
+/**
+ * Every write reaches an orchestrator that deploys with one Cloudflare
+ * account's token, so every non-GET route takes this instead of `requireAuth`.
+ */
+const requireOperator = createMiddleware<AppContext>(async (c, next) => {
+	const user = c.get("user");
+	if (!user) return c.json({ error: "Unauthorized" }, 401);
+	if (!pipelines.is_operator(pipelines.parse_operator_ids(c.get("config").pipelines_operator_ids), user.id)) {
+		c.get("log")?.warning("pipelines_proxy_operator_required", { path: c.req.path, user_id: user.id });
+		return c.json({ error: "operator_required" }, 403);
+	}
+	return next();
+});
 
 /**
  * Generalised project-scope guard (task 3.4b): a project-scoped API key may
@@ -201,6 +220,15 @@ const guard_human_only = (c: Context<AppContext>): Response | null => {
 	return null;
 };
 
+/**
+ * A project-scoped API key may run a package's pipeline but not change where
+ * it deploys, who owns it, or move it backwards: those need a signed-in human.
+ */
+const guard_scoped_key = (c: Context<AppContext>): Response | null =>
+	c.get("api_key_project_id") ? guard_human_only(c) : null;
+
+const DEPLOY_TARGET_FIELDS = ["deploy_mode", "external_target", "script_name_overrides", "project_id"];
+
 /* ─── Owned-package id set (unscoped list filtering) ───────────── */
 
 /**
@@ -258,7 +286,8 @@ const relay_json = (c: Context<AppContext>, value: unknown, status: ContentfulSt
 	c.body(JSON.stringify(value ?? null), status, { "content-type": "application/json" });
 
 type ForwardOpts = {
-	upstream_path: string;
+	/** Upstream path, one entry per segment — ids go in as their own entry. */
+	path: readonly string[];
 	method: "GET" | "POST" | "PATCH" | "DELETE";
 	/** Final query params for the upstream URL (already sanitized/overridden). */
 	query?: Record<string, string>;
@@ -288,12 +317,18 @@ const forward_to_pipelines = async (c: Context<AppContext>, opts: ForwardOpts): 
 	const api_base = config.pipelines_api_base;
 	const token = config.pipelines_token;
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
+	const upstream_path = `/${opts.path.join("/")}`;
 	if (!api_base || !token) {
-		c.get("log")?.warning("pipelines_proxy_unconfigured", { upstream_path: opts.upstream_path });
+		c.get("log")?.warning("pipelines_proxy_unconfigured", { upstream_path });
 		return c.json({ error: "pipelines_unreachable" }, 503);
 	}
 
-	const url = new URL(`${api_base}${opts.upstream_path}`);
+	const target = upstream_url(api_base, opts.path);
+	if (!target.ok) {
+		c.get("log")?.warning("pipelines_proxy_invalid_path", { upstream_path, user_id: user.id });
+		return c.json({ error: "Not found" }, 404);
+	}
+	const url = target.value;
 	for (const [key, value] of Object.entries(opts.query ?? {})) {
 		if (value !== "") url.searchParams.set(key, value);
 	}
@@ -315,7 +350,7 @@ const forward_to_pipelines = async (c: Context<AppContext>, opts: ForwardOpts): 
 		upstream = await fetch(url.toString(), fetch_options);
 	} catch (error) {
 		c.get("log")?.warning("pipelines_proxy_unreachable", {
-			upstream_path: opts.upstream_path,
+			upstream_path,
 			error: error instanceof Error ? error.message : String(error),
 		});
 		return c.json({ error: "pipelines_unreachable" }, 503);
@@ -323,7 +358,7 @@ const forward_to_pipelines = async (c: Context<AppContext>, opts: ForwardOpts): 
 
 	if (upstream.status === 502 || upstream.status === 503) {
 		c.get("log")?.warning("pipelines_proxy_unreachable", {
-			upstream_path: opts.upstream_path,
+			upstream_path,
 			status: upstream.status,
 		});
 		return c.json({ error: "pipelines_unreachable" }, 503);
@@ -346,7 +381,7 @@ const forward_to_pipelines = async (c: Context<AppContext>, opts: ForwardOpts): 
 						(issue) => `${issue.path.map(String).join(".")}: ${issue.message}`,
 					);
 					c.get("log")?.warning("pipelines_contract_violation", {
-						upstream_path: opts.upstream_path,
+						upstream_path,
 						issues: issue_paths,
 					});
 					return c.json({ error: "pipelines_contract_violation" }, 502);
@@ -375,7 +410,7 @@ const forward_to_pipelines = async (c: Context<AppContext>, opts: ForwardOpts): 
 const forward_query = (c: Context<AppContext>): Record<string, string> =>
 	Object.fromEntries(new URL(c.req.url).searchParams.entries());
 
-app.post("/runs", requireAuth, async (c) => {
+app.post("/runs", requireOperator, async (c) => {
 	const body = await parse_body(c);
 	const package_id = typeof body.package_id === "string" ? body.package_id : "";
 	if (package_id === "") return c.json({ error: "package_id required" }, 400);
@@ -384,7 +419,7 @@ app.post("/runs", requireAuth, async (c) => {
 	if (denied) return denied;
 
 	return forward_to_pipelines(c, {
-		upstream_path: "/runs",
+		path: ["runs"],
 		method: "POST",
 		body: without_user_id(body),
 		value_schema: pipeline_run_start_wire,
@@ -403,14 +438,14 @@ app.get("/runs", requireAuth, async (c) => {
 		const query = forward_query(c);
 		delete query.package_id;
 		return forward_to_pipelines(c, {
-			upstream_path: "/runs",
+			path: ["runs"],
 			method: "GET",
 			query: { ...query, package_id },
 		});
 	}
 	const filter = list_visible_filter(await visible_package_ids(c), "package_id");
 	return forward_to_pipelines(c, {
-		upstream_path: "/runs",
+		path: ["runs"],
 		method: "GET",
 		query: forward_query(c),
 		filter,
@@ -423,7 +458,7 @@ app.get("/runs/:id/events", requireAuth, async (c) => {
 	const denied = await guard_owned_run(c, run_id);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: `/runs/${run_id}/events`,
+		path: ["runs", run_id, "events"],
 		method: "GET",
 		value_schema: pipeline_stage_event_list_wire,
 	});
@@ -434,19 +469,19 @@ app.get("/runs/:id", requireAuth, async (c) => {
 	const denied = await guard_owned_run(c, run_id);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: `/runs/${run_id}`,
+		path: ["runs", run_id],
 		method: "GET",
 		value_schema: pipeline_run_wire,
 	});
 });
 
-app.post("/runs/:id/events", requireAuth, async (c) => {
+app.post("/runs/:id/events", requireOperator, async (c) => {
 	const run_id = c.req.param("id");
 	const denied = await guard_owned_run(c, run_id);
 	if (denied) return denied;
 	const body = await parse_body(c);
 	return forward_to_pipelines(c, {
-		upstream_path: `/runs/${run_id}/events`,
+		path: ["runs", run_id, "events"],
 		method: "POST",
 		body: without_user_id(body),
 		value_schema: pipeline_ingest_response_wire,
@@ -454,7 +489,7 @@ app.post("/runs/:id/events", requireAuth, async (c) => {
 });
 
 /** Stage approval — HUMAN ONLY (session (`user`) channel). */
-app.post("/runs/:id/approve", requireAuth, async (c) => {
+app.post("/runs/:id/approve", requireOperator, async (c) => {
 	const run_id = c.req.param("id");
 	const denied = await guard_owned_run(c, run_id);
 	if (denied) return denied;
@@ -464,31 +499,35 @@ app.post("/runs/:id/approve", requireAuth, async (c) => {
 
 	const body = await parse_body(c);
 	return forward_to_pipelines(c, {
-		upstream_path: `/runs/${run_id}/approve`,
+		path: ["runs", run_id, "approve"],
 		method: "POST",
 		body: without_user_id(body),
 	});
 });
 
-app.post("/runs/:id/cancel", requireAuth, async (c) => {
+app.post("/runs/:id/cancel", requireOperator, async (c) => {
 	const run_id = c.req.param("id");
 	const denied = await guard_owned_run(c, run_id);
 	if (denied) return denied;
 	const body = await parse_body(c);
 	return forward_to_pipelines(c, {
-		upstream_path: `/runs/${run_id}/cancel`,
+		path: ["runs", run_id, "cancel"],
 		method: "POST",
 		body: without_user_id(body),
 	});
 });
 
-app.post("/runs/:id/rollback", requireAuth, async (c) => {
+app.post("/runs/:id/rollback", requireOperator, async (c) => {
 	const run_id = c.req.param("id");
 	const denied = await guard_owned_run(c, run_id);
 	if (denied) return denied;
+
+	const human_denial = guard_scoped_key(c);
+	if (human_denial) return human_denial;
+
 	const body = await parse_body(c);
 	return forward_to_pipelines(c, {
-		upstream_path: `/runs/${run_id}/rollback`,
+		path: ["runs", run_id, "rollback"],
 		method: "POST",
 		body: without_user_id(body),
 	});
@@ -500,7 +539,7 @@ app.post("/runs/:id/rollback", requireAuth, async (c) => {
  * is a 4xx from the orchestrator; here we only enforce the channel rule
  * and ownership.
  */
-app.post("/runs/:id/redispatch", requireAuth, async (c) => {
+app.post("/runs/:id/redispatch", requireOperator, async (c) => {
 	const run_id = c.req.param("id");
 	const denied = await guard_owned_run(c, run_id);
 	if (denied) return denied;
@@ -508,7 +547,7 @@ app.post("/runs/:id/redispatch", requireAuth, async (c) => {
 	const human_denial = guard_human_only(c);
 	if (human_denial) return human_denial;
 
-	return forward_to_pipelines(c, { upstream_path: `/runs/${run_id}/redispatch`, method: "POST", body: {} });
+	return forward_to_pipelines(c, { path: ["runs", run_id, "redispatch"], method: "POST", body: {} });
 });
 
 /** Dispatch ledger read — ownership-checked like every other run route. */
@@ -517,7 +556,7 @@ app.get("/runs/:id/dispatches", requireAuth, async (c) => {
 	const denied = await guard_owned_run(c, run_id);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: `/runs/${run_id}/dispatches`,
+		path: ["runs", run_id, "dispatches"],
 		method: "GET",
 		value_schema: pipeline_dispatch_ledger_wire,
 	});
@@ -531,7 +570,7 @@ app.get("/grants", requireAuth, async (c) => {
 		const denied = await guard_owned_package(c, package_id);
 		if (denied) return denied;
 		return forward_to_pipelines(c, {
-			upstream_path: "/grants",
+			path: ["grants"],
 			method: "GET",
 			query: { package_id },
 			value_schema: pipeline_grant_list_wire,
@@ -539,7 +578,7 @@ app.get("/grants", requireAuth, async (c) => {
 	}
 	const filter = list_visible_filter(await visible_package_ids(c), "package_id");
 	return forward_to_pipelines(c, {
-		upstream_path: "/grants",
+		path: ["grants"],
 		method: "GET",
 		filter,
 		value_schema: pipeline_grant_list_wire,
@@ -547,7 +586,7 @@ app.get("/grants", requireAuth, async (c) => {
 });
 
 /** Grant approval — HUMAN ONLY (session (`user`) channel). */
-app.post("/grants/:id/approve", requireAuth, async (c) => {
+app.post("/grants/:id/approve", requireOperator, async (c) => {
 	const grant_id = c.req.param("id");
 	const denied = await guard_owned_grant(c, grant_id);
 	if (denied) return denied;
@@ -556,7 +595,7 @@ app.post("/grants/:id/approve", requireAuth, async (c) => {
 	if (human_denial) return human_denial;
 
 	return forward_to_pipelines(c, {
-		upstream_path: `/grants/${grant_id}/approve`,
+		path: ["grants", grant_id, "approve"],
 		method: "POST",
 		body: {},
 		value_schema: pipeline_grant_wire,
@@ -564,7 +603,7 @@ app.post("/grants/:id/approve", requireAuth, async (c) => {
 });
 
 /** Grant denial — HUMAN ONLY (session (`user`) channel). */
-app.post("/grants/:id/deny", requireAuth, async (c) => {
+app.post("/grants/:id/deny", requireOperator, async (c) => {
 	const grant_id = c.req.param("id");
 	const denied = await guard_owned_grant(c, grant_id);
 	if (denied) return denied;
@@ -575,7 +614,7 @@ app.post("/grants/:id/deny", requireAuth, async (c) => {
 	const body = await parse_body(c);
 	const forward_body = typeof body.reason === "string" ? { reason: body.reason } : {};
 	return forward_to_pipelines(c, {
-		upstream_path: `/grants/${grant_id}/deny`,
+		path: ["grants", grant_id, "deny"],
 		method: "POST",
 		body: forward_body,
 		value_schema: pipelines_deny_wire,
@@ -596,7 +635,7 @@ app.get("/packages", requireAuth, async (c) => {
 			return c.json({ error: "Not found" }, 404);
 		}
 		return forward_to_pipelines(c, {
-			upstream_path: "/packages",
+			path: ["packages"],
 			method: "GET",
 			query: { project_id },
 			value_schema: pipeline_package_list_wire,
@@ -604,7 +643,7 @@ app.get("/packages", requireAuth, async (c) => {
 	}
 	const filter = list_visible_filter(await visible_package_ids(c), "id");
 	return forward_to_pipelines(c, {
-		upstream_path: "/packages",
+		path: ["packages"],
 		method: "GET",
 		filter,
 		value_schema: pipeline_package_list_wire,
@@ -616,17 +655,21 @@ app.get("/packages/:id", requireAuth, async (c) => {
 	const denied = await guard_owned_package(c, package_id);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: `/packages/${package_id}`,
+		path: ["packages", package_id],
 		method: "GET",
 		value_schema: pipeline_package_wire,
 	});
 });
 
-app.post("/packages", requireAuth, async (c) => {
+app.post("/packages", requireOperator, async (c) => {
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
 
 	const body = await parse_body(c);
+	const package_id = pipeline_package_id.safeParse(body.id);
+	if (!package_id.success) {
+		return c.json({ error: "invalid_body", message: package_id.error.issues[0]?.message }, 400);
+	}
 	const project_id = typeof body.project_id === "string" ? body.project_id : null;
 
 	const scope_denial = guard_project_scope(c, project_id);
@@ -641,19 +684,23 @@ app.post("/packages", requireAuth, async (c) => {
 	}
 
 	return forward_to_pipelines(c, {
-		upstream_path: "/packages",
+		path: ["packages"],
 		method: "POST",
 		body: { ...without_owner_id(body), owner_id: user.id },
 		value_schema: pipeline_package_wire,
 	});
 });
 
-app.patch("/packages/:id", requireAuth, async (c) => {
+app.patch("/packages/:id", requireOperator, async (c) => {
 	const package_id = c.req.param("id");
 	const denied = await guard_owned_package(c, package_id);
 	if (denied) return denied;
 
 	const body = await parse_body(c);
+	if (DEPLOY_TARGET_FIELDS.some((field) => field in body)) {
+		const human_denial = guard_scoped_key(c);
+		if (human_denial) return human_denial;
+	}
 	if (typeof body.project_id === "string") {
 		const scope_denial = guard_project_scope(c, body.project_id);
 		if (scope_denial) return scope_denial;
@@ -665,19 +712,24 @@ app.patch("/packages/:id", requireAuth, async (c) => {
 	}
 
 	return forward_to_pipelines(c, {
-		upstream_path: `/packages/${package_id}`,
+		path: ["packages", package_id],
 		method: "PATCH",
 		body: without_owner_id(body),
 		value_schema: pipeline_package_wire,
 	});
 });
 
-app.delete("/packages/:id", requireAuth, async (c) => {
+app.delete("/packages/:id", requireOperator, async (c) => {
 	const package_id = c.req.param("id");
 	const denied = await guard_owned_package(c, package_id);
 	if (denied) return denied;
+
+	// Delete + re-create would otherwise change the deploy target.
+	const human_denial = guard_scoped_key(c);
+	if (human_denial) return human_denial;
+
 	return forward_to_pipelines(c, {
-		upstream_path: `/packages/${package_id}`,
+		path: ["packages", package_id],
 		method: "DELETE",
 		value_schema: pipelines_deleted_wire,
 	});
@@ -703,7 +755,7 @@ app.get("/analysis-templates", requireAuth, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: "/analysis-templates",
+		path: ["analysis-templates"],
 		method: "GET",
 		query: owner_override_query(c),
 		value_schema: pipeline_analysis_template_list_wire,
@@ -714,46 +766,46 @@ app.get("/analysis-templates/:id", requireAuth, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: `/analysis-templates/${c.req.param("id")}`,
+		path: ["analysis-templates", c.req.param("id")],
 		method: "GET",
 		query: owner_override_query(c),
 		value_schema: pipeline_analysis_template_wire,
 	});
 });
 
-app.post("/analysis-templates", requireAuth, async (c) => {
+app.post("/analysis-templates", requireOperator, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
 	const body = await parse_body(c);
 	return forward_to_pipelines(c, {
-		upstream_path: "/analysis-templates",
+		path: ["analysis-templates"],
 		method: "POST",
 		body: { ...without_owner_id(body), owner_id: user.id },
 		value_schema: pipeline_analysis_template_wire,
 	});
 });
 
-app.patch("/analysis-templates/:id", requireAuth, async (c) => {
+app.patch("/analysis-templates/:id", requireOperator, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
 	const body = await parse_body(c);
 	return forward_to_pipelines(c, {
-		upstream_path: `/analysis-templates/${c.req.param("id")}`,
+		path: ["analysis-templates", c.req.param("id")],
 		method: "PATCH",
 		body: { ...without_owner_id(body), owner_id: user.id },
 		value_schema: pipeline_analysis_template_wire,
 	});
 });
 
-app.delete("/analysis-templates/:id", requireAuth, async (c) => {
+app.delete("/analysis-templates/:id", requireOperator, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: `/analysis-templates/${c.req.param("id")}`,
+		path: ["analysis-templates", c.req.param("id")],
 		method: "DELETE",
 		query: owner_override_query(c),
 		value_schema: pipelines_deleted_wire,
@@ -764,7 +816,7 @@ app.get("/oidc-trust", requireAuth, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: "/oidc-trust",
+		path: ["oidc-trust"],
 		method: "GET",
 		query: owner_override_query(c),
 		value_schema: pipeline_oidc_trust_list_wire,
@@ -775,46 +827,46 @@ app.get("/oidc-trust/:id", requireAuth, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: `/oidc-trust/${c.req.param("id")}`,
+		path: ["oidc-trust", c.req.param("id")],
 		method: "GET",
 		query: owner_override_query(c),
 		value_schema: pipeline_oidc_trust_wire,
 	});
 });
 
-app.post("/oidc-trust", requireAuth, async (c) => {
+app.post("/oidc-trust", requireOperator, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
 	const body = await parse_body(c);
 	return forward_to_pipelines(c, {
-		upstream_path: "/oidc-trust",
+		path: ["oidc-trust"],
 		method: "POST",
 		body: { ...without_owner_id(body), owner_id: user.id },
 		value_schema: pipeline_oidc_trust_wire,
 	});
 });
 
-app.patch("/oidc-trust/:id", requireAuth, async (c) => {
+app.patch("/oidc-trust/:id", requireOperator, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	const user = c.get("user");
 	if (!user) return c.json({ error: "Unauthorized" }, 401);
 	const body = await parse_body(c);
 	return forward_to_pipelines(c, {
-		upstream_path: `/oidc-trust/${c.req.param("id")}`,
+		path: ["oidc-trust", c.req.param("id")],
 		method: "PATCH",
 		body: { ...without_owner_id(body), owner_id: user.id },
 		value_schema: pipeline_oidc_trust_wire,
 	});
 });
 
-app.delete("/oidc-trust/:id", requireAuth, async (c) => {
+app.delete("/oidc-trust/:id", requireOperator, async (c) => {
 	const denied = await guard_owner_scoped(c);
 	if (denied) return denied;
 	return forward_to_pipelines(c, {
-		upstream_path: `/oidc-trust/${c.req.param("id")}`,
+		path: ["oidc-trust", c.req.param("id")],
 		method: "DELETE",
 		query: owner_override_query(c),
 		value_schema: pipelines_deleted_wire,

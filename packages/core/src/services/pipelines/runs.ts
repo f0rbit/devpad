@@ -62,10 +62,11 @@ import {
 	redispatch_failed,
 } from "./external-deploy.js";
 import { is_record } from "./is-record.js";
+import { type Operators, require_operator_package } from "./operators.js";
 import { get_package } from "./packages.js";
 import { type RollbackError, rollback_run, type VersionSetRef } from "./rollback.js";
 import { parse_run_row } from "./row-parse.js";
-import { resolve_script_name } from "./script-name.js";
+import { is_deployable_script_name, resolve_script_name } from "./script-name.js";
 import { record_stage_event_row } from "./stage-events.js";
 import { supersede_waiting } from "./supersede.js";
 import {
@@ -82,6 +83,8 @@ import {
 
 export type RunDeps = {
 	db: Database;
+	/** Only packages these users own are ever advanced, dispatched or deployed. */
+	operators: Operators;
 	cf: CloudflareProvider;
 	bundles: BundleProvider;
 	pulse: PulseEmitter;
@@ -709,7 +712,7 @@ const execute_output = async (
 		if (output.target.kind === "commit")
 			return execute_external_deploy_output(deps, run_id, plan, state, output, actor);
 		const version_set_id = output.target.version_set_id;
-		const resolved = await package_script_for_stage(deps.db, run_id, output.stage.name);
+		const resolved = await package_script_for_stage(deps, run_id, output.stage.name);
 		if (!resolved.ok) {
 			return fail_run_with_error(deps, run_id, plan, {
 				stage_name: output.stage.name,
@@ -791,7 +794,7 @@ const execute_output = async (
 	// here (the `output.*` accesses below stop narrowing) instead of silently
 	// falling through a catch-all branch.
 	const stage_name = plan.stages[state.stage_index]?.name ?? "staging";
-	const resolved = await package_script_for_stage(deps.db, run_id, stage_name);
+	const resolved = await package_script_for_stage(deps, run_id, stage_name);
 	if (!resolved.ok) {
 		return fail_run_with_error(deps, run_id, plan, {
 			stage_name,
@@ -830,7 +833,7 @@ const execute_output = async (
 };
 
 const package_script_for_stage = async (
-	db: Database,
+	{ db, operators }: Pick<RunDeps, "db" | "operators">,
 	run_id: string,
 	stage_name: string,
 ): Promise<Result<{ script_name: string; package_name: string }, ServiceError>> => {
@@ -848,6 +851,9 @@ const package_script_for_stage = async (
 		});
 	}
 
+	const permitted = await require_operator_package(db, operators, pkg.id);
+	if (!permitted.ok) return permitted;
+
 	try {
 		const script_name = resolve_script_name({
 			package: {
@@ -856,6 +862,9 @@ const package_script_for_stage = async (
 			},
 			stage_name,
 		});
+		if (!is_deployable_script_name(script_name)) {
+			return err({ kind: "forbidden", message: `${script_name} is not a deployable Worker name` });
+		}
 		return ok({ script_name, package_name: pkg.name });
 	} catch (e) {
 		// `field` is required on `ValidationFieldError` -- `stage_name` is the
@@ -887,6 +896,8 @@ export const advance_run = async (
 ): Promise<Result<TransitionOutput, AdvanceError>> => {
 	const row_result = await get_run(deps.db, run_id);
 	if (!row_result.ok) return row_result;
+	const permitted = await require_operator_package(deps.db, deps.operators, row_result.value.package_id);
+	if (!permitted.ok) return permitted;
 	const state = derive_state_from_row(row_result.value, plan);
 
 	const t = transition(state, event, plan);

@@ -17,7 +17,7 @@ import type { OidcSessionClaims, VerifiedOidcClaims } from "@devpad/core/service
 import { compile_glob, exchange_oidc_for_session, match_trust_policy } from "@devpad/core/services/pipelines";
 import { pipeline_oidc_trust } from "@devpad/schema/database/schema";
 import { err, ok, type Result } from "@f0rbit/corpus";
-import { create_test_db, seed_package, seed_user } from "./helpers.js";
+import { create_test_db, seed_package, seed_user, TEST_OPERATORS } from "./helpers.js";
 
 // ─── compile_glob unit cases ────────────────────────────────────────
 
@@ -211,6 +211,7 @@ describe("exchange_oidc_for_session — check:read policy", () => {
 		const result = await exchange_oidc_for_session(
 			{
 				db,
+				operators: TEST_OPERATORS,
 				verify_oidc: make_fake_verifier(new Map([["jwt_a", claims]])).verify,
 				sign_session: signer.sign,
 				now: () => new Date(),
@@ -241,6 +242,7 @@ describe("exchange_oidc_for_session — check:read policy", () => {
 		const result = await exchange_oidc_for_session(
 			{
 				db,
+				operators: TEST_OPERATORS,
 				verify_oidc: make_fake_verifier(new Map([["jwt_a", claims]])).verify,
 				sign_session: make_fake_signer().sign,
 				now: () => new Date(),

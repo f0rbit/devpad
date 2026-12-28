@@ -25,6 +25,7 @@ export const configMiddleware = createMiddleware<AppContext>(async (c, next) => 
 		git_sha: env.GIT_SHA,
 		pipelines_api_base: env.PIPELINES_API_BASE,
 		pipelines_token: env.PIPELINES_TOKEN,
+		pipelines_operator_ids: env.PIPELINES_OPERATOR_IDS,
 		// devpad-inbox (task 1.2, AD-2) — `not_configured` when the App
 		// credential set is absent; a partial set in either environment
 		// already failed `validate_env` above, so this degrades visibly

@@ -25,11 +25,13 @@ import {
 	make_run_deps,
 	post_json,
 	seed_package,
+	seed_session_policy,
 	seed_user,
 	test_admin_headers,
 	test_human_headers,
 	TEST_SESSION_TOKEN,
 	type TestSessionClaims,
+	TEST_OPERATORS,
 } from "./helpers";
 import {
 	make_routes,
@@ -74,6 +76,7 @@ const SESSION_CLAIMS: TestSessionClaims = {
 async function build_harness(): Promise<Harness> {
 	const db = create_test_db();
 	const u = await seed_user(db);
+	await seed_session_policy(db, u.id);
 	// Orchestrated default package (id pipeline-package_test)…
 	await seed_package(db, u.id);
 	// …plus the external-mode one.
@@ -118,6 +121,7 @@ async function build_harness(): Promise<Harness> {
 
 	const routes_deps: RoutesDeps = {
 		db,
+		operators: TEST_OPERATORS,
 		do_router,
 		manifests: manifest_in,
 		templates,

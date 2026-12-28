@@ -38,6 +38,7 @@ import type { Context } from "hono";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
 import { is_record } from "../../lib/is-record.js";
+import { upstream_url } from "../../lib/upstream-url.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
 
@@ -60,7 +61,12 @@ const try_pulse_summary = async (
 	const pulse_internal_key = config.pulse_internal_key;
 	if (!pulse_api_base || !pulse_internal_key) return null;
 
-	const url = new URL(`${pulse_api_base}/summary/${project_id}`);
+	const target = upstream_url(pulse_api_base, ["summary", project_id]);
+	if (!target.ok) {
+		c.get("log")?.warning("dashboard_pulse_invalid_path", { project_id });
+		return null;
+	}
+	const url = target.value;
 
 	let response: Response;
 	try {

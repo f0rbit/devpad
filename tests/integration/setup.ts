@@ -65,6 +65,7 @@ export const PIPELINES_STUB_TOKEN = "test-pipelines-token";
 // Unconditional: a developer .env may carry real orchestrator values that tests must never hit.
 process.env.PIPELINES_API_BASE = `http://127.0.0.1:${String(PIPELINES_STUB_PORT)}`;
 process.env.PIPELINES_TOKEN = PIPELINES_STUB_TOKEN;
+process.env.PIPELINES_OPERATOR_IDS = TEST_USER_ID;
 
 // ─── Media OAuth fake (task 1.4) ─────────────────────────────────
 //
@@ -607,6 +608,7 @@ async function start_workerd_server(): Promise<TestDb> {
 			PULSE_API_BASE: WORKERD_PULSE_ORIGIN,
 			PIPELINES_API_BASE: PIPELINES_STUB_ORIGIN,
 			PIPELINES_TOKEN: PIPELINES_STUB_TOKEN,
+			PIPELINES_OPERATOR_IDS: TEST_USER_ID,
 			// devpad-inbox (task 1.2, AD-20) — the App webhook secret now lives
 			// in the `github_app` config; the whole dev set keeps the inbound
 			// webhook route (route reads `github_app.webhook_secret`) green.

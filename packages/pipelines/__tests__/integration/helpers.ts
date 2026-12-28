@@ -19,7 +19,7 @@ import { InMemoryCloudflareProvider, InMemoryDurableObjectNamespace } from "@dev
 import { extendTemplate, type PipelineTemplate } from "@devpad/pipeline-templates";
 import type { ApprovalDecision, PipelinePackage, User } from "@devpad/schema";
 import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
-import { pipeline_package, user } from "@devpad/schema/database/schema";
+import { pipeline_oidc_trust, pipeline_package, user } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import type { Result, VersionSetManifest } from "@f0rbit/corpus";
 import { ok } from "@f0rbit/corpus";
@@ -47,6 +47,9 @@ import { make_run_handler } from "../../src/run-do";
  */
 export const TEST_ADMIN_TOKEN = "test-pipelines-admin-token";
 export const TEST_SESSION_TOKEN = "test-pipelines-session-token";
+
+/** The harness's operators: the seeded owner, plus the other actors tests approve as. */
+export const TEST_OPERATORS: ReadonlySet<string> = new Set(["user_test", "user_actor", "user_other", "user_ghost"]);
 
 export const test_admin_headers = (): Record<string, string> => ({
 	authorization: `Bearer ${TEST_ADMIN_TOKEN}`,
@@ -201,7 +204,7 @@ export const seed_package = async (
 };
 
 export const default_manifest: VersionSetManifest = {
-	package: "test-pkg",
+	package: "pipeline-package_test",
 	git_sha: "abc123",
 	created_at: "2026-05-16T00:00:00Z",
 	builds: { worker: { artifact_ref: "r2://worker/v1", size_bytes: 1024, compatibility_date: "2025-01-01" } },
@@ -222,7 +225,7 @@ export const make_run_deps = (
 	const bundles = new InMemoryBundleProvider();
 	const pulse = new InMemoryPulseEmitter();
 	const approvals = new InMemoryApprovalStore();
-	return { db, cf, bundles, pulse, approvals };
+	return { db, operators: TEST_OPERATORS, cf, bundles, pulse, approvals };
 };
 
 export type TestHarnessDeps = RunDeps & {
@@ -253,10 +256,24 @@ export type TestHarnessOptions = {
 	auth?: AuthGate<AuthIdentity> | null;
 };
 
+export const seed_session_policy = async (db: Database, owner_id: string, id = "policy_test"): Promise<void> => {
+	const now = new Date().toISOString();
+	await db.insert(pipeline_oidc_trust).values({
+		id,
+		owner_id,
+		github_owner: "owner",
+		expected_audience: "test",
+		created_at: now,
+		updated_at: now,
+	});
+};
+
 export const build_harness = async (options?: TestHarnessOptions): Promise<TestHarness> => {
 	const db = create_test_db();
 	const u = await seed_user(db);
 	const pkg = await seed_package(db, u.id);
+	// The row behind the fake session identity's `trust_policy_id`.
+	await seed_session_policy(db, u.id);
 	// Production wiring: the D1 store is the single writer of
 	// `pipeline_approval` rows — route tests that assert approval rows
 	// from D1 read what the state machine actually wrote.
@@ -323,6 +340,7 @@ export const build_harness = async (options?: TestHarnessOptions): Promise<TestH
 				: options.auth;
 	const routes_deps: RoutesDeps = {
 		db,
+		operators: TEST_OPERATORS,
 		do_router,
 		templates,
 		manifests,

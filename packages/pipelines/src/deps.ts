@@ -31,6 +31,7 @@
  * providers for live ones; every dep type stays identical.
  */
 
+import { parse_operator_ids } from "@devpad/core/services/pipelines";
 import type { BundleProvider, Dispatcher, RunDeps } from "@devpad/core/services/pipelines";
 import type { CloudflareProvider, VersionBinding } from "@devpad/pipeline-fakes";
 import type { SecretsStoreSecret } from "@cloudflare/workers-types";
@@ -202,7 +203,8 @@ const build_core = (env: PipelineEnv) => {
 	const approvals = make_d1_approval_store(db);
 	const manifests = make_corpus_manifest_provider(backend);
 	const bundles = make_bundle_provider(backend);
-	return { db, backend, cf, pulse, pulse_summary, approvals, manifests, bundles };
+	const operators = parse_operator_ids(env.PIPELINES_OPERATOR_IDS);
+	return { db, operators, backend, cf, pulse, pulse_summary, approvals, manifests, bundles };
 };
 
 /**
@@ -225,6 +227,7 @@ export const build_run_deps_from_env = (env: PipelineEnv): RunDeps => {
 	const core = build_core(env);
 	return {
 		db: core.db,
+		operators: core.operators,
 		cf: core.cf,
 		bundles: core.bundles,
 		pulse: core.pulse,
@@ -272,6 +275,7 @@ export const build_routes_deps_from_env = (env: PipelineEnv, verify_session?: Se
 	};
 	return {
 		db: core.db,
+		operators: core.operators,
 		do_router: make_workers_router(env.PIPELINE_RUNS),
 		manifests: core.manifests,
 		templates: make_corpus_template_resolver(core.backend, core.manifests),

@@ -196,6 +196,8 @@ invocation_logs = true
 # PULSE_INTERNAL_KEY            (devpad bearer with scope=pulse, server-to-server proxy)
 # PULSE_DEVPAD_INGEST_KEY       (pk_* ingest key for devpad's project — write-only public key)
 # PIPELINES_TOKEN               (orchestrator admin bearer, production only — server-to-server pipelines proxy + hook pipeline action)
+# PIPELINES_OPERATOR_IDS        (comma-separated devpad user ids allowed to use the pipelines, production only; REQUIRED.
+#                                The orchestrator needs the same value in devpad/.env at deploy time. Unset = nobody.)
 # GIT_SHA                       (build-time, set in workflow env block — also as PUBLIC_GIT_SHA for the browser)
 #
 # All Pulse vars are graceful no-op if unset.

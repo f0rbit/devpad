@@ -14,6 +14,25 @@ export type ScriptNameInput = {
 	stage_name: string;
 };
 
+/** Workers no pipeline package may deploy to, whatever its name or override says. */
+const CONTROL_PLANE_SCRIPTS: ReadonlySet<string> = new Set([
+	"devpad-unified",
+	"devpad-unified-preview",
+	"devpad-pipelines",
+	"vault",
+	"pulse",
+	"pulse-api",
+	"alchemy-state",
+	"alchemy-state-service",
+]);
+
+/**
+ * False for a control-plane Worker, and for anything that isn't a plain Worker
+ * name (the value becomes a Cloudflare API path segment).
+ */
+export const is_deployable_script_name = (script_name: string): boolean =>
+	/^[a-z0-9][a-z0-9_-]*$/.test(script_name) && !CONTROL_PLANE_SCRIPTS.has(script_name);
+
 export const resolve_script_name = (input: ScriptNameInput): string => {
 	const { package: pkg, stage_name } = input;
 

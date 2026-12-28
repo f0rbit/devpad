@@ -11,6 +11,7 @@
  *   the route is unauthenticated, so binding values must never appear.
  */
 
+import { TEST_OPERATORS } from "./helpers";
 import { Database as BunSqlite } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createBunDatabase } from "@devpad/schema/database/bun";
@@ -21,6 +22,7 @@ type test_env = Record<string, unknown>;
 
 const make_deps = (): RoutesDeps => ({
 	db: createBunDatabase(new BunSqlite(":memory:")),
+	operators: TEST_OPERATORS,
 	do_router: { get: () => ({ fetch: async () => new Response("", { status: 500 }) }) },
 	manifests: { get: async () => null },
 	templates: { resolve: async () => null },
@@ -35,6 +37,7 @@ const full_env = (overrides: Record<string, unknown> = {}): test_env => ({
 	CLOUDFLARE: {},
 	PULSE: {},
 	ENVIRONMENT: "production",
+	PIPELINES_OPERATOR_IDS: "user_test",
 	CF_API_TOKEN: { get: async () => "cf-token" },
 	PIPELINES_TOKEN: { get: async () => "pipelines-token" },
 	OIDC_SESSION_SIGNING_KEY: { get: async () => "signing-key" },
@@ -99,6 +102,7 @@ describe("validate_env", () => {
 			"DB",
 			"ENVIRONMENT",
 			"OIDC_SESSION_SIGNING_KEY",
+			"PIPELINES_OPERATOR_IDS",
 			"PIPELINES_TOKEN",
 			"PIPELINE_RUNS",
 			"PULSE",

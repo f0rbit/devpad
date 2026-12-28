@@ -39,10 +39,21 @@ export const SHA_B = "b".repeat(40);
 /** Request deadline: a hung DO round-trip fails the test instead of stalling it. */
 const REQUEST_TIMEOUT_MS = 10_000;
 
+/** Every suite's owners and approvers, including the ids that exist as no user (they must reach the FK check). */
+const OPERATOR_IDS = [
+	...["fk", "lifecycle", "redispatch", "supersede", "timeout"].flatMap((suite) => [
+		`user_${suite}_owner`,
+		`user_${suite}_approver`,
+	]),
+	"user_does_not_exist",
+	"system",
+	"system:auto-approve",
+].join(",");
+
 export const boot_orchestrator = (): Promise<Result<WorkerdHandle, HarnessError>> =>
 	start_workerd({
 		worker: "orchestrator",
-		overrides: { PIPELINES_TOKEN: ADMIN_TOKEN },
+		overrides: { PIPELINES_TOKEN: ADMIN_TOKEN, PIPELINES_OPERATOR_IDS: OPERATOR_IDS },
 		services: { GITHUB: FAKE_VAULT, CLOUDFLARE: FAKE_VAULT },
 	});
 

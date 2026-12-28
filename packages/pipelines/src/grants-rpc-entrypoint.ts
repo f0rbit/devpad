@@ -11,6 +11,7 @@
  */
 
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { parse_operator_ids } from "@devpad/core/services/pipelines";
 import { createD1Database } from "@devpad/schema/database/d1";
 import type { Result } from "@f0rbit/corpus";
 import type { PipelineEnv } from "./bindings";
@@ -28,7 +29,7 @@ export class PipelinesGrantsEndpoint extends WorkerEntrypoint<PipelineEnv> imple
 	private get service(): PipelinesGrantsService {
 		if (this.service_cached !== null) return this.service_cached;
 		const db = createD1Database(this.env.DB);
-		this.service_cached = new PipelinesGrantsService(db);
+		this.service_cached = new PipelinesGrantsService(db, parse_operator_ids(this.env.PIPELINES_OPERATOR_IDS));
 		return this.service_cached;
 	}
 

@@ -71,6 +71,8 @@ export type Bindings = {
 	PIPELINES_SESSIONS?: PipelinesSessionsBinding;
 	PIPELINES_API_BASE?: string;
 	PIPELINES_TOKEN?: string;
+	/** Comma-separated devpad user ids allowed to use the pipelines. Unset ⇒ nobody. */
+	PIPELINES_OPERATOR_IDS?: string;
 	// devpad-inbox (task 1.2, AD-2) — the GitHub App credential set, read
 	// only through middleware/config.ts into a typed `github_app` setting.
 	// All-or-none in production (`validate_env`); absent on preview by design.

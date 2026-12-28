@@ -18,6 +18,8 @@ import { make_session_signer } from "../../src/providers/session-signer";
 import { introspect_session, type PipelinesSessionsRPC } from "../../src/session-introspect";
 import type { PipelinesSessionsBinding } from "@devpad/schema/bindings";
 
+const trusted = async (): Promise<boolean> => true;
+
 // Not valid base64 (contains `!`, odd length) — decode_signing_key's
 // documented two-format probe falls through to utf-8 encoding.
 const FAKE_SECRET = "unit-test-signing-key-not-base64!!";
@@ -57,7 +59,7 @@ const sign = async (claims: OidcSessionClaims): Promise<string> => {
 describe("PipelinesSessionsRPC wire shape", () => {
 	test("the entrypoint's input is the object the main worker's binding sends, not a bare string", async () => {
 		const signer = make_signer();
-		const rpc: PipelinesSessionsRPC = { introspect: (input) => introspect_session(signer, input.token) };
+		const rpc: PipelinesSessionsRPC = { introspect: (input) => introspect_session(signer, input.token, trusted) };
 		const binding: PipelinesSessionsBinding = rpc;
 		const result = await binding.introspect({ token: await sign(make_claims()) });
 		expect(result.active).toBe(true);
@@ -68,7 +70,7 @@ describe("introspect_session", () => {
 	test("live token → active result, contract-valid", async () => {
 		const signer = make_signer();
 		const token = await sign(make_claims());
-		const result = await introspect_session(signer, token);
+		const result = await introspect_session(signer, token, trusted);
 
 		expect(result.active).toBe(true);
 		if (!result.active) return;
@@ -85,7 +87,7 @@ describe("introspect_session", () => {
 	test("expired token → inactive with an expired reason", async () => {
 		const signer = make_signer();
 		const token = await sign(make_claims({ exp: now_seconds() - 1, iat: now_seconds() - 900 }));
-		const result = await introspect_session(signer, token);
+		const result = await introspect_session(signer, token, trusted);
 
 		expect(result.active).toBe(false);
 		if (result.active) return;
@@ -98,7 +100,7 @@ describe("introspect_session", () => {
 		const token = await sign(make_claims());
 		const parts = token.split(".");
 		const tampered = `${parts[0]}.${btoa(JSON.stringify({ sub: "package:other" }))}.${parts[2]}`;
-		const result = await introspect_session(signer, tampered);
+		const result = await introspect_session(signer, tampered, trusted);
 
 		expect(result.active).toBe(false);
 		if (result.active) return;
@@ -107,7 +109,7 @@ describe("introspect_session", () => {
 
 	test("malformed token → inactive", async () => {
 		const signer = make_signer();
-		const result = await introspect_session(signer, "not-a-token");
+		const result = await introspect_session(signer, "not-a-token", trusted);
 		expect(result.active).toBe(false);
 		if (result.active) return;
 		expect(result.reason).not.toBe("");
@@ -128,14 +130,14 @@ describe("introspect_session", () => {
 			.setIssuedAt(now_seconds())
 			.setExpirationTime(now_seconds() + 600)
 			.sign(key);
-		const result = await introspect_session(signer, foreign);
+		const result = await introspect_session(signer, foreign, trusted);
 		expect(result.active).toBe(false);
 	});
 
 	test("session with no package_ids → inactive", async () => {
 		const signer = make_signer();
 		const token = await sign(make_claims({ package_ids: [] }));
-		const result = await introspect_session(signer, token);
+		const result = await introspect_session(signer, token, trusted);
 		expect(result.active).toBe(false);
 		if (result.active) return;
 		expect(result.reason).toContain("package_ids");
@@ -151,6 +153,7 @@ describe("introspect_session", () => {
 				},
 			},
 			"",
+			trusted,
 		);
 		expect(result.active).toBe(false);
 		expect(called).toBe(0);

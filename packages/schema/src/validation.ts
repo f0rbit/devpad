@@ -240,6 +240,18 @@ export const commit_sha = z.string().regex(/^[0-9a-f]{40}$/, "commit_sha must be
  * the run record. `gate` is fixed `manual` for now but kept as a named
  * field so future gate types don't need a shape migration.
  */
+/**
+ * A pipeline package id: a name, optionally `@scope/`-prefixed. It is placed
+ * in URL paths, so each part must start with a letter or digit.
+ */
+export const pipeline_package_id = z
+	.string()
+	.max(200)
+	.regex(
+		/^(@[a-zA-Z0-9][a-zA-Z0-9._-]*\/)?[a-zA-Z0-9][a-zA-Z0-9._-]*$/,
+		"id must be a name or @scope/name using letters, digits, '.', '_' or '-'",
+	);
+
 export const external_target = z.object({
 	repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/, "repo must be owner/name"),
 	workflow: z.string().min(1).describe("workflow file name, e.g. deploy.yml"),

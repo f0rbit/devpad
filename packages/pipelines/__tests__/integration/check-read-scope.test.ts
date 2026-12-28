@@ -22,7 +22,7 @@ import type { AuthError, AuthIdentity } from "../../src/auth";
 import { is_bearer_valid, parse_bearer_header } from "../../src/auth";
 import type { AuthGate, PulseEmitterLite, RoutesDeps } from "../../src/routes";
 import { make_routes } from "../../src/routes";
-import { create_test_db, default_manifest, seed_package, seed_user, TEST_ADMIN_TOKEN } from "./helpers";
+import { create_test_db, default_manifest, seed_package, seed_user, TEST_ADMIN_TOKEN, TEST_OPERATORS } from "./helpers";
 
 const CHECK_READ_TOKEN = "fake.check-read.session-token";
 
@@ -95,6 +95,7 @@ const build_setup = async (): Promise<{ app: ReturnType<typeof make_routes>; db:
 	await seed_run(db);
 	const deps: RoutesDeps = {
 		db,
+		operators: TEST_OPERATORS,
 		do_router: { get: () => ({ fetch: async () => new Response("", { status: 500 }) }) },
 		manifests: { get: async () => default_manifest },
 		templates: { resolve: async () => null },

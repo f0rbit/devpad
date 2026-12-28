@@ -32,6 +32,7 @@ import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
 import { desc, eq } from "drizzle-orm";
 import { createLogger } from "../../utils/logger";
+import { is_operator, type Operators } from "./operators.js";
 import {
 	compile_glob,
 	OIDC_SESSION_SCOPES,
@@ -174,6 +175,8 @@ export const validate_package_binding = (
 
 export type OidcExchangeDeps = {
 	db: Database;
+	/** Only an operator's trust policy, on an operator's package, mints a session. */
+	operators: Operators;
 	verify_oidc: (jwt: string) => Promise<Result<VerifiedOidcClaims, { reason: string }>>;
 	sign_session: (claims: OidcSessionClaims) => Promise<Result<string, { reason: string }>>;
 	now: () => Date;
@@ -283,7 +286,24 @@ export const exchange_oidc_for_session = async (
 		return err({ kind: "db_error", message: `failed to load trust policies: ${String(e)}` });
 	}
 
-	const matched = match_trust_policy(claims, policies);
+	// A package's sessions come only from its owner's trust policies.
+	if (typeof input.package_id === "string" && input.package_id !== "") {
+		try {
+			const rows = await deps.db
+				.select({ owner_id: pipeline_package.owner_id })
+				.from(pipeline_package)
+				.where(eq(pipeline_package.id, input.package_id));
+			const owner_id = rows.at(0)?.owner_id;
+			if (owner_id !== undefined) policies = policies.filter((p) => p.owner_id === owner_id);
+		} catch (e) {
+			return err({ kind: "db_error", message: `failed to load pipeline_package: ${String(e)}` });
+		}
+	}
+
+	const matched = match_trust_policy(
+		claims,
+		policies.filter((p) => is_operator(deps.operators, p.owner_id)),
+	);
 	if (!matched.ok) return err({ kind: "trust_policy_failed", reason: matched.error.reason });
 
 	const { policy, granted_scope } = matched.value;
