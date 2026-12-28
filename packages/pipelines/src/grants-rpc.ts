@@ -15,7 +15,7 @@
  * a structural type without a workspace import.
  */
 
-import { check_grant } from "@devpad/core/services/pipelines";
+import { check_grant, type Operators, require_operator_package } from "@devpad/core/services/pipelines";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
 
@@ -62,13 +62,23 @@ const validate_scope = (scope: string): Result<void, GrantRpcError> => {
  * production Worker wraps it in `PipelinesGrantsEndpoint`.
  */
 export class PipelinesGrantsService implements PipelinesGrantsRPC {
-	constructor(private readonly db: Database) {}
+	constructor(
+		private readonly db: Database,
+		private readonly operators: Operators,
+	) {}
 
 	async check(caller: CallerIdentity, scope: string): Promise<Result<GrantCheckResponse, GrantRpcError>> {
 		const caller_check = validate_caller(caller);
 		if (!caller_check.ok) return caller_check;
 		const scope_check = validate_scope(scope);
 		if (!scope_check.ok) return scope_check;
+
+		// A grant on a package no operator owns is worthless, however it was approved.
+		const permitted = await require_operator_package(this.db, this.operators, caller.package_id);
+		if (!permitted.ok) {
+			if (permitted.error.kind !== "forbidden") return err({ kind: "store_error", message: permitted.error.kind });
+			return ok({ granted: false, reason: "package is not owned by an operator" });
+		}
 
 		const verdict = await check_grant(this.db, caller.package_id, caller.environment, scope);
 		if (!verdict.ok) return err({ kind: "store_error", message: verdict.error.kind });

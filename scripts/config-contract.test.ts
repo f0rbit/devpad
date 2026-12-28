@@ -78,6 +78,7 @@ const full_bindings = [
 	"OIDC_SESSION_SIGNING_KEY",
 	"CF_API_TOKEN",
 	"PIPELINES_TOKEN",
+	"PIPELINES_OPERATOR_IDS",
 ];
 
 const cf_type_for: Record<string, string> = {

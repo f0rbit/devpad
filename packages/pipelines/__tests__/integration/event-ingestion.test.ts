@@ -27,7 +27,7 @@ import { eq } from "drizzle-orm";
 import type { AuthError, AuthIdentity } from "../../src/auth";
 import { is_bearer_valid, parse_bearer_header } from "../../src/auth";
 import { type AuthGate, make_routes, type PulseEmitterLite, type RoutesDeps } from "../../src/routes";
-import { create_test_db, seed_package, seed_user } from "./helpers";
+import { create_test_db, seed_package, seed_user, TEST_OPERATORS, seed_session_policy } from "./helpers";
 
 const ADMIN_TOKEN = "test-admin-token-AAAAAAAAAA";
 
@@ -121,6 +121,7 @@ type Setup = {
 async function build_setup(): Promise<Setup> {
 	const db = create_test_db();
 	const u = await seed_user(db);
+	await seed_session_policy(db, u.id, "tp-test");
 	await seed_package(db, u.id, { id: SEEDED_PACKAGE_ID });
 	await seed_run(db);
 
@@ -128,6 +129,7 @@ async function build_setup(): Promise<Setup> {
 	const pulse: PulseEmitterLite = { emit: async () => undefined };
 	const deps: RoutesDeps = {
 		db,
+		operators: TEST_OPERATORS,
 		do_router: {
 			get: (run_id) => ({
 				fetch: async (req) => {

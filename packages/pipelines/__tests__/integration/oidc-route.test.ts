@@ -18,7 +18,7 @@ import type { Database } from "@devpad/schema/database/types";
 import type { Backend } from "@f0rbit/corpus";
 import { create_memory_backend, err, ok } from "@f0rbit/corpus";
 import { make_routes, type OidcDeps, type PulseEmitterLite, type RoutesDeps } from "../../src/routes";
-import { create_test_db, seed_package, seed_user } from "./helpers";
+import { create_test_db, seed_package, seed_user, TEST_OPERATORS } from "./helpers";
 
 const BASE_AUDIENCE = "https://devpad-pipelines.dev-818.workers.dev";
 
@@ -103,6 +103,7 @@ const build_setup = async (
 	const oidc = make_fake_oidc_deps(overrides.claims_by_jwt ?? new Map(), { sign_fails: overrides.sign_fails });
 	const deps: RoutesDeps = {
 		db,
+		operators: TEST_OPERATORS,
 		do_router: { get: () => ({ fetch: async () => new Response("", { status: 500 }) }) },
 		manifests: { get: async () => null },
 		templates: { resolve: async () => null },
@@ -191,6 +192,7 @@ describe("POST /auth/github-oidc — happy path", () => {
 		// rebuild deps with capturing pulse
 		const deps: RoutesDeps = {
 			db: setup.db,
+			operators: TEST_OPERATORS,
 			do_router: { get: () => ({ fetch: async () => new Response("", { status: 500 }) }) },
 			manifests: { get: async () => null },
 			templates: { resolve: async () => null },

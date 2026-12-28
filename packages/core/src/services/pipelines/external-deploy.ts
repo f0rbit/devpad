@@ -28,6 +28,7 @@ import { err, ok, try_catch_async, type Result } from "@f0rbit/corpus";
 import { and, eq } from "drizzle-orm";
 import type { ServiceError } from "../errors.js";
 import { EXTERNAL_DISPATCH_STAGE } from "./dispatch.js";
+import { require_operator_package } from "./operators.js";
 import { record_stage_event_row } from "./stage-events.js";
 import type { AdvanceError, RunDeps } from "./runs.js";
 
@@ -126,6 +127,8 @@ export const execute_external_dispatch = async (
 			message: `external packages require a dispatcher (RunDeps.dispatcher); run ${input.run.id} could not dispatch stage ${input.stage_name}`,
 		} satisfies ServiceError);
 	}
+	const permitted = await require_operator_package(deps.db, deps.operators, input.run.package_id);
+	if (!permitted.ok) return permitted;
 	const stage_name = input.stage_name;
 	const sha = input.run.commit_sha ?? "";
 

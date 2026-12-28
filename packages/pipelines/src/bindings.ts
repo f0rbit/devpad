@@ -105,6 +105,7 @@ export type CloudflareVaultBinding = {
  * named structural types below.
  */
 type EnvScalars = Pick<z.infer<typeof pipeline_env_schema>, "ENVIRONMENT"> &
+	Partial<Pick<z.infer<typeof pipeline_env_schema>, "PIPELINES_OPERATOR_IDS">> &
 	Partial<
 		Pick<
 			z.infer<typeof pipeline_env_schema>,

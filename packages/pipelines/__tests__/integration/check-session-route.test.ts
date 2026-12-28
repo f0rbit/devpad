@@ -19,7 +19,7 @@ import type { AuthError, AuthIdentity } from "../../src/auth";
 import { is_bearer_valid, parse_bearer_header } from "../../src/auth";
 import type { AuthGate, PulseEmitterLite, RoutesDeps } from "../../src/routes";
 import { make_routes } from "../../src/routes";
-import { create_test_db, seed_package, seed_user, TEST_ADMIN_TOKEN } from "./helpers";
+import { create_test_db, seed_package, seed_user, TEST_ADMIN_TOKEN, TEST_OPERATORS } from "./helpers";
 
 const FAKE_SESSION_TOKEN = "fake.check-session.session-token";
 
@@ -80,6 +80,7 @@ const build_setup = (opts: { omit_auth?: boolean; omit_oidc?: boolean; sign_fail
 	const db = create_test_db();
 	const deps: RoutesDeps = {
 		db,
+		operators: TEST_OPERATORS,
 		do_router: { get: () => ({ fetch: async () => new Response("", { status: 500 }) }) },
 		manifests: { get: async () => null },
 		templates: { resolve: async () => null },

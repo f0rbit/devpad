@@ -58,6 +58,7 @@ export type PipelinesSessionsRPC = {
 export const introspect_session = async (
 	verifier: SessionIntrospector,
 	token: string,
+	is_trusted: (claims: OidcSessionClaims) => Promise<boolean>,
 ): Promise<SessionIntrospectionResult> => {
 	if (typeof token !== "string" || token === "") {
 		return { active: false, reason: "token is required" };
@@ -69,6 +70,9 @@ export const introspect_session = async (
 	const claims = verified.value;
 	if (claims.package_ids.length === 0) {
 		return { active: false, reason: "session carries no package_ids" };
+	}
+	if (!(await is_trusted(claims))) {
+		return { active: false, reason: "session was not minted for an operator" };
 	}
 	return {
 		active: true,

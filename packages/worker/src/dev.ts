@@ -69,6 +69,7 @@ export function createBunApp(options: BunServerOptions) {
 		encryption_key: process.env.ENCRYPTION_KEY ?? "dev-encryption-key",
 		pipelines_api_base: process.env.PIPELINES_API_BASE,
 		pipelines_token: process.env.PIPELINES_TOKEN,
+		pipelines_operator_ids: process.env.PIPELINES_OPERATOR_IDS,
 		// Stable dev-only fallback (same pattern as jwt_secret/encryption_key
 		// above) rather than leaving it unset — deterministic regardless of
 		// which integration test file happens to trigger the shared server's

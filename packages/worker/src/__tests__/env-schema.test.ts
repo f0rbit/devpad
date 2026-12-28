@@ -40,6 +40,7 @@ const production_env = {
 	PULSE_INTERNAL_KEY: "pulse-internal-key-value",
 	PULSE_DEVPAD_INGEST_KEY: "pulse-ingest-key-value",
 	PIPELINES_TOKEN: "pipelines-token-value",
+	PIPELINES_OPERATOR_IDS: "user_operator",
 	DB: {},
 	BLOG_CORPUS_BUCKET: {},
 	MEDIA_CORPUS_BUCKET: {},

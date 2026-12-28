@@ -268,6 +268,7 @@ describe("deps factory — production wiring shape", () => {
 
 		const deps: RunDeps = {
 			db,
+			operators: new Set(["user_factory"]),
 			cf,
 			bundles: new InMemoryBundleProvider(),
 			pulse: make_pulse_emitter(fetcher, {
@@ -381,6 +382,7 @@ describe("deps factory — DO + routes integration through factory-shaped wiring
 
 		const deps: RunDeps = {
 			db,
+			operators: new Set(["user_factory"]),
 			cf,
 			bundles: new InMemoryBundleProvider(),
 			pulse: make_pulse_emitter(fetcher, {

@@ -23,6 +23,10 @@ import type {
 	VerifiedOidcClaims,
 } from "@devpad/core/services/pipelines";
 import {
+	is_operator,
+	is_operator_session,
+	type Operators,
+	require_operator_package,
 	create_external_run,
 	create_run,
 	exchange_oidc_for_session,
@@ -76,7 +80,11 @@ import { err, ok, try_catch, VersionSetManifestSchema, version_set_store } from 
 import { and, desc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
-import { deploy_mode as deploy_mode_zod, external_target as external_target_zod } from "@devpad/schema/validation";
+import {
+	deploy_mode as deploy_mode_zod,
+	external_target as external_target_zod,
+	pipeline_package_id,
+} from "@devpad/schema/validation";
 import {
 	pipelines_supersede_stale_wire,
 	wire_dispatch_entry,
@@ -157,7 +165,7 @@ export const create_grant_body = z.object({
 });
 
 export const create_package_body = z.object({
-	id: z.string().min(1).max(200),
+	id: pipeline_package_id,
 	name: z.string().min(1).max(200),
 	owner_id: z.string().min(1),
 	repo_url: z.string().nullable().optional(),
@@ -305,6 +313,8 @@ export type OidcDeps = {
 
 export type RoutesDeps = {
 	db: Database;
+	/** Devpad user ids allowed to use the orchestrator. Empty ⇒ nobody. */
+	operators: Operators;
 	do_router: DoRouter;
 	manifests: ManifestProvider;
 	templates: TemplateResolver;
@@ -355,6 +365,7 @@ const STATUS_BY_CODE: Record<string, number> = {
 	forbidden: 403,
 	auth_unavailable: 503,
 	human_approval_required: 403,
+	operator_required: 403,
 	insufficient_scope: 403,
 	package_scope_mismatch: 403,
 	backend_unavailable: 503,
@@ -566,6 +577,9 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		if (package_row === undefined)
 			return wire_err({ code: "not_found", resource: "pipeline_package", id: parsed.data.package_id });
 
+		const refused = await operator_package_check(deps, package_row.id);
+		if (refused !== null) return refused;
+
 		// Deploy-mode gating (#155): a commit body on an orchestrated
 		// package — or a version-set body on an external package — is a
 		// `deploy_mode_mismatch` (400), not a 404/409.
@@ -612,7 +626,9 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 
 		const version_set_id = branch.value.version_set_id;
 		const manifest = await deps.manifests.get(version_set_id);
-		if (manifest === null) return wire_err({ code: "not_found", resource: "version_set_manifest", id: version_set_id });
+		// A version set may only be deployed by the package it was uploaded for.
+		if (manifest === null || manifest.package !== package_row.id)
+			return wire_err({ code: "not_found", resource: "version_set_manifest", id: version_set_id });
 
 		const template = await deps.templates.resolve(parsed.data.package_id, version_set_id);
 		if (template === null)
@@ -701,6 +717,9 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		// scope check + for the service-layer caller check.
 		const run = await get_run(deps.db, run_id);
 		if (!run.ok) return wire_err(run.error);
+
+		const refused = await operator_package_check(deps, run.value.package_id);
+		if (refused !== null) return refused;
 
 		if (identity.kind === "session") {
 			if (!identity.scope.includes("runs:events")) {
@@ -822,6 +841,9 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		const run = await get_run(deps.db, run_id);
 		if (!run.ok) return wire_err(run.error);
 
+		const refused = await operator_package_check(deps, run.value.package_id);
+		if (refused !== null) return refused;
+
 		// Reconstruct the plan. External runs (commit target) derive the
 		// fixed plan from the package row; orchestrated runs re-resolve
 		// from template + manifest.
@@ -855,6 +877,9 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		const run = await get_run(deps.db, run_id);
 		if (!run.ok) return wire_err(run.error);
 
+		const refused = await operator_package_check(deps, run.value.package_id);
+		if (refused !== null) return refused;
+
 		const response = await do_call(deps, run_id, "redispatch", { actor: human.actor });
 		return normalise_do_response(response, { run_id, route: "POST /runs/:id/redispatch" });
 	});
@@ -873,6 +898,8 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 
 		const deny = session_scope_check(auth_result.identity, "runs:cancel", run.value.package_id);
 		if (deny !== null) return deny;
+		const refused = await operator_package_check(deps, run.value.package_id);
+		if (refused !== null) return refused;
 
 		const plan = await reconstruct_plan_for_run(deps, run.value);
 		if (plan === null) return wire_err({ code: "plan_unavailable", run_id });
@@ -892,6 +919,8 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		const source_run = await get_run(deps.db, run_id);
 		if (!source_run.ok) return wire_err(source_run.error);
 		const source = source_run.value;
+		const refused = await operator_package_check(deps, source.package_id);
+		if (refused !== null) return refused;
 		const source_target = run_target_of(source);
 
 		// External rollback (#155) is HUMAN ONLY — CI identities can never
@@ -1101,6 +1130,8 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 
 		const deny = session_scope_check(auth_result.identity, "packages:write", c.req.param("id"));
 		if (deny !== null) return deny;
+		if (auth_result.identity.kind !== "admin" && parsed.data.script_name_overrides !== undefined)
+			return wire_err({ code: "operator_required", message: "script name overrides are set by an operator" });
 
 		const result = await update_package(deps.db, c.req.param("id"), parsed.data);
 		if (!result.ok) return wire_err(result.error);
@@ -1408,7 +1439,23 @@ const apply_auth = async (deps: RoutesDeps, request: Request): Promise<{ identit
 		const status = check.error.code === "auth_unavailable" ? 503 : 401;
 		return wire_err(check.error, status);
 	}
-	return { identity: check.value };
+	const identity = check.value;
+	if (identity.kind === "session") {
+		const trusted = await is_operator_session(deps.db, deps.operators, {
+			trust_policy_id: identity.trust_policy_id,
+			subject: identity.oidc.sub,
+		});
+		if (!trusted) return wire_err({ code: "operator_required", message: "session was not minted for an operator" });
+	}
+	return { identity };
+};
+
+/** Refuses a package no operator owns; `null` when allowed. */
+const operator_package_check = async (deps: RoutesDeps, package_id: string): Promise<Response | null> => {
+	const permitted = await require_operator_package(deps.db, deps.operators, package_id);
+	if (permitted.ok) return null;
+	if (permitted.error.kind !== "forbidden") return wire_err(permitted.error);
+	return wire_err({ code: "operator_required", message: `package ${package_id} is not owned by an operator` });
 };
 
 const ACTOR_HEADER = "x-devpad-actor";
@@ -1460,6 +1507,8 @@ const require_human_actor = async (deps: RoutesDeps, request: Request): Promise<
 	const actor = request.headers.get(ACTOR_HEADER)?.trim() ?? "";
 	if (actor === "")
 		return wire_err({ code: "human_approval_required", message: `missing ${ACTOR_HEADER} header` }, 403);
+	if (!is_operator(deps.operators, actor))
+		return wire_err({ code: "operator_required", message: "only an operator may decide" });
 
 	if (request.headers.get(ACTOR_CHANNEL_HEADER) !== HUMAN_ACTOR_CHANNEL)
 		return wire_err({ code: "human_approval_required", message: `${ACTOR_CHANNEL_HEADER} header must be "user"` }, 403);
@@ -1488,6 +1537,7 @@ const apply_oidc_exchange = async (request: Request, deps: RoutesDeps): Promise<
 	const result = await exchange_oidc_for_session(
 		{
 			db: deps.db,
+			operators: deps.operators,
 			verify_oidc: deps.oidc.verify_oidc,
 			sign_session: deps.oidc.sign_session,
 			now: () => new Date(),
@@ -1529,7 +1579,7 @@ const apply_artifact_blob = async (request: Request, deps: RoutesDeps): Promise<
 		return wire_err({ code: "backend_unavailable", message: "corpus backend not configured" }, 503);
 
 	const store_id = request.headers.get("x-store-id");
-	if (store_id === null || !BLOB_STORE_ID_PATTERN.test(store_id)) {
+	if (store_id === null || !BLOB_STORE_ID_PATTERN.test(store_id) || store_id === "version-sets") {
 		return wire_err({ code: "invalid_store_id", message: "x-store-id header required: [a-z0-9-]{1,64}" }, 400);
 	}
 
@@ -1659,6 +1709,9 @@ const apply_artifact_version_set = async (request: Request, deps: RoutesDeps): P
 			);
 		}
 	}
+
+	const refused = await operator_package_check(deps, manifest.package);
+	if (refused !== null) return refused;
 
 	const store = version_set_store(deps.backend);
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { TEST_OPERATORS } from "./helpers";
 import {
 	grant_check_caller,
 	grant_check_error,
@@ -41,7 +42,7 @@ describe("PipelinesGrantsService.check — RPC contract consumed by vault", () =
 		const u = await seed_user(db);
 		const pkg = await seed_package(db, u.id);
 		package_id = pkg.id;
-		service = new PipelinesGrantsService(db);
+		service = new PipelinesGrantsService(db, TEST_OPERATORS);
 	});
 
 	test("returns granted=true when an approved grant matches package/stage/scope", async () => {
@@ -167,7 +168,7 @@ describe("PipelinesGrantsService.check — RPC contract consumed by vault", () =
 
 		// `create_test_db()` returns a drizzle-wrapped Database — the same
 		// shape `createD1Database(env.DB)` produces inside the Worker.
-		const wrapped = new PipelinesGrantsService(db);
+		const wrapped = new PipelinesGrantsService(db, TEST_OPERATORS);
 		const result = await wrapped.check(
 			{ package_id: package_id, environment: "staging", version_set_id: "vs_v1" },
 			"anthropic:messages",

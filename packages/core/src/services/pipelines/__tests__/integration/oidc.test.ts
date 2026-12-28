@@ -14,7 +14,7 @@ import { exchange_oidc_for_session, match_trust_policy, parse_oidc_subject } fro
 import { pipeline_oidc_trust } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
-import { create_test_db, seed_package, seed_user } from "./helpers.js";
+import { create_test_db, seed_package, seed_user, TEST_OPERATORS } from "./helpers.js";
 
 // ─── Fakes ──────────────────────────────────────────────────────────
 
@@ -149,7 +149,14 @@ describe("exchange_oidc_for_session — happy path", () => {
 		const clock = make_clock();
 
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: clock.now, new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: clock.now,
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 
@@ -177,7 +184,14 @@ describe("exchange_oidc_for_session — happy path", () => {
 		const clock = make_clock();
 
 		await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: clock.now, new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: clock.now,
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 
@@ -193,7 +207,14 @@ describe("exchange_oidc_for_session — happy path", () => {
 		const signer = make_fake_signer();
 
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a" },
 		);
 
@@ -227,7 +248,14 @@ describe("exchange_oidc_for_session — happy path", () => {
 		const signer = make_fake_signer();
 
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 
@@ -244,7 +272,14 @@ describe("exchange_oidc_for_session — happy path", () => {
 		const signer = make_fake_signer();
 
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg", requested_scope: ["artifacts:upload"] },
 		);
 
@@ -260,7 +295,14 @@ describe("exchange_oidc_for_session — happy path", () => {
 		const signer = make_fake_signer();
 
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg", requested_scope: ["artifacts:upload", "unknown:scope"] },
 		);
 
@@ -289,7 +331,14 @@ describe("exchange_oidc_for_session — invalid_oidc_token", () => {
 		const verifier = make_fake_verifier(new Map());
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_unknown", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(false);
@@ -302,7 +351,14 @@ describe("exchange_oidc_for_session — invalid_oidc_token", () => {
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(false);
@@ -314,7 +370,14 @@ describe("exchange_oidc_for_session — invalid_oidc_token", () => {
 		const verifier = make_fake_verifier(new Map());
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "" },
 		);
 		expect(result.ok).toBe(false);
@@ -342,7 +405,14 @@ describe("exchange_oidc_for_session — trust_policy_failed", () => {
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(false);
@@ -356,7 +426,14 @@ describe("exchange_oidc_for_session — trust_policy_failed", () => {
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(false);
@@ -370,7 +447,14 @@ describe("exchange_oidc_for_session — trust_policy_failed", () => {
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(false);
@@ -384,7 +468,14 @@ describe("exchange_oidc_for_session — trust_policy_failed", () => {
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(false);
@@ -398,7 +489,14 @@ describe("exchange_oidc_for_session — trust_policy_failed", () => {
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(false);
@@ -412,7 +510,14 @@ describe("exchange_oidc_for_session — trust_policy_failed", () => {
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(false);
@@ -441,7 +546,14 @@ describe("exchange_oidc_for_session — wildcard semantics on empty arrays", () 
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(true);
@@ -453,7 +565,14 @@ describe("exchange_oidc_for_session — wildcard semantics on empty arrays", () 
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(true);
@@ -465,7 +584,14 @@ describe("exchange_oidc_for_session — wildcard semantics on empty arrays", () 
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 		expect(result.ok).toBe(true);
@@ -487,7 +613,14 @@ describe("exchange_oidc_for_session — package_not_found / package_scope_mismat
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_does-not-exist" },
 		);
 		expect(result.ok).toBe(false);
@@ -505,7 +638,14 @@ describe("exchange_oidc_for_session — package_not_found / package_scope_mismat
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_wrong-repo" },
 		);
 		expect(result.ok).toBe(false);
@@ -522,7 +662,14 @@ describe("exchange_oidc_for_session — package_not_found / package_scope_mismat
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		const result = await exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_unbound" },
 		);
 		expect(result.ok).toBe(false);
@@ -701,7 +848,14 @@ describe("exchange_oidc_for_session — immutable subjects (#171)", () => {
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		return exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 	};
@@ -757,7 +911,14 @@ describe("exchange_oidc_for_session — trust policy id pinning (#171)", () => {
 		const verifier = make_fake_verifier(new Map([["jwt_a", claims]]));
 		const signer = make_fake_signer();
 		return exchange_oidc_for_session(
-			{ db, verify_oidc: verifier.verify, sign_session: signer.sign, now: () => new Date(), new_jti: next_jti },
+			{
+				db,
+				operators: TEST_OPERATORS,
+				verify_oidc: verifier.verify,
+				sign_session: signer.sign,
+				now: () => new Date(),
+				new_jti: next_jti,
+			},
 			{ jwt: "jwt_a", package_id: "pipeline-package_my-pkg" },
 		);
 	};

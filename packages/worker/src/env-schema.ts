@@ -136,6 +136,9 @@ const production_env_object = z.object({
 	// v2.4 (task A3.4) — orchestrator admin bearer for the pipelines proxy +
 	// the hook pipeline action. Production only.
 	PIPELINES_TOKEN: nonempty_string,
+	// Comma-separated devpad user ids allowed to write to the orchestrator
+	// (core's `operators.ts`). Without it nobody can. Production only.
+	PIPELINES_OPERATOR_IDS: nonempty_string,
 
 	// devpad-inbox (task 6.6) — optional per-repo hourly mirror-create cap,
 	// valid in both environments (absent → DEFAULT_MIRROR_CREATE_CAP).
@@ -172,6 +175,7 @@ export const preview_env_object = z.object({
 	...oauth_secret_fields,
 	PULSE_INTERNAL_KEY: nonempty_string,
 	PIPELINES_TOKEN: z.undefined(),
+	PIPELINES_OPERATOR_IDS: nonempty_string.optional(),
 	PULSE_DEVPAD_INGEST_KEY: z.undefined(),
 
 	// devpad-inbox (AD-21 r3, task 6.6) — the SAME all-or-none GitHub App
@@ -259,6 +263,7 @@ const worker_binding_kinds = {
 	PULSE_INTERNAL_KEY: "secret",
 	PULSE_DEVPAD_INGEST_KEY: "secret",
 	PIPELINES_TOKEN: "secret",
+	PIPELINES_OPERATOR_IDS: "secret",
 	DB: "d1",
 	BLOG_CORPUS_BUCKET: "r2",
 	MEDIA_CORPUS_BUCKET: "r2",
@@ -393,6 +398,7 @@ export const app_config_schema = z.object({
 	// orchestrator to call), not a retry loop.
 	pipelines_api_base: z.string().optional(),
 	pipelines_token: z.string().optional(),
+	pipelines_operator_ids: z.string().optional(),
 	// devpad-inbox (task 1.2, AD-2) — replaces the removed `github_webhook_secret`.
 	github_app: github_app_setting_schema,
 });

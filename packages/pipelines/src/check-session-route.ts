@@ -23,6 +23,7 @@
  * - gate unset           → 503 `auth_unavailable` (fail closed)
  */
 
+import { CHECK_SESSION_POLICY_ID, CHECK_SESSION_SUBJECT } from "@devpad/core/services/pipelines";
 import type { OidcSessionClaims } from "@devpad/core/services/pipelines";
 import { z } from "zod";
 import { read_json } from "./record";
@@ -33,7 +34,6 @@ export const check_session_body = z.object({
 });
 
 const CHECK_SESSION_TTL_SECONDS = 900;
-const CHECK_SESSION_POLICY_ID = "operator-check-session";
 
 const json_envelope = (status: number, body: unknown): Response =>
 	new Response(JSON.stringify(body), {
@@ -57,7 +57,7 @@ const build_check_session_claims = (package_id: string, now_seconds: number): Oi
 	package_ids: [package_id],
 	trust_policy_id: CHECK_SESSION_POLICY_ID,
 	oidc: {
-		sub: "operator:check-session",
+		sub: CHECK_SESSION_SUBJECT,
 		repository: "local",
 		ref: null,
 		sha: null,

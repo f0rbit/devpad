@@ -45,6 +45,8 @@ export const pipeline_env_schema = z.object({
 	PULSE: binding,
 	CLOUDFLARE: binding,
 	ENVIRONMENT: z.enum(["development", "staging", "production"]),
+	// Comma-separated devpad user ids; see core's `operators.ts`.
+	PIPELINES_OPERATOR_IDS: z.string().min(1),
 	CF_API_TOKEN: secret_binding,
 	PIPELINES_TOKEN: secret_binding,
 	OIDC_SESSION_SIGNING_KEY: secret_binding,
@@ -70,6 +72,9 @@ const deploy_required_secret_names = [
 
 export const REQUIRED_DEPLOY_SECRETS = deploy_required_secret_names;
 
+/** Everything `infra.ts` refuses to deploy without. */
+export const REQUIRED_DEPLOY_ENV = [...REQUIRED_DEPLOY_SECRETS, "PIPELINES_OPERATOR_IDS"] as const;
+
 /**
  * Binding-kind metadata (phase 3, task 3.2) for `scripts/config-contract.ts`
  * — the static preflight (infra.ts `bindings` keys) and the live CF-API
@@ -89,6 +94,7 @@ const pipeline_binding_kinds = {
 	CLOUDFLARE: "service",
 	GITHUB: "service",
 	ENVIRONMENT: "var",
+	PIPELINES_OPERATOR_IDS: "var",
 	CF_ACCOUNT_ID: "var",
 	OIDC_EXPECTED_AUDIENCE: "var",
 	GITHUB_OIDC_ISSUER: "var",

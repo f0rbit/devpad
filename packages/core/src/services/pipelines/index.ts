@@ -136,6 +136,15 @@ export {
 	tick_bake_complete,
 	tick_deploy_timeout,
 } from "./runs.js";
-export { resolve_script_name, type ScriptNameInput } from "./script-name.js";
+export {
+	CHECK_SESSION_POLICY_ID,
+	CHECK_SESSION_SUBJECT,
+	is_operator,
+	is_operator_session,
+	type Operators,
+	parse_operator_ids,
+	require_operator_package,
+} from "./operators.js";
+export { is_deployable_script_name, resolve_script_name, type ScriptNameInput } from "./script-name.js";
 export { record_stage_event_row } from "./stage-events.js";
 export * from "./state-machine.js";

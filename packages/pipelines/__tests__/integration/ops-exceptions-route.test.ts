@@ -28,7 +28,7 @@ import { is_bearer_valid, parse_bearer_header } from "../../src/auth";
 import type { CloudflareVaultBinding } from "../../src/bindings";
 import type { AuthGate, PulseEmitterLite, RoutesDeps } from "../../src/routes";
 import { make_routes } from "../../src/routes";
-import { create_test_db, default_manifest, get_json, TEST_ADMIN_TOKEN, type Envelope } from "./helpers";
+import { create_test_db, default_manifest, get_json, TEST_ADMIN_TOKEN, type Envelope, TEST_OPERATORS } from "./helpers";
 import { make_fake_cloudflare_vault, type FakeVaultOutcome } from "./fake-cloudflare-vault";
 
 const NOW = new Date("2026-12-05T12:00:00.000Z");
@@ -104,6 +104,7 @@ const build_setup = (
 				).binding);
 	const deps: RoutesDeps = {
 		db: create_test_db(),
+		operators: TEST_OPERATORS,
 		do_router: { get: () => ({ fetch: async () => new Response("", { status: 500 }) }) },
 		manifests: { get: async () => default_manifest },
 		templates: { resolve: async () => null },

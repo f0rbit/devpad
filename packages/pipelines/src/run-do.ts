@@ -138,6 +138,7 @@ const json_err = (status: number, error: unknown): Response =>
 	json({ ok: false, error: to_wire_error(error) }, { status });
 
 const STATUS_BY_CODE: Record<string, number> = {
+	forbidden: 403,
 	not_found: 404,
 	no_previous_version: 409,
 	terminal_state: 409,

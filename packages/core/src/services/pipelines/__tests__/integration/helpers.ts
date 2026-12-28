@@ -83,6 +83,9 @@ export async function seed_package(
 	return rows[0]!;
 }
 
+/** The owners the core suites seed packages under. */
+export const TEST_OPERATORS: ReadonlySet<string> = new Set(["user_test", "user_sup"]);
+
 export type TestDeps = RunDeps & {
 	pulse: InMemoryPulseEmitter;
 	approvals: InMemoryApprovalStore;
@@ -97,7 +100,17 @@ export function make_deps(db: Database, opts: { now?: () => number; dispatcher?:
 	const pulse = new InMemoryPulseEmitter();
 	const approvals = new InMemoryApprovalStore();
 	const pulse_summary = new InMemoryPulseSummaryProvider();
-	return { db, cf, bundles, pulse, approvals, pulse_summary, dispatcher: opts.dispatcher, now: opts.now };
+	return {
+		db,
+		operators: TEST_OPERATORS,
+		cf,
+		bundles,
+		pulse,
+		approvals,
+		pulse_summary,
+		dispatcher: opts.dispatcher,
+		now: opts.now,
+	};
 }
 
 /**

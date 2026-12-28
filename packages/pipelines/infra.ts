@@ -71,7 +71,7 @@ import {
 	Worker,
 	WorkerRef,
 } from "alchemy/cloudflare";
-import { REQUIRED_DEPLOY_SECRETS } from "./src/env-schema";
+import { REQUIRED_DEPLOY_ENV } from "./src/env-schema";
 import { ORCHESTRATOR_WORKER } from "./worker-config";
 
 /**
@@ -90,13 +90,13 @@ const require_deploy_secret = (key: string): string => {
 	if (value === undefined || value === "") {
 		throw new Error(
 			`refusing to deploy devpad-pipelines: ${key} is missing/empty in the env. ` +
-				`${REQUIRED_DEPLOY_SECRETS.join(", ")} must all be set (devpad/.env) — ` +
-				"deploying without them silently deletes the bound secret and breaks orchestration.",
+				`${REQUIRED_DEPLOY_ENV.join(", ")} must all be set (devpad/.env) — ` +
+				"deploying without a secret silently deletes it, and without PIPELINES_OPERATOR_IDS nobody can use the orchestrator.",
 		);
 	}
 	return value;
 };
-for (const secret_name of REQUIRED_DEPLOY_SECRETS) require_deploy_secret(secret_name);
+for (const name of REQUIRED_DEPLOY_ENV) require_deploy_secret(name);
 
 const app = await alchemy("devpad-pipelines");
 
@@ -167,6 +167,8 @@ const cloudflare_vault_binding = { type: "service", service: "vault", __entrypoi
 
 const bindings: Bindings = {
 	ENVIRONMENT: "production",
+	// From the deploy env, not this file: the repo is public.
+	PIPELINES_OPERATOR_IDS: require_deploy_secret("PIPELINES_OPERATOR_IDS"),
 	DB: db,
 	CORPUS_BUCKET: corpus,
 	PIPELINE_RUNS: pipeline_runs,

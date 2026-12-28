@@ -246,6 +246,7 @@ import { ApiError } from "./errors";
 import { HTTP_STATUS } from "./error-handlers";
 import { ApiClient as HttpClient, type FetchFn } from "./request";
 import { type ApiResult, wrap } from "./result";
+import { url_path } from "./url-path";
 
 type TagWithCount = { tag: string; count: number };
 type SanitizedToken = {
@@ -388,10 +389,10 @@ export class ApiClient {
 			},
 
 			revoke: (key_id: string): Promise<ApiResult<{ message: string; success: boolean }>> =>
-				wrap(() => this.clients.auth.delete<{ message: string; success: boolean }>(`/keys/${key_id}`)),
+				wrap(() => this.clients.auth.delete<{ message: string; success: boolean }>(url_path`/keys/${key_id}`)),
 
 			remove: (key_id: string): Promise<ApiResult<{ message: string; success: boolean }>> =>
-				wrap(() => this.clients.auth.delete<{ message: string; success: boolean }>(`/keys/${key_id}`)),
+				wrap(() => this.clients.auth.delete<{ message: string; success: boolean }>(url_path`/keys/${key_id}`)),
 		},
 	};
 
@@ -569,7 +570,7 @@ export class ApiClient {
 		 * Get project history
 		 */
 		history: (project_id: string): Promise<ApiResult<HistoryAction[]>> =>
-			wrap(() => this.clients.projects.get<HistoryAction[]>(`/projects/${project_id}/history`)),
+			wrap(() => this.clients.projects.get<HistoryAction[]>(url_path`/projects/${project_id}/history`)),
 
 		/**
 		 * Legacy methods (keeping for compatibility)
@@ -607,7 +608,7 @@ export class ApiClient {
 		 */
 		graph: (project_id: string): Promise<ApiResult<ProjectGraphResponse>> =>
 			wrap(async () =>
-				project_graph_response.parse(await this.clients.projects.get<unknown>(`/projects/${project_id}/graph`)),
+				project_graph_response.parse(await this.clients.projects.get<unknown>(url_path`/projects/${project_id}/graph`)),
 			),
 
 		/**
@@ -615,11 +616,13 @@ export class ApiClient {
 		 * Last-write-wins; `putViewState` always sends the full layout.
 		 */
 		getViewState: (project_id: string): Promise<ApiResult<ProjectViewLayoutInput>> =>
-			wrap(() => this.clients.projects.get<ProjectViewLayoutInput>(`/projects/${project_id}/view-state`)),
+			wrap(() => this.clients.projects.get<ProjectViewLayoutInput>(url_path`/projects/${project_id}/view-state`)),
 
 		putViewState: (project_id: string, layout: ProjectViewLayoutInput): Promise<ApiResult<ProjectViewLayoutInput>> =>
 			wrap(() =>
-				this.clients.projects.put<ProjectViewLayoutInput>(`/projects/${project_id}/view-state`, { body: layout }),
+				this.clients.projects.put<ProjectViewLayoutInput>(url_path`/projects/${project_id}/view-state`, {
+					body: layout,
+				}),
 			),
 	};
 
@@ -636,7 +639,7 @@ export class ApiClient {
 		 * Get milestones by project ID
 		 */
 		getByProject: (project_id: string): Promise<ApiResult<Milestone[]>> =>
-			wrap(() => this.clients.milestones.get<Milestone[]>(`/projects/${project_id}/milestones`)),
+			wrap(() => this.clients.milestones.get<Milestone[]>(url_path`/projects/${project_id}/milestones`)),
 
 		/**
 		 * v2.4 (B2 critic carry-over) — the milestone lens's one batched read:
@@ -646,7 +649,7 @@ export class ApiClient {
 		 */
 		lens: (project_id: string, depth?: number): Promise<ApiResult<MilestoneLensResponse>> =>
 			wrap(() =>
-				this.clients.milestones.get<MilestoneLensResponse>(`/projects/${project_id}/milestones/lens`, {
+				this.clients.milestones.get<MilestoneLensResponse>(url_path`/projects/${project_id}/milestones/lens`, {
 					query: depth ? { depth: String(depth) } : {},
 				}),
 			),
@@ -657,7 +660,7 @@ export class ApiClient {
 		find: (id: string): Promise<ApiResult<Milestone | null>> =>
 			wrap(async () => {
 				try {
-					return await this.clients.milestones.get<Milestone>(`/milestones/${id}`);
+					return await this.clients.milestones.get<Milestone>(url_path`/milestones/${id}`);
 				} catch (error) {
 					// A missing milestone IS the "null" answer; anything else
 					// (network, auth, server) must surface as an ApiResult error
@@ -712,7 +715,7 @@ export class ApiClient {
 					finished_at: data.finished_at !== undefined ? data.finished_at : milestone.finished_at,
 				};
 
-				return this.clients.milestones.patch<Milestone>(`/milestones/${id}`, {
+				return this.clients.milestones.patch<Milestone>(url_path`/milestones/${id}`, {
 					body: updateData,
 				});
 			}),
@@ -721,13 +724,13 @@ export class ApiClient {
 		 * Delete milestone (soft delete)
 		 */
 		delete: (id: string): Promise<ApiResult<{ success: boolean; message: string }>> =>
-			wrap(() => this.clients.milestones.delete<{ success: boolean; message: string }>(`/milestones/${id}`)),
+			wrap(() => this.clients.milestones.delete<{ success: boolean; message: string }>(url_path`/milestones/${id}`)),
 
 		/**
 		 * Get goals for a milestone
 		 */
 		goals: (id: string): Promise<ApiResult<Goal[]>> =>
-			wrap(() => this.clients.milestones.get<Goal[]>(`/milestones/${id}/goals`)),
+			wrap(() => this.clients.milestones.get<Goal[]>(url_path`/milestones/${id}/goals`)),
 	};
 
 	/**
@@ -741,20 +744,20 @@ export class ApiClient {
 		upsert: (data: UpsertHook): Promise<ApiResult<PublicHook>> =>
 			wrap(() =>
 				data.id
-					? this.clients.hooks.patch<PublicHook>(`/hooks/${data.id}`, { body: data })
+					? this.clients.hooks.patch<PublicHook>(url_path`/hooks/${data.id}`, { body: data })
 					: this.clients.hooks.post<PublicHook>("/hooks", { body: data }),
 			),
 
 		delete: (id: string): Promise<ApiResult<{ success: boolean }>> =>
-			wrap(() => this.clients.hooks.delete<{ success: boolean }>(`/hooks/${id}`)),
+			wrap(() => this.clients.hooks.delete<{ success: boolean }>(url_path`/hooks/${id}`)),
 
 		/** v2.4 (B3.4) — settings panel enable/disable toggle; never touches trigger/action (see registry.ts's `set_hook_enabled`). */
 		setEnabled: (id: string, enabled: boolean): Promise<ApiResult<PublicHook>> =>
-			wrap(() => this.clients.hooks.patch<PublicHook>(`/hooks/${id}/enabled`, { body: { enabled } })),
+			wrap(() => this.clients.hooks.patch<PublicHook>(url_path`/hooks/${id}/enabled`, { body: { enabled } })),
 
 		deliveries: (id: string, status?: HookDeliveryStatus): Promise<ApiResult<HookDelivery[]>> =>
 			wrap(() =>
-				this.clients.hooks.get<HookDelivery[]>(`/hooks/${id}/deliveries`, status ? { query: { status } } : {}),
+				this.clients.hooks.get<HookDelivery[]>(url_path`/hooks/${id}/deliveries`, status ? { query: { status } } : {}),
 			),
 	};
 
@@ -771,7 +774,7 @@ export class ApiClient {
 		 * Get goal by ID
 		 */
 		find: (id: string): Promise<ApiResult<Goal | null>> =>
-			wrap(() => this.clients.goals.get<Goal | null>(`/goals/${id}`)),
+			wrap(() => this.clients.goals.get<Goal | null>(url_path`/goals/${id}`)),
 
 		/**
 		 * Create new goal
@@ -809,7 +812,7 @@ export class ApiClient {
 					finished_at: data.finished_at !== undefined ? data.finished_at : goal.finished_at,
 				};
 
-				return this.clients.goals.patch<Goal>(`/goals/${id}`, {
+				return this.clients.goals.patch<Goal>(url_path`/goals/${id}`, {
 					body: updateData,
 				});
 			}),
@@ -818,7 +821,7 @@ export class ApiClient {
 		 * Delete goal (soft delete)
 		 */
 		delete: (id: string): Promise<ApiResult<{ success: boolean; message: string }>> =>
-			wrap(() => this.clients.goals.delete<{ success: boolean; message: string }>(`/goals/${id}`)),
+			wrap(() => this.clients.goals.delete<{ success: boolean; message: string }>(url_path`/goals/${id}`)),
 	};
 
 	/**
@@ -923,7 +926,7 @@ export class ApiClient {
 			 * Get task history by task ID
 			 */
 			get: (task_id: string): Promise<ApiResult<HistoryAction[]>> =>
-				wrap(() => this.clients.tasks.get<HistoryAction[]>(`/tasks/history/${task_id}`)),
+				wrap(() => this.clients.tasks.get<HistoryAction[]>(url_path`/tasks/history/${task_id}`)),
 		},
 
 		/**
@@ -942,22 +945,28 @@ export class ApiClient {
 		/** Bounded descendant subtree of a task. */
 		tree: (id: string, depth?: number): Promise<ApiResult<TreeResponse>> =>
 			wrap(() =>
-				this.clients.tasks.get<TreeResponse>(`/tasks/${id}/tree`, depth ? { query: { depth: String(depth) } } : {}),
+				this.clients.tasks.get<TreeResponse>(
+					url_path`/tasks/${id}/tree`,
+					depth ? { query: { depth: String(depth) } } : {},
+				),
 			),
 
 		/** Link neighborhood around a task (default depth 2, capped server-side at 3 — the graph lens' 1/2/3 toggle), including backlinks. */
 		near: (id: string, depth?: number): Promise<ApiResult<NearResponse>> =>
 			wrap(() =>
-				this.clients.tasks.get<NearResponse>(`/tasks/${id}/near`, depth ? { query: { depth: String(depth) } } : {}),
+				this.clients.tasks.get<NearResponse>(
+					url_path`/tasks/${id}/near`,
+					depth ? { query: { depth: String(depth) } } : {},
+				),
 			),
 
 		/** Immediate-parent-first ancestor chain — feeds the outline's zoom breadcrumbs. */
 		ancestors: (id: string): Promise<ApiResult<Task[]>> =>
-			wrap(() => this.clients.tasks.get<Task[]>(`/tasks/${id}/ancestors`)),
+			wrap(() => this.clients.tasks.get<Task[]>(url_path`/tasks/${id}/ancestors`)),
 
 		/** Atomic claim: sets claimed_by/claimed_at + IN_PROGRESS, guarded on claimed_by IS NULL and base_rev. */
 		claim: (id: string, data: ClaimRequest): Promise<ApiResult<Task>> =>
-			wrap(() => this.clients.tasks.post<Task>(`/tasks/${id}/claim`, { body: data })),
+			wrap(() => this.clients.tasks.post<Task>(url_path`/tasks/${id}/claim`, { body: data })),
 
 		/**
 		 * Completes a task through the single completion entrypoint
@@ -967,7 +976,7 @@ export class ApiClient {
 		 * until phase A3.
 		 */
 		done: (id: string, data: DoneRequest): Promise<ApiResult<DoneResponse>> =>
-			wrap(() => this.clients.tasks.post<DoneResponse>(`/tasks/${id}/done`, { body: data })),
+			wrap(() => this.clients.tasks.post<DoneResponse>(url_path`/tasks/${id}/done`, { body: data })),
 
 		/**
 		 * Policy-only reopen (v2.4 B2) — the server (`SqlCompletionEngine.reopen`)
@@ -976,7 +985,7 @@ export class ApiClient {
 		 * own auth channel.
 		 */
 		reopen: (id: string): Promise<ApiResult<{ reopened: Task }>> =>
-			wrap(() => this.clients.tasks.post<{ reopened: Task }>(`/tasks/${id}/reopen`)),
+			wrap(() => this.clients.tasks.post<{ reopened: Task }>(url_path`/tasks/${id}/reopen`)),
 
 		/**
 		 * SDLC stage transition (v2.4, task A4.5) — gently enforced: a gated
@@ -984,7 +993,7 @@ export class ApiClient {
 		 * true` always succeeds but audits.
 		 */
 		advanceStage: (id: string, data: AdvanceStageRequest): Promise<ApiResult<Task>> =>
-			wrap(() => this.clients.tasks.post<Task>(`/tasks/${id}/stage`, { body: data })),
+			wrap(() => this.clients.tasks.post<Task>(url_path`/tasks/${id}/stage`, { body: data })),
 
 		/** Create a typed edge between two tasks (or a task and an external ref). */
 		link: (data: UpsertTaskLink): Promise<ApiResult<TaskLink>> =>
@@ -992,7 +1001,7 @@ export class ApiClient {
 
 		/** Remove a typed edge by its own id. */
 		unlink: (link_id: string): Promise<ApiResult<{ success: boolean }>> =>
-			wrap(() => this.clients.tasks.delete<{ success: boolean }>(`/tasks/link/${link_id}`)),
+			wrap(() => this.clients.tasks.delete<{ success: boolean }>(url_path`/tasks/link/${link_id}`)),
 
 		/**
 		 * Batch apply — create/update/reparent/link/unlink/claim/complete in one
@@ -1034,11 +1043,11 @@ export class ApiClient {
 
 		/** Pulls a document's content at `version` (default: head). `content` is null for a document that's never been pushed to. */
 		pull: (id: string, version?: string): Promise<ApiResult<PullDocResponse>> =>
-			wrap(() => this.clients.docs.get<PullDocResponse>(`/docs/${id}`, version ? { query: { version } } : {})),
+			wrap(() => this.clients.docs.get<PullDocResponse>(url_path`/docs/${id}`, version ? { query: { version } } : {})),
 
 		/** Full version history, newest first — the lineage walk. */
 		versions: (id: string): Promise<ApiResult<DocVersionInfo[]>> =>
-			wrap(() => this.clients.docs.get<DocVersionInfo[]>(`/docs/${id}/versions`)),
+			wrap(() => this.clients.docs.get<DocVersionInfo[]>(url_path`/docs/${id}/versions`)),
 
 		/**
 		 * v2.4 (B3.1) — the DocViewer's sandboxed-iframe `src`: a standalone
@@ -1058,19 +1067,21 @@ export class ApiClient {
 		 * history (locked decision 3).
 		 */
 		createThread: (document_id: string, data: CreateThreadRequest): Promise<ApiResult<Document>> =>
-			wrap(() => this.clients.docs.post<Document>(`/docs/${document_id}/threads`, { body: data })),
+			wrap(() => this.clients.docs.post<Document>(url_path`/docs/${document_id}/threads`, { body: data })),
 
 		replyThread: (document_id: string, thread_id: string, body: string): Promise<ApiResult<Document>> =>
 			wrap(() =>
-				this.clients.docs.post<Document>(`/docs/${document_id}/threads/${thread_id}/reply`, { body: { body } }),
+				this.clients.docs.post<Document>(url_path`/docs/${document_id}/threads/${thread_id}/reply`, { body: { body } }),
 			),
 
 		resolveThread: (document_id: string, thread_id: string): Promise<ApiResult<Document>> =>
-			wrap(() => this.clients.docs.post<Document>(`/docs/${document_id}/threads/${thread_id}/resolve`, {})),
+			wrap(() => this.clients.docs.post<Document>(url_path`/docs/${document_id}/threads/${thread_id}/resolve`, {})),
 
 		toggleBlocking: (document_id: string, thread_id: string, blocking: boolean): Promise<ApiResult<Document>> =>
 			wrap(() =>
-				this.clients.docs.post<Document>(`/docs/${document_id}/threads/${thread_id}/blocking`, { body: { blocking } }),
+				this.clients.docs.post<Document>(url_path`/docs/${document_id}/threads/${thread_id}/blocking`, {
+					body: { blocking },
+				}),
 			),
 
 		/** Pending annotation threads (anything not `resolved`) — scope to one document, or every document in a project. */
@@ -1115,7 +1126,7 @@ export class ApiClient {
 			wrap(() => this.clients.signoffs.post<{ signoff: Signoff; task_id: string }>("/signoffs", { body: data })),
 
 		find: (id: string): Promise<ApiResult<Signoff>> =>
-			wrap(() => this.clients.signoffs.get<Signoff>(`/signoffs/${id}`)),
+			wrap(() => this.clients.signoffs.get<Signoff>(url_path`/signoffs/${id}`)),
 
 		/** v2.4 (B3) — the pending (undecided) signoff for a subject+checkpoint, or `null` if none has been requested yet. */
 		findPending: (filters: {
@@ -1126,7 +1137,7 @@ export class ApiClient {
 			wrap(() => this.clients.signoffs.get<Signoff | null>("/signoffs", { query: filters })),
 
 		decide: (id: string, data: DecideCheckpointRequest): Promise<ApiResult<Signoff>> =>
-			wrap(() => this.clients.signoffs.post<Signoff>(`/signoffs/${id}/decide`, { body: data })),
+			wrap(() => this.clients.signoffs.post<Signoff>(url_path`/signoffs/${id}/decide`, { body: data })),
 	};
 
 	/**
@@ -1152,7 +1163,7 @@ export class ApiClient {
 		 * List branches for a GitHub repository
 		 */
 		branches: (owner: string, repo: string): Promise<ApiResult<GithubBranch[]>> =>
-			wrap(() => this.clients.github.get<GithubBranch[]>(`/repos/${owner}/${repo}/branches`)),
+			wrap(() => this.clients.github.get<GithubBranch[]>(url_path`/repos/${owner}/${repo}/branches`)),
 
 		/**
 		 * devpad-inbox (task 1.5) — the GitHub App connect URL for the signed-in
@@ -1181,7 +1192,7 @@ export class ApiClient {
 			repos: (installation_id: number): Promise<ApiResult<GithubRepoSyncRow[]>> =>
 				wrap(async () =>
 					github_repo_sync_list_wire.parse(
-						await this.clients.github.get<unknown>(`/github/installations/${String(installation_id)}/repos`),
+						await this.clients.github.get<unknown>(url_path`/github/installations/${String(installation_id)}/repos`),
 					),
 				),
 
@@ -1193,7 +1204,7 @@ export class ApiClient {
 			disconnect: (installation_id: number): Promise<ApiResult<GithubDisconnect>> =>
 				wrap(async () =>
 					github_disconnect_wire.parse(
-						await this.clients.github.delete<unknown>(`/github/installations/${String(installation_id)}`),
+						await this.clients.github.delete<unknown>(url_path`/github/installations/${String(installation_id)}`),
 					),
 				),
 		},
@@ -1204,7 +1215,7 @@ export class ApiClient {
 		sync: (repo_id: number): Promise<ApiResult<GithubSyncReport>> =>
 			wrap(async () =>
 				github_sync_report_wire.parse(
-					await this.clients.github.post<unknown>(`/github/repos/${String(repo_id)}/sync`, { body: {} }),
+					await this.clients.github.post<unknown>(url_path`/github/repos/${String(repo_id)}/sync`, { body: {} }),
 				),
 			),
 	};
@@ -1281,25 +1292,25 @@ export class ApiClient {
 				}),
 
 			getBySlug: (slug: string): Promise<ApiResult<Post>> =>
-				wrap(() => this.clients.blog.get<Post>(`/blog/posts/${slug}`)),
+				wrap(() => this.clients.blog.get<Post>(url_path`/blog/posts/${slug}`)),
 
 			create: (data: PostCreate): Promise<ApiResult<Post>> =>
 				wrap(() => this.clients.blog.post<Post>("/blog/posts", { body: data })),
 
 			update: (uuid: string, data: PostUpdate): Promise<ApiResult<Post>> =>
-				wrap(() => this.clients.blog.put<Post>(`/blog/posts/${uuid}`, { body: data })),
+				wrap(() => this.clients.blog.put<Post>(url_path`/blog/posts/${uuid}`, { body: data })),
 
 			delete: (uuid: string): Promise<ApiResult<{ success: boolean }>> =>
-				wrap(() => this.clients.blog.delete<{ success: boolean }>(`/blog/posts/${uuid}`)),
+				wrap(() => this.clients.blog.delete<{ success: boolean }>(url_path`/blog/posts/${uuid}`)),
 
 			versions: (uuid: string): Promise<ApiResult<{ versions: VersionInfo[] }>> =>
-				wrap(() => this.clients.blog.get<{ versions: VersionInfo[] }>(`/blog/posts/${uuid}/versions`)),
+				wrap(() => this.clients.blog.get<{ versions: VersionInfo[] }>(url_path`/blog/posts/${uuid}/versions`)),
 
 			version: (uuid: string, hash: string): Promise<ApiResult<PostContent>> =>
-				wrap(() => this.clients.blog.get<PostContent>(`/blog/posts/${uuid}/version/${hash}`)),
+				wrap(() => this.clients.blog.get<PostContent>(url_path`/blog/posts/${uuid}/version/${hash}`)),
 
 			restore: (uuid: string, hash: string): Promise<ApiResult<Post>> =>
-				wrap(() => this.clients.blog.post<Post>(`/blog/posts/${uuid}/restore/${hash}`)),
+				wrap(() => this.clients.blog.post<Post>(url_path`/blog/posts/${uuid}/restore/${hash}`)),
 		},
 
 		tags: {
@@ -1307,16 +1318,20 @@ export class ApiClient {
 				wrap(() => this.clients.blog.get<{ tags: TagWithCount[] }>("/blog/tags")),
 
 			getForPost: (uuid: string): Promise<ApiResult<{ tags: string[] }>> =>
-				wrap(() => this.clients.blog.get<{ tags: string[] }>(`/blog/tags/posts/${uuid}/tags`)),
+				wrap(() => this.clients.blog.get<{ tags: string[] }>(url_path`/blog/tags/posts/${uuid}/tags`)),
 
 			setForPost: (uuid: string, tags: string[]): Promise<ApiResult<{ tags: string[] }>> =>
-				wrap(() => this.clients.blog.put<{ tags: string[] }>(`/blog/tags/posts/${uuid}/tags`, { body: { tags } })),
+				wrap(() =>
+					this.clients.blog.put<{ tags: string[] }>(url_path`/blog/tags/posts/${uuid}/tags`, { body: { tags } }),
+				),
 
 			addToPost: (uuid: string, tags: string[]): Promise<ApiResult<{ tags: string[] }>> =>
-				wrap(() => this.clients.blog.post<{ tags: string[] }>(`/blog/tags/posts/${uuid}/tags`, { body: { tags } })),
+				wrap(() =>
+					this.clients.blog.post<{ tags: string[] }>(url_path`/blog/tags/posts/${uuid}/tags`, { body: { tags } }),
+				),
 
 			removeFromPost: (uuid: string, tag: string): Promise<ApiResult<void>> =>
-				wrap(() => this.clients.blog.delete(`/blog/tags/posts/${uuid}/tags/${tag}`)),
+				wrap(() => this.clients.blog.delete(url_path`/blog/tags/posts/${uuid}/tags/${tag}`)),
 		},
 
 		categories: {
@@ -1328,13 +1343,13 @@ export class ApiClient {
 
 			update: (name: string, data: { name: string }): Promise<ApiResult<Category>> =>
 				wrap(() =>
-					this.clients.blog.put<Category>(`/blog/categories/${name}`, {
+					this.clients.blog.put<Category>(url_path`/blog/categories/${name}`, {
 						body: data,
 					}),
 				),
 
 			delete: (name: string): Promise<ApiResult<void>> =>
-				wrap(() => this.clients.blog.delete(`/blog/categories/${name}`)),
+				wrap(() => this.clients.blog.delete(url_path`/blog/categories/${name}`)),
 		},
 
 		tokens: {
@@ -1346,12 +1361,13 @@ export class ApiClient {
 
 			update: (id: string, data: AccessKeyUpdate): Promise<ApiResult<AccessKey>> =>
 				wrap(() =>
-					this.clients.blog.put<AccessKey>(`/blog/tokens/${id}`, {
+					this.clients.blog.put<AccessKey>(url_path`/blog/tokens/${id}`, {
 						body: data,
 					}),
 				),
 
-			delete: (id: string): Promise<ApiResult<void>> => wrap(() => this.clients.blog.delete(`/blog/tokens/${id}`)),
+			delete: (id: string): Promise<ApiResult<void>> =>
+				wrap(() => this.clients.blog.delete(url_path`/blog/tokens/${id}`)),
 		},
 	};
 
@@ -1366,28 +1382,29 @@ export class ApiClient {
 			create: (data: CreateProfileInput): Promise<ApiResult<Profile>> =>
 				wrap(() => this.clients.media.post<Profile>("/profiles", { body: data })),
 
-			get: (id: string): Promise<ApiResult<Profile>> => wrap(() => this.clients.media.get<Profile>(`/profiles/${id}`)),
+			get: (id: string): Promise<ApiResult<Profile>> =>
+				wrap(() => this.clients.media.get<Profile>(url_path`/profiles/${id}`)),
 
 			update: (id: string, data: UpdateProfileInput): Promise<ApiResult<Profile>> =>
-				wrap(() => this.clients.media.patch<Profile>(`/profiles/${id}`, { body: data })),
+				wrap(() => this.clients.media.patch<Profile>(url_path`/profiles/${id}`, { body: data })),
 
 			delete: (id: string): Promise<ApiResult<{ success: boolean }>> =>
-				wrap(() => this.clients.media.delete<{ success: boolean }>(`/profiles/${id}`)),
+				wrap(() => this.clients.media.delete<{ success: boolean }>(url_path`/profiles/${id}`)),
 
 			filters: {
 				list: (profile_id: string): Promise<ApiResult<ProfileFilter[]>> =>
 					wrap(async () => {
 						const res = await this.clients.media.get<{
 							filters: ProfileFilter[];
-						}>(`/profiles/${profile_id}/filters`);
+						}>(url_path`/profiles/${profile_id}/filters`);
 						return res.filters;
 					}),
 
 				add: (profile_id: string, data: AddFilterInput): Promise<ApiResult<ProfileFilter>> =>
-					wrap(() => this.clients.media.post<ProfileFilter>(`/profiles/${profile_id}/filters`, { body: data })),
+					wrap(() => this.clients.media.post<ProfileFilter>(url_path`/profiles/${profile_id}/filters`, { body: data })),
 
 				remove: (profile_id: string, filter_id: string): Promise<ApiResult<void>> =>
-					wrap(() => this.clients.media.delete(`/profiles/${profile_id}/filters/${filter_id}`)),
+					wrap(() => this.clients.media.delete(url_path`/profiles/${profile_id}/filters/${filter_id}`)),
 			},
 
 			/** `before` is an exclusive YYYY-MM-DD cursor (`meta.next_before`), `since` an inclusive YYYY-MM-DD lower bound. */
@@ -1401,7 +1418,7 @@ export class ApiClient {
 					if (params?.before) query.before = params.before;
 					if (params?.since) query.since = params.since;
 					const raw = await this.clients.media.get<unknown>(
-						`/profiles/${slug}/timeline`,
+						url_path`/profiles/${slug}/timeline`,
 						Object.keys(query).length ? { query } : {},
 					);
 					return ProfileTimelineResponseSchema.parse(raw);
@@ -1409,18 +1426,24 @@ export class ApiClient {
 
 			/** Exact totals over the profile's whole visible timeline, plus the heatmap's per-day counts. */
 			stats: (slug: string): Promise<ApiResult<ProfileStats>> =>
-				wrap(async () => ProfileStatsSchema.parse(await this.clients.media.get<unknown>(`/profiles/${slug}/stats`))),
+				wrap(async () =>
+					ProfileStatsSchema.parse(await this.clients.media.get<unknown>(url_path`/profiles/${slug}/stats`)),
+				),
 
 			visibility: {
 				get: (profile_id: string): Promise<ApiResult<ProfileVisibility>> =>
 					wrap(async () =>
-						ProfileVisibilitySchema.parse(await this.clients.media.get<unknown>(`/profiles/${profile_id}/visibility`)),
+						ProfileVisibilitySchema.parse(
+							await this.clients.media.get<unknown>(url_path`/profiles/${profile_id}/visibility`),
+						),
 					),
 
 				set_repo: (profile_id: string, input: SetRepoVisibilityInput): Promise<ApiResult<SetRepoVisibilityInput>> =>
 					wrap(async () =>
 						SetRepoVisibilitySchema.parse(
-							await this.clients.media.put<unknown>(`/profiles/${profile_id}/visibility/repos`, { body: input }),
+							await this.clients.media.put<unknown>(url_path`/profiles/${profile_id}/visibility/repos`, {
+								body: input,
+							}),
 						),
 					),
 			},
@@ -1449,10 +1472,10 @@ export class ApiClient {
 				),
 
 			delete: (account_id: string): Promise<ApiResult<{ success: boolean }>> =>
-				wrap(() => this.clients.media.delete<{ success: boolean }>(`/connections/${account_id}`)),
+				wrap(() => this.clients.media.delete<{ success: boolean }>(url_path`/connections/${account_id}`)),
 
 			refresh: (account_id: string): Promise<ApiResult<unknown>> =>
-				wrap(() => this.clients.media.post<unknown>(`/connections/${account_id}/refresh`)),
+				wrap(() => this.clients.media.post<unknown>(url_path`/connections/${account_id}/refresh`)),
 
 			refreshAll: (): Promise<ApiResult<unknown>> =>
 				wrap(() => this.clients.media.post<unknown>("/connections/refresh-all")),
@@ -1460,7 +1483,7 @@ export class ApiClient {
 			updateStatus: (account_id: string, is_active: boolean): Promise<ApiResult<MediaConnectionStatus>> =>
 				wrap(async () =>
 					MediaConnectionStatusSchema.parse(
-						await this.clients.media.patch<unknown>(`/connections/${account_id}`, {
+						await this.clients.media.patch<unknown>(url_path`/connections/${account_id}`, {
 							body: { is_active },
 						}),
 					),
@@ -1468,11 +1491,11 @@ export class ApiClient {
 
 			settings: {
 				get: (account_id: string): Promise<ApiResult<PlatformSettings>> =>
-					wrap(() => this.clients.media.get<PlatformSettings>(`/connections/${account_id}/settings`)),
+					wrap(() => this.clients.media.get<PlatformSettings>(url_path`/connections/${account_id}/settings`)),
 
 				update: (account_id: string, settings: Record<string, unknown>): Promise<ApiResult<{ updated: boolean }>> =>
 					wrap(() =>
-						this.clients.media.put<{ updated: boolean }>(`/connections/${account_id}/settings`, {
+						this.clients.media.put<{ updated: boolean }>(url_path`/connections/${account_id}/settings`, {
 							body: { settings },
 						}),
 					),
@@ -1480,7 +1503,9 @@ export class ApiClient {
 
 			repos: (account_id: string): Promise<ApiResult<MediaGithubRepo[]>> =>
 				wrap(async () => {
-					const res = await this.clients.media.get<{ repos: MediaGithubRepo[] }>(`/connections/${account_id}/repos`);
+					const res = await this.clients.media.get<{ repos: MediaGithubRepo[] }>(
+						url_path`/connections/${account_id}/repos`,
+					);
 					return res.repos;
 				}),
 
@@ -1489,7 +1514,7 @@ export class ApiClient {
 					const res = await this.clients.media.get<{
 						subreddits: string[];
 						username: string;
-					}>(`/connections/${account_id}/subreddits`);
+					}>(url_path`/connections/${account_id}/subreddits`);
 					return res.subreddits;
 				}),
 		},
@@ -1510,7 +1535,7 @@ export class ApiClient {
 						exists: boolean;
 						isVerified: boolean;
 						clientId: string | null;
-					}>(`/credentials/${platform}`, { query: { profile_id } }),
+					}>(url_path`/credentials/${platform}`, { query: { profile_id } }),
 				),
 
 			save: (
@@ -1524,12 +1549,14 @@ export class ApiClient {
 				},
 			): Promise<ApiResult<{ success: boolean; id: string }>> =>
 				wrap(() =>
-					this.clients.media.post<{ success: boolean; id: string }>(`/credentials/${platform}`, { body: data }),
+					this.clients.media.post<{ success: boolean; id: string }>(url_path`/credentials/${platform}`, { body: data }),
 				),
 
 			delete: (platform: string, profile_id: string): Promise<ApiResult<{ success: boolean }>> =>
 				wrap(() =>
-					this.clients.media.delete<{ success: boolean }>(`/credentials/${platform}`, { query: { profile_id } }),
+					this.clients.media.delete<{ success: boolean }>(url_path`/credentials/${platform}`, {
+						query: { profile_id },
+					}),
 				),
 		},
 
@@ -1539,12 +1566,15 @@ export class ApiClient {
 					const query: Record<string, string> = {};
 					if (params?.from) query.from = params.from;
 					if (params?.to) query.to = params.to;
-					return this.clients.media.get<Timeline>(`/timeline/${user_id}`, Object.keys(query).length ? { query } : {});
+					return this.clients.media.get<Timeline>(
+						url_path`/timeline/${user_id}`,
+						Object.keys(query).length ? { query } : {},
+					);
 				}),
 
 			getRaw: (user_id: string, platform: string, account_id: string): Promise<ApiResult<unknown>> =>
 				wrap(() =>
-					this.clients.media.get<unknown>(`/timeline/${user_id}/raw/${platform}`, {
+					this.clients.media.get<unknown>(url_path`/timeline/${user_id}/raw/${platform}`, {
 						query: { account_id },
 					}),
 				),
@@ -1788,7 +1818,7 @@ export class ApiClient {
 			 * Get a subscription by ID
 			 */
 			get: (id: string): Promise<ApiResult<unknown>> =>
-				wrap(() => this.clients.pulse.get<unknown>(`/admin/subs/${id}`)),
+				wrap(() => this.clients.pulse.get<unknown>(url_path`/admin/subs/${id}`)),
 
 			/**
 			 * Update a subscription
@@ -1802,13 +1832,13 @@ export class ApiClient {
 					cooldown_seconds: number;
 				}>,
 			): Promise<ApiResult<unknown>> =>
-				wrap(() => this.clients.pulse.patch<unknown>(`/admin/subs/${id}`, { body: patch })),
+				wrap(() => this.clients.pulse.patch<unknown>(url_path`/admin/subs/${id}`, { body: patch })),
 
 			/**
 			 * Delete a subscription
 			 */
 			delete: (id: string): Promise<ApiResult<{ success: boolean }>> =>
-				wrap(() => this.clients.pulse.delete<{ success: boolean }>(`/admin/subs/${id}`)),
+				wrap(() => this.clients.pulse.delete<{ success: boolean }>(url_path`/admin/subs/${id}`)),
 		},
 
 		/**
@@ -1844,7 +1874,7 @@ export class ApiClient {
 			 */
 			delete: (id: string, input: { project_id: string }): Promise<ApiResult<{ success: boolean }>> =>
 				wrap(() =>
-					this.clients.pulse.delete<{ success: boolean }>(`/admin/keys/${id}`, {
+					this.clients.pulse.delete<{ success: boolean }>(url_path`/admin/keys/${id}`, {
 						query: { project_id: input.project_id },
 					}),
 				),
@@ -1901,7 +1931,7 @@ export class ApiClient {
 		 * Get a pipeline run by ID
 		 */
 		get: (run_id: string): Promise<ApiResult<PipelineRunWire>> =>
-			wrap(async () => pipeline_run_wire.parse(await this.clients.pipelines.get<unknown>(`/runs/${run_id}`))),
+			wrap(async () => pipeline_run_wire.parse(await this.clients.pipelines.get<unknown>(url_path`/runs/${run_id}`))),
 
 		/**
 		 * Create a new pipeline run
@@ -1923,7 +1953,7 @@ export class ApiClient {
 			input: { stage_name: string; decision: "approved" | "denied"; reason?: string },
 		): Promise<ApiResult<void>> =>
 			wrap(() =>
-				this.clients.pipelines.post(`/runs/${run_id}/approve`, {
+				this.clients.pipelines.post(url_path`/runs/${run_id}/approve`, {
 					body: input,
 				}),
 			),
@@ -1932,13 +1962,13 @@ export class ApiClient {
 		 * Cancel a pipeline run
 		 */
 		cancel: (run_id: string): Promise<ApiResult<void>> =>
-			wrap(() => this.clients.pipelines.post(`/runs/${run_id}/cancel`, { body: {} })),
+			wrap(() => this.clients.pipelines.post(url_path`/runs/${run_id}/cancel`, { body: {} })),
 
 		/**
 		 * Rollback a pipeline run
 		 */
 		rollback: (run_id: string): Promise<ApiResult<void>> =>
-			wrap(() => this.clients.pipelines.post(`/runs/${run_id}/rollback`, { body: {} })),
+			wrap(() => this.clients.pipelines.post(url_path`/runs/${run_id}/rollback`, { body: {} })),
 
 		/**
 		 * Re-dispatch a FAILED external production dispatch (#155). Human-only:
@@ -1948,7 +1978,7 @@ export class ApiClient {
 		 * the devpad web UI while signed in.
 		 */
 		redispatch: (run_id: string): Promise<ApiResult<void>> =>
-			wrap(() => this.clients.pipelines.post(`/runs/${run_id}/redispatch`, { body: {} })),
+			wrap(() => this.clients.pipelines.post(url_path`/runs/${run_id}/redispatch`, { body: {} })),
 
 		/**
 		 * Read a run's dispatch ledger (`GET /v1/runs/:id/dispatches`): one
@@ -1956,7 +1986,9 @@ export class ApiClient {
 		 */
 		dispatches: (run_id: string): Promise<ApiResult<PipelineDispatches>> =>
 			wrap(async () =>
-				pipeline_dispatch_ledger_wire.parse(await this.clients.pipelines.get<unknown>(`/runs/${run_id}/dispatches`)),
+				pipeline_dispatch_ledger_wire.parse(
+					await this.clients.pipelines.get<unknown>(url_path`/runs/${run_id}/dispatches`),
+				),
 			),
 
 		/**
@@ -1978,7 +2010,7 @@ export class ApiClient {
 			): Promise<ApiResult<PipelineIngestResponseWire>> =>
 				wrap(async () =>
 					pipeline_ingest_response_wire.parse(
-						await this.clients.pipelines.post<unknown>(`/runs/${run_id}/events`, {
+						await this.clients.pipelines.post<unknown>(url_path`/runs/${run_id}/events`, {
 							body: input,
 						}),
 					),
@@ -1986,7 +2018,9 @@ export class ApiClient {
 
 			list: (run_id: string): Promise<ApiResult<PipelineStageEventWire[]>> =>
 				wrap(async () =>
-					pipeline_stage_event_list_wire.parse(await this.clients.pipelines.get<unknown>(`/runs/${run_id}/events`)),
+					pipeline_stage_event_list_wire.parse(
+						await this.clients.pipelines.get<unknown>(url_path`/runs/${run_id}/events`),
+					),
 				),
 		},
 
@@ -2013,7 +2047,7 @@ export class ApiClient {
 			approve: (grant_id: string): Promise<ApiResult<PipelineGrantWire>> =>
 				wrap(async () =>
 					pipeline_grant_wire.parse(
-						await this.clients.pipelines.post<unknown>(`/grants/${grant_id}/approve`, {
+						await this.clients.pipelines.post<unknown>(url_path`/grants/${grant_id}/approve`, {
 							body: {},
 						}),
 					),
@@ -2026,7 +2060,7 @@ export class ApiClient {
 			deny: (grant_id: string, reason?: string): Promise<ApiResult<{ success: true }>> =>
 				wrap(async () =>
 					pipelines_deny_wire.parse(
-						await this.clients.pipelines.post<unknown>(`/grants/${grant_id}/deny`, {
+						await this.clients.pipelines.post<unknown>(url_path`/grants/${grant_id}/deny`, {
 							body: reason !== undefined ? { reason } : {},
 						}),
 					),
@@ -2060,7 +2094,7 @@ export class ApiClient {
 			 */
 			get: (package_id: string): Promise<ApiResult<PipelinePackageWire>> =>
 				wrap(async () =>
-					pipeline_package_wire.parse(await this.clients.pipelines.get<unknown>(`/packages/${package_id}`)),
+					pipeline_package_wire.parse(await this.clients.pipelines.get<unknown>(url_path`/packages/${package_id}`)),
 				),
 
 			/**
@@ -2095,7 +2129,7 @@ export class ApiClient {
 			): Promise<ApiResult<PipelinePackageWire>> =>
 				wrap(async () =>
 					pipeline_package_wire.parse(
-						await this.clients.pipelines.patch<unknown>(`/packages/${package_id}`, { body: input }),
+						await this.clients.pipelines.patch<unknown>(url_path`/packages/${package_id}`, { body: input }),
 					),
 				),
 
@@ -2105,7 +2139,7 @@ export class ApiClient {
 			 */
 			delete: (package_id: string): Promise<ApiResult<{ deleted: true }>> =>
 				wrap(async () =>
-					pipelines_deleted_wire.parse(await this.clients.pipelines.delete<unknown>(`/packages/${package_id}`)),
+					pipelines_deleted_wire.parse(await this.clients.pipelines.delete<unknown>(url_path`/packages/${package_id}`)),
 				),
 		},
 
@@ -2137,7 +2171,7 @@ export class ApiClient {
 			get: (id: string, input: { owner_id: string }): Promise<ApiResult<PipelineAnalysisTemplate>> =>
 				wrap(async () =>
 					pipeline_analysis_template_wire.parse(
-						await this.clients.pipelines.get<unknown>(`/analysis-templates/${id}`, {
+						await this.clients.pipelines.get<unknown>(url_path`/analysis-templates/${id}`, {
 							query: { owner_id: input.owner_id },
 						}),
 					),
@@ -2179,7 +2213,7 @@ export class ApiClient {
 			): Promise<ApiResult<PipelineAnalysisTemplate>> =>
 				wrap(async () =>
 					pipeline_analysis_template_wire.parse(
-						await this.clients.pipelines.patch<unknown>(`/analysis-templates/${id}`, { body: input }),
+						await this.clients.pipelines.patch<unknown>(url_path`/analysis-templates/${id}`, { body: input }),
 					),
 				),
 
@@ -2192,7 +2226,7 @@ export class ApiClient {
 			delete: (id: string, input: { owner_id: string }): Promise<ApiResult<{ deleted: true }>> =>
 				wrap(async () =>
 					pipelines_deleted_wire.parse(
-						await this.clients.pipelines.delete<unknown>(`/analysis-templates/${id}`, {
+						await this.clients.pipelines.delete<unknown>(url_path`/analysis-templates/${id}`, {
 							query: { owner_id: input.owner_id },
 						}),
 					),
@@ -2226,7 +2260,9 @@ export class ApiClient {
 			get: (id: string, input: { owner_id: string }): Promise<ApiResult<PipelineOidcTrust>> =>
 				wrap(async () =>
 					pipeline_oidc_trust_wire.parse(
-						await this.clients.pipelines.get<unknown>(`/oidc-trust/${id}`, { query: { owner_id: input.owner_id } }),
+						await this.clients.pipelines.get<unknown>(url_path`/oidc-trust/${id}`, {
+							query: { owner_id: input.owner_id },
+						}),
 					),
 				),
 
@@ -2269,7 +2305,7 @@ export class ApiClient {
 			): Promise<ApiResult<PipelineOidcTrust>> =>
 				wrap(async () =>
 					pipeline_oidc_trust_wire.parse(
-						await this.clients.pipelines.patch<unknown>(`/oidc-trust/${id}`, { body: input }),
+						await this.clients.pipelines.patch<unknown>(url_path`/oidc-trust/${id}`, { body: input }),
 					),
 				),
 
@@ -2281,7 +2317,7 @@ export class ApiClient {
 			delete: (id: string, input: { owner_id: string }): Promise<ApiResult<{ deleted: true }>> =>
 				wrap(async () =>
 					pipelines_deleted_wire.parse(
-						await this.clients.pipelines.delete<unknown>(`/oidc-trust/${id}`, {
+						await this.clients.pipelines.delete<unknown>(url_path`/oidc-trust/${id}`, {
 							query: { owner_id: input.owner_id },
 						}),
 					),

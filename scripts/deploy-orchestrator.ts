@@ -15,7 +15,7 @@ import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync,
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
-const REQUIRED_SECRETS = ["CF_API_TOKEN", "PIPELINES_TOKEN", "OIDC_SESSION_SIGNING_KEY"];
+const REQUIRED_ENV = ["CF_API_TOKEN", "PIPELINES_TOKEN", "OIDC_SESSION_SIGNING_KEY", "PIPELINES_OPERATOR_IDS"];
 
 /**
  * Post-deploy verification, run from the MAIN checkout (the worktree is
@@ -86,7 +86,7 @@ const preflight = (root: string): Preflight => {
 	const env_path = join(root, ".env");
 	if (!existsSync(env_path)) fail(`preflight: missing ${env_path}`);
 	const env = parse_env(env_path);
-	const missing = REQUIRED_SECRETS.filter((key) => !(key in env) || env[key].length === 0);
+	const missing = REQUIRED_ENV.filter((key) => !(key in env) || env[key].length === 0);
 	if (missing.length > 0) fail(`preflight: ${env_path} has empty/missing values for: ${missing.join(", ")}`);
 	const state_dir = join(root, ".alchemy", "devpad-pipelines", "production");
 	if (!existsSync(state_dir)) {
@@ -215,7 +215,7 @@ const verify = (root: string, env: Record<string, string>): boolean => {
 const print_plan = (pre: Preflight, ref: string, sha: string): void => {
 	console.log("dry run — plan (nothing executed):");
 	console.log(`  main checkout root : ${pre.root}`);
-	console.log(`  .env               : ${pre.env_path} (required secrets present; values never printed)`);
+	console.log(`  .env               : ${pre.env_path} (required values present; values never printed)`);
 	console.log(`  Alchemy state      : ${pre.state_dir}`);
 	console.log(`  ref                : ${ref} -> ${sha}`);
 	console.log("  steps:");
