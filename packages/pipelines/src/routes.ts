@@ -664,20 +664,40 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		return json_ok({ run_id: run.id, status: run.status, plan, advance: advance_body });
 	});
 
+	// Reads require the admin bearer, or a CI session limited to the
+	// packages it was minted for. Auth runs before any lookup.
+
 	app.get("/runs", async (c) => {
 		const deps = c.get("deps");
+		const auth_result = await apply_auth(deps, c.req.raw);
+		if (auth_result instanceof Response) return auth_result;
+		const identity = auth_result.identity;
+
 		const filter = parse_list_runs_query(c.req.query());
 		if (!filter.ok) return wire_err(filter.error, 400);
 
-		const result = await list_runs(deps.db, filter.value);
+		const { package_id } = filter.value;
+		const deny = package_id === undefined ? null : session_package_check(identity, package_id);
+		if (deny !== null) return deny;
+
+		// Narrowed in the query, so `limit` counts only visible rows.
+		const result = await list_runs(deps.db, {
+			...filter.value,
+			...(identity.kind === "session" ? { package_ids: identity.package_ids } : {}),
+		});
 		if (!result.ok) return wire_err(result.error);
 		return json_ok(result.value.map(wire_run));
 	});
 
 	app.get("/runs/:id", async (c) => {
 		const deps = c.get("deps");
+		const auth_result = await apply_auth(deps, c.req.raw);
+		if (auth_result instanceof Response) return auth_result;
+
 		const run = await get_run(deps.db, c.req.param("id"));
 		if (!run.ok) return wire_err(run.error);
+		const deny = session_package_check(auth_result.identity, run.value.package_id);
+		if (deny !== null) return deny;
 		return json_ok(wire_run(run.value));
 	});
 
@@ -697,9 +717,9 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 	//   run actually advanced.
 	//
 	// `GET /runs/:id/events`
-	//   Read-only listing of stored events for a run, newest-first. Auth
-	//   inherits from the route group — no extra scope demanded; if you
-	//   can read the run you can read its events.
+	//   Read-only listing of stored events for a run, newest-first. Same
+	//   auth as `GET /runs/:id`: if you can read the run you can read its
+	//   events.
 
 	app.post("/runs/:id/events", async (c) => {
 		const deps = c.get("deps");
@@ -764,10 +784,15 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		const deps = c.get("deps");
 		const run_id = c.req.param("id");
 
+		const auth_result = await apply_auth(deps, c.req.raw);
+		if (auth_result instanceof Response) return auth_result;
+
 		// Confirm the run exists so `404` propagates correctly regardless
 		// of whether the events table is empty.
 		const run = await get_run(deps.db, run_id);
 		if (!run.ok) return wire_err(run.error);
+		const deny = session_package_check(auth_result.identity, run.value.package_id);
+		if (deny !== null) return deny;
 
 		try {
 			const rows = await deps.db
@@ -994,8 +1019,13 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 
 	app.get("/grants", async (c) => {
 		const deps = c.get("deps");
+		const auth_result = await apply_auth(deps, c.req.raw);
+		if (auth_result instanceof Response) return auth_result;
+
 		const package_id = c.req.query("package_id");
 		if (!package_id) return wire_err({ code: "missing_param", param: "package_id" }, 400);
+		const deny = session_package_check(auth_result.identity, package_id);
+		if (deny !== null) return deny;
 
 		const grants_result = await list_grants(deps.db, package_id);
 		if (!grants_result.ok) return wire_err(grants_result.error);
@@ -1082,14 +1112,24 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 
 	app.get("/packages", async (c) => {
 		const deps = c.get("deps");
+		const auth_result = await apply_auth(deps, c.req.raw);
+		if (auth_result instanceof Response) return auth_result;
+		const identity = auth_result.identity;
+
 		const project_id = c.req.query("project_id");
 		const result = await list_packages(deps.db, project_id !== undefined ? { project_id } : {});
 		if (!result.ok) return wire_err(result.error);
-		return json_ok(result.value.map(wire_package));
+		const visible = result.value.filter((pkg) => session_package_check(identity, pkg.id) === null);
+		return json_ok(visible.map(wire_package));
 	});
 
 	app.get("/packages/:id", async (c) => {
 		const deps = c.get("deps");
+		const auth_result = await apply_auth(deps, c.req.raw);
+		if (auth_result instanceof Response) return auth_result;
+		const deny = session_package_check(auth_result.identity, c.req.param("id"));
+		if (deny !== null) return deny;
+
 		const result = await get_package(deps.db, c.req.param("id"));
 		if (!result.ok) return wire_err(result.error);
 		return json_ok(wire_package(result.value));
@@ -1099,8 +1139,7 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 	//
 	// POST/PATCH/DELETE `/packages` go through the same bearer-token
 	// gate as `/artifacts/*` so the CLI can register / update / remove
-	// packages without ever touching D1 directly. Read routes above
-	// stay unauthenticated.
+	// packages without ever touching D1 directly.
 
 	app.post("/packages", async (c) => {
 		const deps = c.get("deps");
@@ -1401,23 +1440,25 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 	// the corpus version (`version_set_id`).
 	//
 	// Both routes are gated by `auth.check(request)` reading
-	// `env.PIPELINES_TOKEN`. Read-only routes above this point are
-	// intentionally unauthenticated.
+	// `env.PIPELINES_TOKEN`.
 
 	app.post("/artifacts/blob", async (c) => apply_artifact_blob(c.req.raw, c.get("deps")));
 	app.post("/artifacts/version-set", async (c) => apply_artifact_version_set(c.req.raw, c.get("deps")));
 
 	app.get("/health", (c) => {
-		// Unauthenticated config probe: names only, never binding values.
+		// The one unauthenticated read: it says whether config is complete,
+		// never which binding is absent (that goes to the Worker log).
 		// `config_ok` false ⇒ 503 so smoke checks and the deploy script
 		// treat a half-configured orchestrator as down, not degraded-ok.
 		const verdict = validate_env(c.env);
+		if (!verdict.ok) console.warn("[pipelines] incomplete config:", verdict.missing.join(", "));
 		return c.json(
 			{
 				status: verdict.ok ? "ok" : "degraded",
 				timestamp: new Date().toISOString(),
 				config_ok: verdict.ok,
-				missing: verdict.missing,
+				// Always empty: smoke clients require the field.
+				missing: [],
 			},
 			verdict.ok ? 200 : 503,
 		);
@@ -1472,9 +1513,13 @@ const session_scope_check = (identity: AuthIdentity, scope: string, package_id: 
 	if (identity.kind !== "session") return null;
 	if (!identity.scope.includes(scope))
 		return wire_err({ code: "insufficient_scope", required: scope, granted: identity.scope }, 403);
-	if (package_id !== null && !identity.package_ids.includes(package_id))
-		return wire_err({ code: "package_scope_mismatch", package_id, allowed_package_ids: identity.package_ids }, 403);
-	return null;
+	return package_id === null ? null : session_package_check(identity, package_id);
+};
+
+/** Admin passes; a session only for a package it was minted for. Returns `null` when allowed. */
+const session_package_check = (identity: AuthIdentity, package_id: string): Response | null => {
+	if (identity.kind !== "session" || identity.package_ids.includes(package_id)) return null;
+	return wire_err({ code: "package_scope_mismatch", package_id, allowed_package_ids: identity.package_ids }, 403);
 };
 
 /**

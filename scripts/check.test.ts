@@ -85,6 +85,7 @@ const build_fetch = (options: {
 	tasks_status?: number;
 	exceptions?: { status: number; body: unknown };
 	cancel_status?: number;
+	read_status?: number;
 	packages_status?: number;
 	blog?: number;
 	media?: number;
@@ -141,6 +142,12 @@ const build_fetch = (options: {
 		}
 		if (method === "POST" && url.pathname === "/runs/check-probe/cancel")
 			return Promise.resolve(respond(options.cancel_status ?? 401, { ok: false, error: { code: "unauthorized" } }));
+		if (
+			method === "GET" &&
+			url.host === new URL(base_input.orchestrator_base).host &&
+			url.pathname !== "/ops/exceptions"
+		)
+			return Promise.resolve(respond(options.read_status ?? 401, { ok: false, error: { code: "unauthorized" } }));
 		if (method === "POST" && url.pathname === "/packages")
 			return Promise.resolve(
 				respond(options.packages_status ?? 403, {
@@ -352,6 +359,7 @@ describe("run_checks", () => {
 		const rows = await rows_of({ target: "orchestrator", script: "devpad-pipelines" }, {});
 		expect(rows.map((row) => row.probe)).toStrictEqual([
 			"orchestrator unauth cancel → 401",
+			"orchestrator unauth reads → 401",
 			"orchestrator check-session write → 403",
 			"ops/exceptions script=devpad-pipelines",
 		]);
@@ -362,11 +370,13 @@ describe("run_checks", () => {
 			{ target: "orchestrator", script: "devpad-pipelines" },
 			{
 				cancel_status: 500,
+				read_status: 200,
 				packages_status: 200,
 			},
 		);
 		const failed = failures(rows);
 		expect(failed.some((row) => row.probe.includes("unauth cancel"))).toBe(true);
+		expect(failed.some((row) => row.probe.includes("unauth reads"))).toBe(true);
 		expect(failed.some((row) => row.probe.includes("check-session write"))).toBe(true);
 	});
 });

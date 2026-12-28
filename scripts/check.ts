@@ -20,7 +20,7 @@
  *   blog + media landings render unauthenticated; every slug in
  *   `check_media_profile_allowlist` serves a 200 `ProfileTimelineResponse`
  *   (empty is fine; an empty allowlist is skipped with a printed reason).
- * - all targets: the orchestrator 401s an unauthenticated cancel, 403s a
+ * - all targets: the orchestrator 401s an unauthenticated cancel and reads, 403s a
  *   mutating `POST /packages` under the check session (denied BEFORE any
  *   write — the session scope is exactly `check:read`), and
  *   `GET /ops/exceptions?script=<target script>&since=` returns
@@ -146,6 +146,29 @@ const probe_unauthorized_cancel = async (do_fetch: FetchFn, orchestrator_base: s
 	if (!fetched.ok) return fail(probe, "no response (network error)");
 	if (fetched.value.status !== 401) return fail(probe, `expected 401, got HTTP ${String(fetched.value.status)}`);
 	return pass(probe, "unauthenticated cancel denied");
+};
+
+const UNAUTH_READ_PATHS = [
+	"/runs",
+	"/runs/check-probe",
+	"/runs/check-probe/events",
+	"/packages",
+	"/packages/check-probe",
+	"/grants?package_id=check-probe",
+] as const;
+
+const probe_unauthorized_reads = async (do_fetch: FetchFn, orchestrator_base: string): Promise<CheckRow> => {
+	const probe = "orchestrator unauth reads → 401";
+	for (const path of UNAUTH_READ_PATHS) {
+		const fetched = await try_catch_async(
+			() => do_fetch(`${orchestrator_base}${path}`),
+			(): Response | null => null,
+		);
+		if (!fetched.ok) return fail(probe, `${path}: no response (network error)`);
+		if (fetched.value.status !== 401)
+			return fail(probe, `${path}: expected 401, got HTTP ${String(fetched.value.status)}`);
+	}
+	return pass(probe, "unauthenticated reads denied");
 };
 
 /**
@@ -475,6 +498,7 @@ export const run_checks = async (input: {
 	}
 
 	rows.push(await probe_unauthorized_cancel(do_fetch, input.orchestrator_base));
+	rows.push(await probe_unauthorized_reads(do_fetch, input.orchestrator_base));
 	rows.push(await probe_session_write_denied(do_fetch, input.orchestrator_base, input.session_token));
 	rows.push(
 		await probe_exceptions({

@@ -162,6 +162,8 @@ The `packages/pipelines/` Worker is a separate Cloudflare Worker (not part of `d
 
 ### Approve auth + forwarding contract (issue #156)
 
+Reads require the same auth: the admin bearer reads everything, and a session reads only its `package_ids` (lists are narrowed to them; another package is 403). `GET /health` is the only unauthenticated read and never names a binding.
+
 Mutating orchestrator routes all require `deps.auth`; when the gate is unset every one of them returns 503 `auth_unavailable` (fail closed — including `POST /runs`, whose historical "skip auth when unconfigured" branch is gone). Scope rules by identity (`AuthIdentity` = `admin` bearer or `session` GitHub-Actions OIDC JWT):
 
 | Route                                                               | Admin                      | Session identity                                                            |
