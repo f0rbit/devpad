@@ -60,6 +60,7 @@ async function insert_task_row(
 	}
 
 	const target_parent = data.parent_id ? await get_task_row(db, data.parent_id) : null;
+	if (target_parent?.deleted) return errors.badRequest(`Parent task ${target_parent.id} is deleted`);
 	const goal_id = await legacy_goal_id(db, data.goal_id);
 
 	return write_with_event(

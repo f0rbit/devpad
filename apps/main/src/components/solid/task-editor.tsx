@@ -17,7 +17,7 @@ import { Banner, Button, CodeBlock, Collapsible, Input, Section, SegmentedContro
 import ExternalLink from "lucide-solid/icons/external-link";
 import Lock from "lucide-solid/icons/lock";
 import Unlink from "lucide-solid/icons/unlink";
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createSignal, For, onMount, Show, type JSX } from "solid-js";
 import { createStore } from "solid-js/store";
 import { GoalSelector } from "@/components/solid/goal-selector";
 import HistoryTimeline from "@/components/solid/history-timeline";
@@ -26,6 +26,7 @@ import { TagPicker } from "@/components/solid/tag-picker";
 import { log } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
 import { buildCodeContext, formatCodeLocation } from "@/utils/code-utils";
+import { from_local_input, to_local_input } from "@/utils/datetime-input";
 import { getProjectContext } from "@/utils/project-context";
 import {
 	PRIORITY_OPTIONS,
@@ -83,8 +84,8 @@ const TaskEditorContent = ({
 		description: task?.task.description ?? null,
 		progress: task?.task.progress ?? "UNSTARTED",
 		visibility: task?.task.visibility ?? "PRIVATE",
-		start_time: task?.task.start_time ?? null,
-		end_time: task?.task.end_time ?? null,
+		start_time: "",
+		end_time: "",
 		priority: task?.task.priority ?? "LOW",
 		project_id: default_project_id ?? task?.task.project_id ?? getProjectContext()?.id ?? null,
 		goal_id: default_goal_id ?? task?.task.goal_id ?? null,
@@ -92,6 +93,14 @@ const TaskEditorContent = ({
 	const [currentTags, setCurrentTags] = createSignal(current_tags);
 	const [requestState, setRequestState] = createSignal<RequestState>("idle");
 	const [error, setError] = createSignal<string | null>(null);
+
+	// Filled after mount: the server's timezone is not the reader's.
+	onMount(() => {
+		setState({
+			start_time: to_local_input(task?.task.start_time ?? null),
+			end_time: to_local_input(task?.task.end_time ?? null),
+		});
+	});
 
 	const project_disabled = () => !!(task?.task.project_id && task.codebase_tasks) || !!default_project_id;
 
@@ -134,8 +143,8 @@ const TaskEditorContent = ({
 					: state.description,
 			progress: state.progress,
 			visibility: state.visibility,
-			start_time: state.start_time === "" ? null : state.start_time,
-			end_time: state.end_time === "" ? null : state.end_time,
+			start_time: from_local_input(state.start_time, task?.task.start_time ?? null),
+			end_time: from_local_input(state.end_time, task?.task.end_time ?? null),
 			priority: state.priority,
 			owner_id: user_id,
 			project_id: state.project_id,
@@ -296,7 +305,7 @@ const TaskEditorContent = ({
 				<Input
 					type="datetime-local"
 					id="end_time"
-					value={state.end_time ?? ""}
+					value={state.end_time}
 					onInput={(e) => {
 						setState({ end_time: e.currentTarget.value });
 					}}
@@ -310,7 +319,7 @@ const TaskEditorContent = ({
 				<Input
 					type="datetime-local"
 					id="start_time"
-					value={state.start_time ?? ""}
+					value={state.start_time}
 					onInput={(e) => {
 						setState({ start_time: e.currentTarget.value });
 					}}

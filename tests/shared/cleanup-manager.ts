@@ -50,7 +50,7 @@ export class CleanupManager {
 	registerTask(task: TaskWithDetails): void {
 		this.registerCleanup("tasks", async () => {
 			try {
-				const result = await this.client.tasks.deleteTask(task);
+				const result = await this.client.tasks.deleteTask(task.task.id, { force: true });
 				if (!result.ok) {
 					log(`⚠️ Failed to cleanup task ${task.task.id}: ${result.error.message}`);
 				} else {
@@ -87,10 +87,14 @@ export class CleanupManager {
 
 		for (const key of cleanup_order) {
 			const cleanup_fns = this.cleanup_functions.get(key) || [];
-			if (cleanup_fns.length > 0) {
-				log(`🧹 Cleaning up ${String(cleanup_fns.length)} ${key}...`);
-				await Promise.all(cleanup_fns.map((fn) => fn()));
+			if (cleanup_fns.length === 0) continue;
+			log(`🧹 Cleaning up ${String(cleanup_fns.length)} ${key}...`);
+			// A task with live children cannot be deleted: newest first, one at a time.
+			if (key === "tasks") {
+				for (const fn of cleanup_fns.toReversed()) await fn();
+				continue;
 			}
+			await Promise.all(cleanup_fns.map((fn) => fn()));
 		}
 
 		// Clean up any other registered functions

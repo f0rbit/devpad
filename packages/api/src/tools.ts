@@ -459,14 +459,13 @@ export const tools: Record<string, ToolDefinition> = {
 	// Additional task operations
 	devpad_tasks_delete: define_tool({
 		name: "devpad_tasks_delete",
-		description: "Delete a task",
+		description: "Delete a task. Refused while it has live child tasks.",
 		inputSchema: z.object({
 			id: z.string().describe("Task ID"),
+			force: z.boolean().optional().describe("Override protection on user-modified entities"),
 		}),
 		execute: async (client, input) => {
-			const task = unwrap(await client.tasks.find(input.id));
-			if (!task) throw new Error(`Task ${input.id} not found`);
-			unwrap(await client.tasks.deleteTask(task));
+			unwrap(await client.tasks.deleteTask(input.id, { force: input.force }));
 			return { success: true };
 		},
 	}),

@@ -169,7 +169,8 @@ async function matches_selector(
 ): Promise<Result<boolean, ServiceError>> {
 	if (!selector.subject_kind && !selector.tag && !selector.ancestor_id) return ok(true);
 
-	const subject = await getTask(db, event.subject_id);
+	// The event announcing a delete must still match hooks with a selector.
+	const subject = await getTask(db, event.subject_id, null, { include_deleted: true });
 	if (!subject.ok) return subject;
 	if (!subject.value) return ok(false);
 
