@@ -82,42 +82,51 @@ export function stable_order(previous: readonly string[], tasks: readonly Task[]
 }
 
 export type GridSpec = {
-	readonly card: Box;
+	readonly card_width: number;
 	readonly gap: number;
 };
 
-export const grid_width = (columns: number, spec: GridSpec): number => columns * (spec.card.w + spec.gap) - spec.gap;
-const grid_height = (count: number, columns: number, spec: GridSpec): number =>
-	Math.ceil(count / columns) * (spec.card.h + spec.gap) - spec.gap;
+export const grid_width = (columns: number, spec: GridSpec): number =>
+	columns * (spec.card_width + spec.gap) - spec.gap;
+
+/** Cards split into rows of `columns`. */
+export const grid_rows = <T>(items: readonly T[], columns: number): T[][] =>
+	Array.from({ length: Math.ceil(items.length / columns) }, (_, row) =>
+		items.slice(row * columns, (row + 1) * columns),
+	);
+
+/** Each row is as tall as its tallest card. */
+const grid_height = (heights: readonly number[], columns: number, spec: GridSpec): number =>
+	grid_rows(heights, columns).reduce((sum, row) => sum + Math.max(...row) + spec.gap, -spec.gap);
 
 /** How many card columns fit in `width`. */
 export const columns_within = (width: number, spec: GridSpec): number =>
-	Math.max(1, Math.floor((width + spec.gap) / (spec.card.w + spec.gap)));
+	Math.max(1, Math.floor((width + spec.gap) / (spec.card_width + spec.gap)));
 
 /**
  * Columns for a grid on its own. If some column count shows everything at
  * `readable` scale or better, take the one that shows it largest; otherwise
- * fill the width at full size (the opening scale for content that doesn't
+ * fill the width at `readable` (the opening scale for content that doesn't
  * fit) so only vertical panning is needed.
  */
 export function best_columns(
-	count: number,
+	heights: readonly number[],
 	usable: Box,
 	readable: number,
-	extra_height: number,
+	heading_height: number,
 	spec: GridSpec,
 ): number {
-	const widest = Math.min(Math.max(1, count), columns_within(usable.w / readable, spec));
+	const widest = Math.min(Math.max(1, heights.length), columns_within(usable.w / readable, spec));
 	const scored = Array.from({ length: widest }, (_, index) => {
 		const columns = index + 1;
 		const fit = Math.min(
 			usable.w / grid_width(columns, spec),
-			usable.h / (grid_height(count, columns, spec) + extra_height),
+			usable.h / (grid_height(heights, columns, spec) + heading_height),
 		);
 		return { columns, scale: Math.min(1, fit) };
 	});
 	const best = scored.reduce((top, next) => (next.scale >= top.scale ? next : top));
-	return best.scale >= readable ? best.columns : Math.min(widest, columns_within(usable.w, spec));
+	return best.scale >= readable ? best.columns : widest;
 }
 
 /** Shelf packing, tallest first. Returns one offset per box (input order) and the packed height. */

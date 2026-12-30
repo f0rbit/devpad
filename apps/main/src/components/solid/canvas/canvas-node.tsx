@@ -10,11 +10,12 @@ import Pin from "lucide-solid/icons/pin";
 import Target from "lucide-solid/icons/target";
 import Watch from "lucide-solid/icons/watch";
 import Zap from "lucide-solid/icons/zap";
-import { Show } from "solid-js";
+import { For, type JSX, Show } from "solid-js";
 import GithubIcon from "@/components/solid/github-icon";
 import { ClineLink, IssueChip, IssueGlyphIcon, UpstreamChip } from "@/components/solid/issue-chip";
 import { issue_state_text, short_ref, upstream_view } from "@/utils/github-issue";
 import type { CameraLevel } from "./camera";
+import { type Chip, chip_rows, shows_kind } from "./card";
 import { type ClipShape, FOLD_KINDS, node_size_for } from "./layout";
 import type { NodeProjection } from "./projections";
 
@@ -78,9 +79,9 @@ const PROGRESS_FRACTION: Record<Task["progress"], number> = { UNSTARTED: 0, IN_P
 /**
  * Map-tier pill geometry, in SCREEN px: the pill is counter-scaled by
  * `1 / --canvas-scale` (`.canvas-node-pill` in main.css), so these are the
- * sizes it really has on screen. Its max width follows the space dagre leaves
- * between neighbours (`nodesep`/`ranksep` + the 240px box ≥ 400 world px on
- * either axis), so pills never run into each other. Keep in sync with
+ * sizes it really has on screen. Its max width follows the room between
+ * horizontal neighbours (at least the 240px box plus the gap), so pills side by
+ * side never run into each other. Keep in sync with
  * `.canvas-node-pill`'s `height`/`padding`/`font-size`/`max-width`.
  */
 const PILL_HEIGHT_PX = 24;
@@ -141,7 +142,6 @@ export default function CanvasNode(props: CanvasNodeProps) {
 	const show_body = () => props.level === "node" || props.level === "detail";
 	const size = () => node_size_for(props.task.kind);
 	const progress = () => props.task.progress;
-	const shows_kind = () => !props.unlinked || props.task.kind !== "task" || props.task.stage !== null;
 	const due = () => {
 		const end = props.task.end_time;
 		if (!end || progress() === "COMPLETED") return null;
@@ -158,6 +158,66 @@ export default function CanvasNode(props: CanvasNodeProps) {
 	const issue = () => props.issue;
 	const upstream_views = () =>
 		props.upstream.map((b) => upstream_view(b, now, owner())).toSorted((a, b) => b.days - a.days);
+
+	const rows = () =>
+		chip_rows(
+			{ ...props.task, issue: props.issue },
+			{
+				facts: { blocked: props.blocked, ready: props.ready, actionable: false },
+				waits_upstream: props.upstream.length > 0,
+			},
+		);
+	const waits_in_place_of_priority = () => !props.blocked && !props.ready && (props.projection?.waiting ?? false);
+	const CHIPS: Record<Chip, () => JSX.Element> = {
+		status: () => <StatusBadge kind="task" value={progress()} size="sm" data-testid="canvas-chip-status" />,
+		priority: () => (
+			<Show
+				when={waits_in_place_of_priority()}
+				fallback={
+					<StatusBadge kind="priority" value={props.task.priority} size="sm" data-testid="canvas-chip-priority" />
+				}
+			>
+				<EdgeChip blocked={false} ready={false} waiting />
+			</Show>
+		),
+		edge: () => <EdgeChip blocked={props.blocked} ready={props.ready} waiting={props.projection?.waiting ?? false} />,
+		due: () => (
+			<Show when={due()}>
+				{(d) => (
+					<StatusBadge
+						kind="due"
+						value={d().state}
+						label={`${DUE_STATE[d().state].label} ${d().date}`}
+						size="sm"
+						data-testid="canvas-chip-due"
+					/>
+				)}
+			</Show>
+		),
+		issue: () => <Show when={issue()}>{(i) => <IssueChip issue={i()} text={`#${String(i().number)}`} />}</Show>,
+		upstream: () => <UpstreamChip blockers={props.upstream} now={now} contextOwner={owner()} />,
+		icons: () => (
+			<span class="canvas-node-icons">
+				<Show when={props.projection?.docsStatus}>
+					{(status) => (
+						<span class="canvas-node-icon" title={`doc ${status()}`} data-testid="canvas-chip-docs">
+							<FileText size={13} aria-label={`doc ${status()}`} />
+						</span>
+					)}
+				</Show>
+				<Show when={props.pinned}>
+					<span class="canvas-node-icon" title="pinned" data-testid="canvas-chip-pin">
+						<Pin size={13} aria-label="pinned" />
+					</span>
+				</Show>
+				<Show when={props.programmatic}>
+					<span class="canvas-node-icon" title="placed by an agent" data-testid="canvas-chip-agent">
+						<Bot size={13} aria-label="agent-created" />
+					</span>
+				</Show>
+			</span>
+		),
+	};
 
 	return (
 		<>
@@ -207,7 +267,7 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					<div class="canvas-node-head">
 						<div class="canvas-node-text">
 							<h3 class="canvas-node-title">{props.task.title}</h3>
-							<Show when={shows_kind()}>
+							<Show when={shows_kind(props.task, props.unlinked)}>
 								<div class="canvas-node-kind">
 									<KindGlyph kind={props.task.kind} />
 									{kind_line()}
@@ -217,7 +277,7 @@ export default function CanvasNode(props: CanvasNodeProps) {
 						<ProgressRing
 							class="canvas-ring"
 							value={PROGRESS_FRACTION[progress()]}
-							size={props.level === "neighborhood" ? 26 : 30}
+							size={props.level === "neighborhood" ? 26 : 22}
 							tone={progress() === "COMPLETED" ? "success" : "accent"}
 							label={TASK_PROGRESS[progress()].label}
 						/>
@@ -226,45 +286,13 @@ export default function CanvasNode(props: CanvasNodeProps) {
 				<Show when={show_body()}>
 					<div class="canvas-node-body">
 						<div class="canvas-node-chips" data-testid="canvas-node-chips">
-							<StatusBadge kind="task" value={progress()} size="sm" data-testid="canvas-chip-status" />
-							<Show when={props.task.priority !== "LOW" && progress() !== "COMPLETED"}>
-								<StatusBadge kind="priority" value={props.task.priority} size="sm" data-testid="canvas-chip-priority" />
-							</Show>
-							<Show when={due()}>
-								{(d) => (
-									<StatusBadge
-										kind="due"
-										value={d().state}
-										label={`${DUE_STATE[d().state].label} ${d().date}`}
-										size="sm"
-										data-testid="canvas-chip-due"
-									/>
+							<For each={rows()}>
+								{(row) => (
+									<div class="canvas-chip-row">
+										<For each={row}>{(chip) => CHIPS[chip]()}</For>
+									</div>
 								)}
-							</Show>
-							<Show when={issue()}>{(i) => <IssueChip issue={i()} text={`#${String(i().number)}`} />}</Show>
-							<Show when={upstream_views().length > 0}>
-								<UpstreamChip blockers={props.upstream} now={now} contextOwner={owner()} />
-							</Show>
-							<EdgeChip blocked={props.blocked} ready={props.ready} waiting={props.projection?.waiting ?? false} />
-							<span class="canvas-node-icons">
-								<Show when={props.projection?.docsStatus}>
-									{(status) => (
-										<span class="canvas-node-icon" title={`doc ${status()}`} data-testid="canvas-chip-docs">
-											<FileText size={13} aria-label={`doc ${status()}`} />
-										</span>
-									)}
-								</Show>
-								<Show when={props.pinned}>
-									<span class="canvas-node-icon" title="pinned" data-testid="canvas-chip-pin">
-										<Pin size={13} aria-label="pinned" />
-									</span>
-								</Show>
-								<Show when={props.programmatic}>
-									<span class="canvas-node-icon" title="placed by an agent" data-testid="canvas-chip-agent">
-										<Bot size={13} aria-label="agent-created" />
-									</span>
-								</Show>
-							</span>
+							</For>
 						</div>
 						<Show when={issue()}>
 							{(i) => (

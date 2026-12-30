@@ -14,19 +14,12 @@ import ChevronUp from "lucide-solid/icons/chevron-up";
 import RotateCcw from "lucide-solid/icons/rotate-ccw";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
-import {
-	CAMERA_LEVELS,
-	create_camera,
-	FRAME_MARGIN,
-	FRAME_TOP_INSET,
-	type CameraLevel,
-	type ViewportSize,
-} from "./camera";
+import { CAMERA_LEVELS, create_camera, FRAME_MARGIN, type CameraLevel, type ViewportSize } from "./camera";
 import CanvasNode, { map_pill_labelled, map_pill_shape, pill_tier } from "./canvas-node";
+import { active_tasks, edge_facts, NO_EDGE_FACTS } from "./card";
 import {
 	CANVAS_NODE_H,
 	CANVAS_NODE_W,
-	CLINE_H,
 	apply_view_overrides,
 	clip_edge_endpoints,
 	direct_route,
@@ -35,7 +28,7 @@ import {
 	type EdgeKind,
 	type LayoutOrientation,
 } from "./layout";
-import { compare_tasks, stable_order } from "./pack";
+import { stable_order } from "./pack";
 import { fetch_node_projections, type NodeProjection } from "./projections";
 import { build_spatial_index } from "./spatial-index";
 
@@ -104,9 +97,6 @@ const EDGE_LABEL: Record<EdgeKind, string> = {
 /** Legend order: structural hierarchy first, then the real `task_link` kinds. */
 const EDGE_LEGEND_KINDS: readonly EdgeKind[] = ["hierarchy", ...TASK_LINK_KINDS];
 
-type EdgeChips = { readonly blocked: boolean; readonly ready: boolean };
-const NO_EDGE_CHIPS: EdgeChips = { blocked: false, ready: false };
-
 /**
  * `upstream` is a wire `Record<task_id, UpstreamBlocker[]>` — a task with no
  * blockers is usually absent entirely, so reads go through this null-safe
@@ -114,51 +104,6 @@ const NO_EDGE_CHIPS: EdgeChips = { blocked: false, ready: false };
  */
 const upstream_of = (upstream: ProjectGraphResponse["upstream"], id: string): UpstreamBlocker[] =>
 	id in upstream ? upstream[id] : [];
-
-/**
- * Client-side simplification of `packages/core/src/services/graph/edge-summary.ts`'s
- * `blocked_count`/`ready` — the canvas already holds the WHOLE project graph
- * (tasks + links), so this derives straight from that instead of adding a
- * fourth batched fetch alongside `projections.ts`. Deliberately drops the
- * `hook`/`stale` fields the outline's `EdgeSummary` also carries — those need
- * server-side hook-table/completed_via data this surface doesn't load.
- * `upstream` (D4-B) doesn't get its own chip here (the node card shows the
- * UpstreamChip) but blocks the same way: a consumer is never `ready` while it
- * waits on another repo.
- */
-function edge_chips_for(
-	tasks: readonly Task[],
-	links: readonly TaskLink[],
-	upstream: ProjectGraphResponse["upstream"],
-): Map<string, EdgeChips> {
-	const incomplete_ids = new Set(tasks.filter((t) => t.progress !== "COMPLETED").map((t) => t.id));
-	const blocked_by = new Map<string, number>();
-	for (const link of links) {
-		if (link.kind !== "blocks" || !link.dst_id || !incomplete_ids.has(link.src_id)) continue;
-		blocked_by.set(link.dst_id, (blocked_by.get(link.dst_id) ?? 0) + 1);
-	}
-	const parents_with_open_children = new Set(
-		tasks
-			.filter((t): t is Task & { parent_id: string } => t.parent_id !== null && incomplete_ids.has(t.id))
-			.map((t) => t.parent_id),
-	);
-	const now = new Date().toISOString();
-
-	const result = new Map<string, EdgeChips>();
-	for (const task of tasks) {
-		const blocked_count = blocked_by.get(task.id) ?? 0;
-		const waiting_on_upstream = task.id in upstream && upstream[task.id].length > 0;
-		const has_incomplete_children = parents_with_open_children.has(task.id);
-		const ready =
-			task.progress !== "COMPLETED" &&
-			(!task.start_time || task.start_time <= now) &&
-			!has_incomplete_children &&
-			blocked_count === 0 &&
-			!waiting_on_upstream;
-		result.set(task.id, { blocked: blocked_count > 0, ready });
-	}
-	return result;
-}
 
 /**
  * Smooths dagre's routed point lists into curved paths — matched to the
@@ -241,7 +186,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	const [placementCueIds, setPlacementCueIds] = createSignal<ReadonlySet<string>>(new Set());
 	let viewportRef: HTMLDivElement | undefined;
 
-	const camera = create_camera({ fit_margin: FRAME_MARGIN, fit_top_inset_px: FRAME_TOP_INSET });
+	const camera = create_camera({ fit_margin: FRAME_MARGIN });
 	onCleanup(() => {
 		camera.dispose();
 	});
@@ -289,12 +234,9 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	const layout = createMemo(() => {
 		const { tasks, links, upstream } = data();
 		card_order = stable_order(card_order, tasks);
-		const extra_height = new Map(
-			tasks.map((t) => [t.id, (t.issue ? CLINE_H : 0) + (upstream_of(upstream, t.id).length > 0 ? CLINE_H : 0)]),
-		);
-		return layout_graph(tasks, links, undefined, layoutViewport(), { order: card_order, extra_height });
+		return layout_graph(tasks, links, undefined, layoutViewport(), { order: card_order, upstream });
 	});
-	const edgeChips = createMemo(() => edge_chips_for(data().tasks, data().links, data().upstream));
+	const edgeChips = createMemo(() => edge_facts(data().tasks, data().links, data().upstream));
 	/** Graph rows carry the AD-19 ownership facts — layout nodes hold the plain `Task`, so the chip props read them from here. */
 	const graphTaskById = createMemo(() => new Map(data().tasks.map((t) => [t.id, t])));
 	const connectionCounts = createMemo(() => {
@@ -310,24 +252,19 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	const placedLayout = createMemo(() => apply_view_overrides(layout(), undefined, pins()));
 	const nodeById = createMemo(() => new Map(placedLayout().nodes.map((node) => [node.task.id, node])));
 
-	/** What the opening view frames: work in progress, else ready or high-priority work. */
-	const activeTasks = createMemo(() => {
-		const chips = edgeChips();
-		const open = data().tasks.filter((t) => t.progress !== "COMPLETED");
-		const doing = open.filter((t) => t.progress === "IN_PROGRESS");
-		const pool = doing.length > 0 ? doing : open.filter((t) => chips.get(t.id)?.ready || t.priority === "HIGH");
-		return pool.toSorted(compare_tasks);
-	});
+	/** Active work, most important first, as the opening view ranks it. */
+	const activeRanks = createMemo(
+		() => new Map(active_tasks(data().tasks, edgeChips()).map((task, rank) => [task.id, rank])),
+	);
 
 	createEffect(() => {
 		const l = placedLayout();
-		const by_id = nodeById();
-		camera.set_active(
-			activeTasks().flatMap((task) => {
-				const node = by_id.get(task.id);
-				if (!node) return [];
+		const ranks = activeRanks();
+		camera.set_cards(
+			l.nodes.map((node) => {
 				const h = node.h ?? CANVAS_NODE_H;
-				return [{ x: node.x - CANVAS_NODE_W / 2, y: node.y - h / 2, w: CANVAS_NODE_W, h }];
+				const rank = ranks.get(node.task.id);
+				return { x: node.x - CANVAS_NODE_W / 2, y: node.y - h / 2, w: CANVAS_NODE_W, h, rank };
 			}),
 		);
 		camera.set_content_bounds(l.nodes.length > 0 ? l.bounds : null);
@@ -837,11 +774,6 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 					camera.handle_key(e);
 				}}
 			>
-				<Show when={viewCounts().off_screen > 0}>
-					<p class="canvas-hud canvas-hud-view canvas-hud-glass" data-canvas-hud data-testid="canvas-view-count">
-						{`${String(viewCounts().in_view)} in view · ${String(viewCounts().off_screen)} off screen`}
-					</p>
-				</Show>
 				<Show when={data().tasks.length === 0}>
 					<div class="canvas-empty">
 						<Empty title="no tasks yet" description="tasks you add to this project show up here" />
@@ -920,8 +852,8 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 								visible={is_visible(node.task.id)}
 								pinned={Object.hasOwn(pins(), node.task.id)}
 								programmatic={placedLayout().programmaticIds.has(node.task.id)}
-								blocked={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).blocked}
-								ready={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).ready}
+								blocked={(edgeChips().get(node.task.id) ?? NO_EDGE_FACTS).blocked}
+								ready={(edgeChips().get(node.task.id) ?? NO_EDGE_FACTS).ready}
 								issue={graphTaskById().get(node.task.id)?.issue ?? null}
 								upstream={upstream_of(data().upstream, node.task.id)}
 								repoOwner={props.repoOwner}
@@ -979,6 +911,11 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 							<span data-testid="canvas-layout-rankdir">{placedLayout().rankdir}</span>
 						</p>
 					</Popover>
+					<Show when={viewCounts().off_screen > 0}>
+						<p class="canvas-hud-view" data-testid="canvas-view-count">
+							{`${String(viewCounts().in_view)} in view · ${String(viewCounts().off_screen)} off screen`}
+						</p>
+					</Show>
 				</div>
 				<Show when={renderableEdges().length > 0}>
 					<p class="canvas-caption">Solid: parent to child · Dashed arrow: blocks</p>

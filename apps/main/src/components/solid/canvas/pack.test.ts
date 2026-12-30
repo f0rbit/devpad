@@ -1,56 +1,11 @@
-import type { Task, TaskLink } from "@devpad/schema";
+import type { Task } from "@devpad/schema";
 import { describe, expect, test } from "bun:test";
-import { create_camera, FRAME_MARGIN, FRAME_TOP_INSET, opening_transform, READABLE_SCALE } from "./camera";
+import { create_camera, FRAME_MARGIN, opening_transform, READABLE_SCALE } from "./camera";
+import { make_link, make_task } from "./__fixtures__/shapes";
 import { build_synthetic_graph } from "./__fixtures__/synthetic-graph";
-import { apply_view_overrides, CANVAS_NODE_H, CANVAS_NODE_W, CLINE_H, layout_graph, type LaidOutNode } from "./layout";
+import { CLINE_H } from "./card";
+import { apply_view_overrides, CANVAS_NODE_H, CANVAS_NODE_W, layout_graph, type LaidOutNode } from "./layout";
 import { partition_graph, stable_order } from "./pack";
-
-const make_task = (id: string, overrides: Partial<Task> = {}): Task => ({
-	id,
-	title: id,
-	kind: "task",
-	progress: "UNSTARTED",
-	visibility: "PRIVATE",
-	priority: "LOW",
-	completion_policy: "manual",
-	project_id: "project-1",
-	owner_id: "owner-1",
-	created_at: "2026-01-01T00:00:00.000Z",
-	updated_at: "2026-01-01T00:00:00.000Z",
-	goal_id: null,
-	description: null,
-	start_time: null,
-	end_time: null,
-	summary: null,
-	codebase_task_id: null,
-	parent_id: null,
-	rank: "",
-	rev: 0,
-	completed_via: null,
-	claimed_by: null,
-	claimed_at: null,
-	stage: null,
-	created_by: "user",
-	modified_by: "user",
-	protected: false,
-	deleted: false,
-	...overrides,
-});
-
-const make_link = (src_id: string, dst_id: string): TaskLink => ({
-	id: `${src_id}->${dst_id}`,
-	src_id,
-	dst_id,
-	kind: "blocks",
-	ref: null,
-	note: null,
-	created_at: "2026-01-01T00:00:00.000Z",
-	updated_at: "2026-01-01T00:00:00.000Z",
-	created_by: "user",
-	modified_by: "user",
-	protected: false,
-	deleted: false,
-});
 
 const many = (count: number, prefix = "t"): Task[] =>
 	Array.from({ length: count }, (_, i) => make_task(`${prefix}${String(i).padStart(3, "0")}`));
@@ -72,7 +27,7 @@ const overlapping = (nodes: readonly LaidOutNode[]): string[] =>
 const distinct = (values: readonly number[]): number => new Set(values.map(Math.round)).size;
 
 const opening = (nodes: ReturnType<typeof layout_graph>, viewport = VIEWPORT) =>
-	opening_transform(nodes.bounds, [], viewport, FRAME_MARGIN, FRAME_TOP_INSET);
+	opening_transform(nodes.bounds, [], viewport, FRAME_MARGIN);
 
 describe("unlinked tasks", () => {
 	test("15 isolates form a multi-column grid that opens readable with everything on screen", () => {
@@ -93,8 +48,8 @@ describe("unlinked tasks", () => {
 	test("too many to fit: columns fill the width and only the height overflows", () => {
 		const layout = layout_graph(many(200), [], undefined, VIEWPORT);
 
-		expect(opening(layout).scale).toBe(1);
-		expect(layout.bounds.w).toBeLessThanOrEqual(VIEWPORT.width - FRAME_MARGIN * 2);
+		expect(opening(layout).scale).toBe(READABLE_SCALE);
+		expect(layout.bounds.w).toBeLessThanOrEqual((VIEWPORT.width - FRAME_MARGIN * 2) / READABLE_SCALE);
 		expect(layout.bounds.h).toBeGreaterThan(VIEWPORT.height);
 	});
 
@@ -129,11 +84,11 @@ describe("unlinked tasks", () => {
 	});
 
 	test("a card with extra lines reserves them, and the next row starts below it", () => {
-		const layout = layout_graph(many(12), [], undefined, VIEWPORT, {
-			extra_height: new Map([["t001", CLINE_H]]),
-		});
+		const tasks = many(12);
+		const layout = layout_graph(tasks, [], undefined, VIEWPORT, { upstream: { t001: [{}] } });
+		const height = (id: string) => layout.nodes.find((n) => n.task.id === id)?.h ?? 0;
 
-		expect(layout.nodes.find((n) => n.task.id === "t001")?.h).toBe(CANVAS_NODE_H + CLINE_H);
+		expect(height("t001")).toBeGreaterThanOrEqual(height("t000") + CLINE_H);
 		expect(overlapping(layout.nodes)).toEqual([]);
 	});
 
@@ -212,39 +167,39 @@ describe("mixed graphs", () => {
 	});
 });
 
-const card = (x: number, y: number) => ({ x, y, w: CANVAS_NODE_W, h: CANVAS_NODE_H });
+const card = (x: number, y: number) => ({ x, y, w: CANVAS_NODE_W, h: CANVAS_NODE_H, rank: 0 });
 
 describe("opening camera", () => {
 	const big = { x: 0, y: 0, w: 6000, h: 4000 };
 	test("content that fits opens whole, never above full size", () => {
-		const t = opening_transform({ x: 0, y: 0, w: 500, h: 300 }, [], VIEWPORT, FRAME_MARGIN, FRAME_TOP_INSET);
+		const t = opening_transform({ x: 0, y: 0, w: 500, h: 300 }, [], VIEWPORT, FRAME_MARGIN);
 
 		expect(t.scale).toBe(1);
 		expect(t.x + 250).toBeCloseTo(600, 6);
 	});
 
-	test("a large graph opens at full size on the active card", () => {
-		const t = opening_transform(big, [card(3000, 2000)], VIEWPORT, FRAME_MARGIN, FRAME_TOP_INSET);
+	test("a large graph opens at the lowest readable scale on the active card", () => {
+		const t = opening_transform(big, [card(3000, 2000)], VIEWPORT, FRAME_MARGIN);
 
-		expect(t.scale).toBe(1);
-		expect(3120 + t.x).toBeCloseTo(600, 6);
-		expect(2068 + t.y).toBeGreaterThan(0);
-		expect(2068 + t.y).toBeLessThan(VIEWPORT.height);
+		expect(t.scale).toBe(READABLE_SCALE);
+		expect(3120 * t.scale + t.x).toBeCloseTo(600, 6);
+		expect(2000 * t.scale + t.y).toBeGreaterThan(0);
+		expect((2000 + CANVAS_NODE_H) * t.scale + t.y).toBeLessThan(VIEWPORT.height);
 	});
 
-	test("with nothing active it opens on the top-left", () => {
-		const t = opening_transform(big, [], VIEWPORT, FRAME_MARGIN, FRAME_TOP_INSET);
+	test("with no cards it opens on the top-left", () => {
+		const t = opening_transform(big, [], VIEWPORT, FRAME_MARGIN);
 
-		expect(t).toEqual({ x: FRAME_MARGIN, y: FRAME_MARGIN + FRAME_TOP_INSET, scale: 1 });
+		expect(t).toEqual({ x: FRAME_MARGIN, y: FRAME_MARGIN, scale: READABLE_SCALE });
 	});
 
 	test("a resize re-frames until the user navigates, then leaves the view alone", () => {
 		const camera = create_camera({ animation_ms: 0, fit_margin: FRAME_MARGIN });
 		camera.set_viewport(VIEWPORT);
-		camera.set_active([card(3000, 2000)]);
+		camera.set_cards([card(3000, 2000)]);
 		camera.set_content_bounds(big);
 		camera.set_viewport({ width: 800, height: 700 });
-		expect(3120 + camera.transform().x).toBeCloseTo(400, 6);
+		expect(3120 * READABLE_SCALE + camera.transform().x).toBeCloseTo(400, 6);
 
 		camera.on_pointer_down({ clientX: 0, clientY: 0 });
 		camera.on_pointer_move({ clientX: 40, clientY: 0 });
@@ -259,7 +214,7 @@ describe("opening camera", () => {
 	test("fit shows the whole map; open returns to the active work at a readable scale", () => {
 		const camera = create_camera({ animation_ms: 0, fit_margin: FRAME_MARGIN });
 		camera.set_viewport(VIEWPORT);
-		camera.set_active([card(3000, 2000)]);
+		camera.set_cards([card(3000, 2000)]);
 		camera.set_content_bounds(big);
 
 		camera.fit();

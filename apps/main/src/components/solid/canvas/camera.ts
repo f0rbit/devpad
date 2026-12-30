@@ -1,4 +1,5 @@
 import { createRoot, createSignal, untrack, type Accessor } from "solid-js";
+import { best_window, type Card } from "./frame";
 
 /**
  * Camera primitive for the canvas home surface. Extracted from
@@ -58,8 +59,6 @@ export type CameraOptions = {
 	readonly pan_step?: number;
 	readonly clamp_margin?: number;
 	readonly fit_margin?: number;
-	/** Default `fit()` top inset (e.g. the toolbar height) — used by the `0`/keyboard-fit shortcut, which has no per-call way to pass one. */
-	readonly fit_top_inset_px?: number;
 };
 
 export type Camera = {
@@ -73,12 +72,12 @@ export type Camera = {
 	readonly zoom_to: (level: CameraLevel, anchor?: Point) => void;
 	readonly zoom_in: (anchor?: Point) => void;
 	readonly zoom_out: (anchor?: Point) => void;
-	/** Fit ALL content, however small. `top_inset_px` reserves space at the top of the viewport. */
-	readonly fit: (top_inset_px?: number) => void;
+	/** Fit ALL content, however small. */
+	readonly fit: () => void;
 	/** The opening view (see `opening_transform`); later bounds/viewport changes re-apply it until the user navigates. */
 	readonly open: () => void;
-	/** Cards the opening view frames, most important first. */
-	readonly set_active: (cards: readonly ContentBounds[]) => void;
+	/** Every card's box, active work ranked: what the opening view chooses its frame from. */
+	readonly set_cards: (cards: readonly Card[]) => void;
 	readonly set_focus: (point: Point | null) => void;
 	readonly set_content_bounds: (bounds: ContentBounds | null) => void;
 	readonly set_viewport: (viewport: ViewportSize) => void;
@@ -102,8 +101,6 @@ export const LEVEL_SCALE: Record<CameraLevel, number> = { map: 0.58, neighborhoo
 export const READABLE_SCALE = 0.86;
 /** Screen px kept clear around framed content. */
 export const FRAME_MARGIN = 24;
-/** Screen px reserved at the top of the viewport for the "N in view" readout. */
-export const FRAME_TOP_INSET = 32;
 
 /** One axis of a framing: centre content that fits, else keep it edge-to-edge around `focus` (or its start). */
 const frame_axis = (
@@ -127,31 +124,26 @@ const union = (a: ContentBounds, b: ContentBounds): ContentBounds => {
 };
 
 /**
- * The opening view. Everything, if it fits at a readable scale; otherwise full
- * size, framed around as many of the `active` cards (most important first) as
- * fit together, or the content's top-left when there are none.
+ * The opening view. Everything, if it fits at a readable scale; otherwise the
+ * lowest readable scale on the frame holding the most `cards` while keeping
+ * active work in it, or the content's top-left when there are no cards.
  */
 export const opening_transform = (
 	bounds: ContentBounds,
-	active: readonly ContentBounds[],
+	cards: readonly Card[],
 	viewport: ViewportSize,
 	margin: number,
-	top_inset: number,
 ): Transform => {
 	const width = Math.max(1, viewport.width - margin * 2);
-	const height = Math.max(1, viewport.height - margin * 2 - top_inset);
+	const height = Math.max(1, viewport.height - margin * 2);
 	const all = Math.min(width / bounds.w, height / bounds.h);
-	const scale = all >= READABLE_SCALE ? Math.min(all, LEVEL_SCALE.node) : LEVEL_SCALE.node;
-	const first = active.at(0);
-	const target = first
-		? active.reduce((framed, card) => {
-				const next = union(framed, card);
-				return next.w * scale <= width && next.h * scale <= height ? next : framed;
-			}, first)
-		: null;
+	const fits = all >= READABLE_SCALE;
+	const scale = fits ? Math.min(all, LEVEL_SCALE.node) : READABLE_SCALE;
+	const inside = fits ? [] : best_window(cards, { w: width / scale, h: height / scale });
+	const target = inside.length > 0 ? inside.reduce<ContentBounds>(union, inside[0]) : null;
 	return {
 		x: frame_axis(bounds.x, bounds.w, margin, width, target ? target.x + target.w / 2 : null, scale),
-		y: frame_axis(bounds.y, bounds.h, margin + top_inset, height, target ? target.y + target.h / 2 : null, scale),
+		y: frame_axis(bounds.y, bounds.h, margin, height, target ? target.y + target.h / 2 : null, scale),
 		scale,
 	};
 };
@@ -186,15 +178,10 @@ const ease_out_cubic = (t: number): number => 1 - Math.pow(1 - t, 3);
  */
 const MAP_SCALE_CAP_FACTOR = 0.85;
 
-const compute_map_scale = (
-	bounds: ContentBounds | null,
-	viewport: ViewportSize,
-	margin: number,
-	top_inset: number,
-): number => {
+const compute_map_scale = (bounds: ContentBounds | null, viewport: ViewportSize, margin: number): number => {
 	if (!bounds || bounds.w <= 0 || bounds.h <= 0 || viewport.width <= 0 || viewport.height <= 0) return LEVEL_SCALE.map;
 	const usable_w = Math.max(1, viewport.width - margin * 2);
-	const usable_h = Math.max(1, viewport.height - margin * 2 - top_inset);
+	const usable_h = Math.max(1, viewport.height - margin * 2);
 	const fit = Math.min(usable_w / bounds.w, usable_h / bounds.h);
 	return Math.min(fit, LEVEL_SCALE.neighborhood * MAP_SCALE_CAP_FACTOR);
 };
@@ -244,7 +231,6 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 	const pan_step = opts.pan_step ?? DEFAULT_PAN_STEP;
 	const clamp_margin = opts.clamp_margin ?? DEFAULT_CLAMP_MARGIN;
 	const fit_margin = opts.fit_margin ?? DEFAULT_FIT_MARGIN;
-	const fit_top_inset_px = opts.fit_top_inset_px ?? 0;
 
 	const initial_level = opts.initial_level ?? "map";
 	const initial_transform = opts.initial_transform ?? { x: 0, y: 0, scale: LEVEL_SCALE[initial_level] };
@@ -256,7 +242,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 
 		let bounds: ContentBounds | null = null;
 		let focus: Point | null = null;
-		let active: readonly ContentBounds[] = [];
+		let cards: readonly Card[] = [];
 		let viewport: ViewportSize = { width: 0, height: 0 };
 		let dragging = false;
 		let last_point: Point = { x: 0, y: 0 };
@@ -301,7 +287,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 		const level: Accessor<CameraLevel> = () => level_for_scale(transform().scale);
 
 		const recompute_map_scale = () => {
-			set_map_scale(compute_map_scale(bounds, viewport, fit_margin, fit_top_inset_px));
+			set_map_scale(compute_map_scale(bounds, viewport, fit_margin));
 		};
 
 		const cancel_animation = () => {
@@ -384,19 +370,19 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 			zoom_to(CAMERA_LEVELS[next_index], anchor);
 		};
 
-		const fit = (top_inset_px = fit_top_inset_px) => {
+		const fit = () => {
 			user_moved = true;
 			if (!bounds || bounds.w <= 0 || bounds.h <= 0) {
-				animate_to({ x: 0, y: top_inset_px / 2, scale: level_scale("map") });
+				animate_to({ x: 0, y: 0, scale: level_scale("map") });
 				return;
 			}
 			const usable_w = Math.max(1, viewport.width - fit_margin * 2);
-			const usable_h = Math.max(1, viewport.height - fit_margin * 2 - top_inset_px);
+			const usable_h = Math.max(1, viewport.height - fit_margin * 2);
 			const all = Math.min(usable_w / bounds.w, usable_h / bounds.h);
 			const scale = viewport.width > 0 ? Math.min(all, LEVEL_SCALE.node) : level_scale("map");
 			animate_to({
 				x: viewport.width / 2 - (bounds.x + bounds.w / 2) * scale,
-				y: top_inset_px + (viewport.height - top_inset_px) / 2 - (bounds.y + bounds.h / 2) * scale,
+				y: viewport.height / 2 - (bounds.y + bounds.h / 2) * scale,
 				scale,
 			});
 		};
@@ -404,7 +390,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 		const open = () => {
 			user_moved = false;
 			if (!bounds || bounds.w <= 0 || bounds.h <= 0 || viewport.width <= 0 || viewport.height <= 0) return;
-			animate_to(opening_transform(bounds, active, viewport, fit_margin, fit_top_inset_px));
+			animate_to(opening_transform(bounds, cards, viewport, fit_margin));
 		};
 
 		// Fluid zoom (see the module doc comment): wheel/pinch never snaps to a
@@ -498,7 +484,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 			settle_in_place();
 			apply_clamped({
 				x: viewport.width / 2 - (bounds.x + bounds.w / 2) * scale,
-				y: fit_top_inset_px + (viewport.height - fit_top_inset_px) / 2 - (bounds.y + bounds.h / 2) * scale,
+				y: viewport.height / 2 - (bounds.y + bounds.h / 2) * scale,
 				scale,
 			});
 			return true;
@@ -511,7 +497,7 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 			if (user_moved || !b || b.w <= 0 || b.h <= 0) return false;
 			if (viewport.width <= 0 || viewport.height <= 0) return false;
 			settle_in_place();
-			apply_clamped(opening_transform(b, active, viewport, fit_margin, fit_top_inset_px));
+			apply_clamped(opening_transform(b, cards, viewport, fit_margin));
 			return true;
 		};
 		const set_content_bounds = (next_bounds: ContentBounds | null) => {
@@ -598,8 +584,8 @@ export function create_camera(opts: CameraOptions = {}): Camera {
 			},
 			fit,
 			open,
-			set_active: (cards: readonly ContentBounds[]) => {
-				active = cards;
+			set_cards: (next: readonly Card[]) => {
+				cards = next;
 			},
 			set_focus,
 			set_content_bounds,

@@ -1,16 +1,12 @@
 import dagre, { type GraphLabel, type NodeLabel } from "@dagrejs/dagre";
 import type { Task, TaskLink } from "@devpad/schema";
-import {
-	type CameraLevel,
-	type ContentBounds,
-	FRAME_MARGIN,
-	FRAME_TOP_INSET,
-	READABLE_SCALE,
-	type ViewportSize,
-} from "./camera";
+import { type CameraLevel, type ContentBounds, FRAME_MARGIN, READABLE_SCALE, type ViewportSize } from "./camera";
+import { card_height, type CardTask, edge_facts, NO_EDGE_FACTS, type Upstream } from "./card";
+import { best_window } from "./frame";
 import {
 	best_columns,
 	columns_within,
+	grid_rows,
 	type GridSpec,
 	type Offset,
 	pack_shelves,
@@ -24,23 +20,65 @@ export type NodeSize = { readonly width: number; readonly height: number };
 export const FOLD_KINDS: ReadonlySet<Task["kind"]> = new Set(["milestone", "goal"]);
 
 /**
- * The reserved AND drawn card box at every LOD: a two-line title, the kind
- * line and two rows of footer chips. A card with GitHub/upstream lines is
- * taller by `CLINE_H` per line, reserved per task (`LaidOutNode.h`), so what
+ * Every card is this wide. Its height depends on what it says (`card_height`),
+ * is reserved per task (`LaidOutNode.h`) and is the same at every LOD, so what
  * dagre and the grid reserve is always what `canvas-node.tsx` draws.
+ * `CANVAS_NODE_H` is the nominal height for sizing that isn't per task.
  */
 export const CANVAS_NODE_W = 240;
-export const CANVAS_NODE_H = 136;
-export const CLINE_H = 31;
+export const CANVAS_NODE_H = 111;
 
-const GRID: GridSpec = { card: { w: CANVAS_NODE_W, h: CANVAS_NODE_H }, gap: 16 };
-const COMPONENT_GAP = 64;
+const GRID: GridSpec = { card_width: CANVAS_NODE_W, gap: 16 };
+const COMPONENT_GAP = 40;
+const NODE_SEP = 16;
+const RANK_SEP = 48;
 const UNLINKED_LABEL_H = 28;
 /** Assumed viewport before the real one is measured (SSR, unit tests). */
 const DEFAULT_VIEWPORT: ViewportSize = { width: 1200, height: 800 };
 
 export function node_size_for(_kind: Task["kind"]): NodeSize {
 	return { width: CANVAS_NODE_W, height: CANVAS_NODE_H };
+}
+
+/** Half-extent of the widest card at each rank centre along the rank axis. */
+function rank_bands(nodes: readonly LaidOutNode[], rankdir: LayoutOrientation): ReadonlyMap<number, number> {
+	return nodes.reduce((bands, node) => {
+		const centre = rankdir === "LR" ? node.x : node.y;
+		const half = (rankdir === "LR" ? CANVAS_NODE_W : (node.h ?? CANVAS_NODE_H)) / 2;
+		return bands.set(centre, Math.max(half, bands.get(centre) ?? 0));
+	}, new Map<number, number>());
+}
+
+/**
+ * Dagre's waypoints keep clear of cards only at their own rank, and a curve
+ * between two of them would bend across the neighbouring cards. So an edge
+ * runs flat past every rank's cards and turns only in the gaps between ranks.
+ */
+function route_through_gaps(
+	points: readonly Point[],
+	src: LaidOutNode,
+	dst: LaidOutNode,
+	bands: ReadonlyMap<number, number>,
+	rankdir: LayoutOrientation,
+): Point[] {
+	const lr = rankdir === "LR";
+	const main = (p: Point) => (lr ? p.x : p.y);
+	const cross = (p: Point) => (lr ? p.y : p.x);
+	const at = (along: number, across: number): Point => (lr ? { x: along, y: across } : { x: across, y: along });
+	const direction = Math.sign(main(dst) - main(src)) || 1;
+	const half = (node: LaidOutNode) => (bands.get(main(node)) ?? 0) * direction;
+	const start = at(main(src) + half(src), cross(src));
+	const end = at(main(dst) - half(dst), cross(dst));
+	const between = [...bands]
+		.filter(([centre]) => (centre - main(src)) * direction > 0 && (main(dst) - centre) * direction > 0)
+		.toSorted(([a], [b]) => (a - b) * direction)
+		.flatMap(([centre, extent]) => {
+			const nearest = points.reduce((best, p) =>
+				Math.abs(main(p) - centre) < Math.abs(main(best) - centre) ? p : best,
+			);
+			return [at(centre - extent * direction, cross(nearest)), at(centre + extent * direction, cross(nearest))];
+		});
+	return [start, ...between, end];
 }
 
 /**
@@ -87,9 +125,11 @@ export type GraphLayout = {
 export type LayoutOptions = {
 	/** The session's card order for the free grid (see `stable_order`); defaults to the sorted order. */
 	readonly order?: readonly string[];
-	/** Extra card height per task id (GitHub/upstream lines). */
-	readonly extra_height?: ReadonlyMap<string, number>;
+	/** Open cross-repo blockers per task id; each card that has any says so. */
+	readonly upstream?: Upstream;
 };
+
+type Heights = ReadonlyMap<string, number>;
 
 type EdgeLabel = {
 	kind: EdgeKind;
@@ -107,8 +147,7 @@ export const EMPTY_LAYOUT: GraphLayout = { nodes: [], edges: [], bounds: EMPTY_B
 /** Above this many tasks, running dagre TWICE just to compare orientations isn't worth it — `LR` it is. */
 const ORIENTATION_COMPARE_TASK_CAP = 500;
 
-const height_of = (id: string, extra: ReadonlyMap<string, number> | undefined): number =>
-	CANVAS_NODE_H + (extra?.get(id) ?? 0);
+const height_of = (id: string, heights: Heights): number => heights.get(id) ?? CANVAS_NODE_H;
 
 type Piece = { readonly nodes: LaidOutNode[]; readonly edges: LaidOutEdge[] };
 
@@ -117,7 +156,7 @@ function run_dagre(
 	tasks: readonly Task[],
 	links: readonly TaskLink[],
 	rankdir: LayoutOrientation,
-	extra: ReadonlyMap<string, number> | undefined,
+	heights: Heights,
 ): Piece {
 	// `multigraph: true` — a hierarchy edge and a task_link edge can share the
 	// same (parent, child) pair. `acyclicer: "greedy"` keeps dagre robust if a
@@ -125,13 +164,13 @@ function run_dagre(
 	const g = new dagre.graphlib.Graph<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
 	g.setGraph({
 		rankdir,
-		nodesep: Math.round(CANVAS_NODE_W * 0.3),
-		ranksep: Math.round(CANVAS_NODE_W * 0.4),
+		nodesep: NODE_SEP,
+		ranksep: RANK_SEP,
 		acyclicer: "greedy",
 	});
 
 	const id_set = new Set(tasks.map((task) => task.id));
-	for (const task of tasks) g.setNode(task.id, { width: CANVAS_NODE_W, height: height_of(task.id, extra) });
+	for (const task of tasks) g.setNode(task.id, { width: CANVAS_NODE_W, height: height_of(task.id, heights) });
 
 	// Hierarchy edges first, so dagre's rank assignment follows the task tree.
 	for (const task of tasks) {
@@ -152,11 +191,17 @@ function run_dagre(
 
 	const nodes: LaidOutNode[] = tasks.map((task) => {
 		const pos = g.node(task.id);
-		return { task, x: pos.x ?? 0, y: pos.y ?? 0, h: height_of(task.id, extra) };
+		return { task, x: pos.x ?? 0, y: pos.y ?? 0, h: height_of(task.id, heights) };
 	});
+	const bands = rank_bands(nodes, rankdir);
+	const by_id = new Map(nodes.map((node) => [node.task.id, node]));
 	const edges: LaidOutEdge[] = g.edges().map((e) => {
 		const label = g.edge(e);
-		return { id: label.id, kind: label.kind, points: label.points ?? [], src_id: label.src_id, dst_id: label.dst_id };
+		const waypoints = label.points ?? [];
+		const src = by_id.get(label.src_id);
+		const dst = by_id.get(label.dst_id);
+		const points = src && dst ? route_through_gaps(waypoints, src, dst, bands, rankdir) : waypoints;
+		return { id: label.id, kind: label.kind, points, src_id: label.src_id, dst_id: label.dst_id };
 	});
 	return { nodes, edges };
 }
@@ -184,31 +229,53 @@ const translate = (piece: Piece, by: Offset): Piece => ({
 });
 
 /** Row-major cards in `columns` columns; each row is as tall as its tallest card. */
-function grid_nodes(
-	tasks: readonly Task[],
-	grid: FreeGrid,
-	extra: ReadonlyMap<string, number> | undefined,
-): LaidOutNode[] {
-	const rows = Array.from({ length: Math.ceil(tasks.length / grid.columns) }, (_, row) =>
-		tasks.slice(row * grid.columns, (row + 1) * grid.columns),
-	);
+function grid_nodes(tasks: readonly Task[], grid: FreeGrid, heights: Heights): LaidOutNode[] {
 	let top = grid.y;
-	return rows.flatMap((row) => {
+	return grid_rows(tasks, grid.columns).flatMap((row) => {
 		const row_top = top;
-		top += Math.max(...row.map((task) => height_of(task.id, extra))) + GRID.gap;
+		top += Math.max(...row.map((task) => height_of(task.id, heights))) + GRID.gap;
 		return row.map((task, column) => ({
 			task,
 			x: grid.x + column * (CANVAS_NODE_W + GRID.gap) + CANVAS_NODE_W / 2,
-			y: row_top + height_of(task.id, extra) / 2,
-			h: height_of(task.id, extra),
+			y: row_top + height_of(task.id, heights) / 2,
+			h: height_of(task.id, heights),
 		}));
 	});
 }
 
+const usable_area = (viewport: ViewportSize) => ({
+	w: Math.max(1, viewport.width - FRAME_MARGIN * 2),
+	h: Math.max(1, viewport.height - FRAME_MARGIN * 2),
+});
+
+type Score = { readonly shown: number; readonly scale: number };
+
+/** How many cards the opening view of `layout` would show, then how large. */
+function frame_score(layout: GraphLayout, viewport: ViewportSize): Score {
+	const usable = usable_area(viewport);
+	const { bounds } = layout;
+	const fit = Math.min(usable.w / bounds.w, usable.h / bounds.h);
+	if (fit >= READABLE_SCALE) return { shown: layout.nodes.length, scale: Math.min(1, fit) };
+	const cards = layout.nodes.map((node) => {
+		const h = node.h ?? CANVAS_NODE_H;
+		return { x: node.x - CANVAS_NODE_W / 2, y: node.y - h / 2, w: CANVAS_NODE_W, h };
+	});
+	const window = { w: usable.w / READABLE_SCALE, h: usable.h / READABLE_SCALE };
+	return { shown: best_window(cards, window).length, scale: fit };
+}
+
+/** The layout that opens showing the most; ties keep the earlier candidate. */
+function best_layout(candidates: readonly GraphLayout[], viewport: ViewportSize): GraphLayout {
+	if (candidates.length === 1) return candidates[0];
+	return candidates
+		.map((layout) => ({ layout, ...frame_score(layout, viewport) }))
+		.reduce((top, next) => ((next.shown - top.shown || next.scale - top.scale) > 0 ? next : top)).layout;
+}
+
 /**
  * Connected components are dagre-laid-out on their own and shelf-packed;
- * everything unconnected goes in a card grid under them, its column count
- * fitted to the viewport.
+ * everything unconnected goes in a card grid under them, or beside them when
+ * that opens on more.
  */
 function assemble(
 	components: readonly (readonly Task[])[],
@@ -216,13 +283,10 @@ function assemble(
 	links: readonly TaskLink[],
 	rankdir: LayoutOrientation,
 	viewport: ViewportSize,
-	extra: ReadonlyMap<string, number> | undefined,
+	heights: Heights,
 ): GraphLayout {
-	const usable = {
-		w: viewport.width - FRAME_MARGIN * 2,
-		h: viewport.height - FRAME_MARGIN * 2 - FRAME_TOP_INSET,
-	};
-	const pieces = components.map((tasks) => run_dagre(tasks, links, rankdir, extra));
+	const usable = usable_area(viewport);
+	const pieces = components.map((tasks) => run_dagre(tasks, links, rankdir, heights));
 	const boxes = pieces.map((piece) => bounds_for(piece.nodes));
 	const area = boxes.reduce((sum, box) => sum + (box.w + COMPONENT_GAP) * (box.h + COMPONENT_GAP), 0);
 	const shelf_width = Math.max(
@@ -239,41 +303,47 @@ function assemble(
 	);
 
 	const packed_width = Math.max(0, ...boxes.map((box, index) => shelves.offsets[index].x + box.w));
-	const columns =
-		boxes.length === 0
-			? best_columns(isolates.length, usable, READABLE_SCALE, UNLINKED_LABEL_H, GRID)
-			: Math.min(isolates.length, columns_within(Math.max(packed_width, usable.w), GRID));
-	const grid: FreeGrid | null =
-		isolates.length === 0
-			? null
-			: { x: 0, y: (boxes.length === 0 ? 0 : shelves.height + COMPONENT_GAP) + UNLINKED_LABEL_H, columns };
-
-	const nodes = [...placed.flatMap((piece) => piece.nodes), ...(grid ? grid_nodes(isolates, grid, extra) : [])];
-	return {
-		nodes,
-		edges: placed.flatMap((piece) => piece.edges),
-		bounds: content_bounds(nodes, grid),
-		rankdir,
-		components: components.map((tasks) => tasks.map((task) => task.id)),
-		isolates: new Set(isolates.map((task) => task.id)),
-		grid,
-		unlinked: grid ? { count: isolates.length, x: grid.x, y: grid.y - 8 } : null,
+	const connected = placed.flatMap((piece) => piece.nodes);
+	const with_grid = (grid: FreeGrid | null): GraphLayout => {
+		const nodes = [...connected, ...(grid ? grid_nodes(isolates, grid, heights) : [])];
+		return {
+			nodes,
+			edges: placed.flatMap((piece) => piece.edges),
+			bounds: content_bounds(nodes, grid),
+			rankdir,
+			components: components.map((tasks) => tasks.map((task) => task.id)),
+			isolates: new Set(isolates.map((task) => task.id)),
+			grid,
+			unlinked: grid ? { count: isolates.length, x: grid.x, y: grid.y - 8 } : null,
+		};
 	};
-}
 
-/** How much of `viewport` a `bounds`-sized forest would occupy at its best uniform-scale fit — only used to COMPARE `LR`/`TB`. */
-function fit_scale_for(bounds: ContentBounds, viewport: ViewportSize): number {
-	if (bounds.w <= 0 || bounds.h <= 0) return 0;
-	return Math.min(viewport.width / bounds.w, viewport.height / bounds.h);
+	if (isolates.length === 0) return with_grid(null);
+	if (boxes.length === 0) {
+		const card_heights = isolates.map((task) => height_of(task.id, heights));
+		const columns = best_columns(card_heights, usable, READABLE_SCALE, UNLINKED_LABEL_H, GRID);
+		return with_grid({ x: 0, y: UNLINKED_LABEL_H, columns });
+	}
+
+	const column_counts = (width: number): number[] =>
+		Array.from({ length: Math.min(isolates.length, columns_within(width, GRID)) }, (_, i) => i + 1).toReversed();
+	const below = column_counts(Math.max(packed_width, usable.w / READABLE_SCALE)).map((columns) =>
+		with_grid({ x: 0, y: shelves.height + COMPONENT_GAP + UNLINKED_LABEL_H, columns }),
+	);
+	const beside = column_counts(usable.w / READABLE_SCALE).map((columns) =>
+		with_grid({ x: packed_width + COMPONENT_GAP, y: UNLINKED_LABEL_H, columns }),
+	);
+	return best_layout([...below, ...beside], viewport);
 }
 
 /**
  * Layered (dagre) layout — NEVER force-directed — plus packing for whatever
  * has no relation at all.
  *
- * `viewport`, when given, sizes the grid and picks `rankdir` by comparing each
- * candidate's fit (ties -> `LR`). Omitted, degenerate, above
- * `ORIENTATION_COMPARE_TASK_CAP` tasks or with nothing connected yields `LR`.
+ * `viewport`, when given, sizes and places the grid and picks `rankdir` by
+ * which opens on more cards, then larger (ties -> `LR`). Omitted, degenerate,
+ * above `ORIENTATION_COMPARE_TASK_CAP` tasks or with nothing connected yields
+ * `LR`.
  */
 export function layout_graph(
 	tasks: readonly Task[],
@@ -288,13 +358,25 @@ export function layout_graph(
 	const by_id = new Map(parts.isolates.map((task) => [task.id, task]));
 	const isolates = stable_order(options.order ?? [], parts.isolates).flatMap((id) => by_id.get(id) ?? []);
 	const measured = viewport && viewport.width > 0 && viewport.height > 0 ? viewport : undefined;
+	const upstream = options.upstream ?? {};
+	const facts = edge_facts(tasks, links, upstream);
+	const free = new Set(parts.isolates.map((task) => task.id));
+	const heights: Heights = new Map(
+		tasks.map((task: CardTask) => [
+			task.id,
+			card_height(task, {
+				unlinked: free.has(task.id),
+				facts: facts.get(task.id) ?? NO_EDGE_FACTS,
+				waits_upstream: (upstream[task.id]?.length ?? 0) > 0,
+			}),
+		]),
+	);
 	const build = (rankdir: LayoutOrientation) =>
-		assemble(parts.components, isolates, links, rankdir, measured ?? DEFAULT_VIEWPORT, options.extra_height);
+		assemble(parts.components, isolates, links, rankdir, measured ?? DEFAULT_VIEWPORT, heights);
 
 	const lr = build("LR");
 	if (!measured || tasks.length > ORIENTATION_COMPARE_TASK_CAP || parts.components.length === 0) return lr;
-	const tb = build("TB");
-	return fit_scale_for(tb.bounds, measured) > fit_scale_for(lr.bounds, measured) ? tb : lr;
+	return best_layout([lr, build("TB")], measured);
 }
 
 export type ViewPin = { readonly x: number; readonly y: number };
@@ -482,9 +564,11 @@ export function direct_route(src: Point, dst: Point): Point[] {
 	];
 }
 
+const same_point = (a: Point, b: Point): boolean => a.x === b.x && a.y === b.y;
+
 /**
  * Re-anchors the first/last point to where the line crosses the RENDERED shape,
- * leaving interior dagre bend points untouched.
+ * leaving interior bend points untouched.
  */
 export function clip_edge_endpoints(
 	points: readonly Point[],
@@ -494,8 +578,10 @@ export function clip_edge_endpoints(
 	const first = points.at(0);
 	const last = points.at(-1);
 	if (!first || !last) return [];
-	const toward_first = points.at(1) ?? dst;
-	const toward_last = points.length > 1 ? (points.at(-2) ?? src) : src;
+	// A routed end already sits beside its card, level with the flat run: keep
+	// that direction. A direct route ends at the centre and aims at the next point.
+	const toward_first = !same_point(first, src) ? first : (points.at(1) ?? dst);
+	const toward_last = !same_point(last, dst) ? last : points.length > 1 ? (points.at(-2) ?? src) : src;
 	const clipped_first = clip_to_shape({ x: src.x, y: src.y }, src.shape, toward_first);
 	const clipped_last = clip_to_shape({ x: dst.x, y: dst.y }, dst.shape, toward_last);
 	return [clipped_first, ...points.slice(1, -1), clipped_last];
