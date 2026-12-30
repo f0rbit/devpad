@@ -218,9 +218,8 @@ test.describe("canvas home — P3 verification", () => {
 
 		const agent_node = nodeFor(page, E2E_CANVAS_P3_AGENT_CHILD);
 		await expect(agent_node).toHaveAttribute("data-programmatic", "true");
-		// The HUD "Node" level click moves the camera off `map`, which is what
-		// triggers the one-time placement cue.
-		await clickLevel(page, "Node");
+		// The page opens past `map`, which is what triggers the one-time
+		// placement cue, so it is already flashing on arrival.
 		await expect(agent_node).toHaveClass(/canvas-node-cue/, { timeout: 5000 });
 	});
 
@@ -241,7 +240,10 @@ test.describe("canvas home — P3 verification", () => {
 		await expect(page.getByTestId("canvas-crumb-current")).not.toHaveText("Canvas P3 child");
 	});
 
-	test("projection chips only load at node/detail LOD, never at map/neighborhood", async ({ page, context }) => {
+	test("projections load once for the readable opening view and are not re-fetched by zooming", async ({
+		page,
+		context,
+	}) => {
 		await inject_test_user(context);
 
 		let docs_requests = 0;
@@ -250,22 +252,17 @@ test.describe("canvas home — P3 verification", () => {
 			await route.continue();
 		});
 
-		// A tiny fixture's initial fit legitimately lands on node LOD (and loads
-		// projections at once); the 500-node fixture fits at map, so "never at
-		// map/neighborhood" is observable from a cold load.
+		// Every project now opens at node LOD, so the load happens on arrival.
 		await openCanvas(page, E2E_CANVAS_PROJECT_ID);
-		await clickLevel(page, "Map");
-		expect(docs_requests).toBe(0);
-
-		await clickLevel(page, "Neighborhood");
-		expect(docs_requests).toBe(0);
-
-		await clickLevel(page, "Node");
 		await expect.poll(() => docs_requests, { timeout: 5000 }).toBeGreaterThan(0);
+		await page.waitForLoadState("networkidle");
 		const after_first_load = docs_requests;
 
-		// Staying at node/detail LOD never re-fetches — one batched load per
-		// project-graph revalidate, not per visible-set change.
+		// One batched load per project-graph revalidate, not per visible-set
+		// or level change.
+		await clickLevel(page, "Map");
+		await clickLevel(page, "Neighborhood");
+		await clickLevel(page, "Node");
 		await clickLevel(page, "Detail");
 		expect(docs_requests).toBe(after_first_load);
 	});

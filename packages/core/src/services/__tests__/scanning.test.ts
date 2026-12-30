@@ -6,6 +6,7 @@ import {
 	codebase_tasks,
 	github_installation,
 	project,
+	signoff,
 	task,
 	task_issue,
 	todo_updates,
@@ -286,6 +287,29 @@ describe("scanning", () => {
 			const by_id = new Map(rows.map((row) => [row.id, row]));
 			expect(by_id.get(human_id)?.progress).toBe("UNSTARTED");
 			expect(by_id.get(mirror_id)?.progress).toBe("UNSTARTED");
+		});
+
+		test("never completes a task with a pending signoff", async () => {
+			const db = create_test_db();
+			const owner_id = await seed_user_row(db);
+			const project_id = await seed_project_row(db, owner_id);
+			const update_id = await seed_accept_payload(db, owner_id, project_id);
+			const task_id = await seed_scan_task(db, owner_id, project_id);
+			await db.insert(signoff).values({ subject_kind: "stage", subject_id: "s", checkpoint: "plan", task_id });
+
+			const result = await processScanResults(
+				db,
+				project_id,
+				owner_id,
+				update_id,
+				{ COMPLETE: ["scan_complete"] },
+				{},
+				true,
+			);
+			expect(result.ok).toBe(true);
+
+			const row = await db.select().from(task).where(eq(task.id, task_id));
+			expect(row[0].progress).toBe("UNSTARTED");
 		});
 	});
 });

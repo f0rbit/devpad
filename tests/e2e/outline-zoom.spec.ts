@@ -61,7 +61,7 @@ test.describe("zoom + breadcrumbs", () => {
 
 	test("clicking a parent row's ring zooms in and updates the URL + crumbs", async ({ page, context }) => {
 		await inject_test_user(context);
-		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list`);
+		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list&group=parent`);
 
 		await clickWithRetry(page.locator(`[data-task-id="${E2E_TASK_PHASE}"] .outline-bullet`), () =>
 			expect(page).toHaveURL(new RegExp(`node=${E2E_TASK_PHASE}`), { timeout: 3000 }),
@@ -82,7 +82,7 @@ test.describe("zoom + breadcrumbs", () => {
 
 	test("browser Back/Forward stays in sync with the zoomed view", async ({ page, context }) => {
 		await inject_test_user(context);
-		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list`);
+		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list&group=parent`);
 
 		await clickWithRetry(page.locator(`[data-task-id="${E2E_TASK_PHASE}"] .outline-bullet`), () =>
 			expect(page).toHaveURL(new RegExp(`node=${E2E_TASK_PHASE}`), { timeout: 3000 }),
@@ -102,7 +102,7 @@ test.describe("zoom + breadcrumbs", () => {
 test.describe("connections rail", () => {
 	test("selecting the blocked child lists the leaf under 'blocked by'", async ({ page, context }) => {
 		await inject_test_user(context);
-		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list`);
+		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list&group=parent`);
 
 		const rail = page.getByTestId("outline-rail");
 		await clickWithRetry(page.locator(`[data-task-id="${E2E_TASK_CHILD_2}"]`), () =>
@@ -114,7 +114,7 @@ test.describe("connections rail", () => {
 
 	test("clicking a rail item travels in-place — zooms the outline, never navigates away", async ({ page, context }) => {
 		await inject_test_user(context);
-		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list`);
+		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list&group=parent`);
 
 		const rail = page.getByTestId("outline-rail");
 		await clickWithRetry(page.locator(`[data-task-id="${E2E_TASK_CHILD_2}"]`), () =>

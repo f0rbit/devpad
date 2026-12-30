@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import { CAMERA_LEVELS, LEVEL_SCALE, type CameraLevel } from "../../apps/main/src/components/solid/canvas/camera";
+import { E2E_CANVAS_HOMELAB_PROJECT_ID, E2E_CANVAS_HOMELAB_TITLES } from "./fixtures/canvas-homelab";
 import { E2E_CANVAS_PROJECT_ID } from "./fixtures/canvas-ids";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "./fixtures/canvas-staging";
 import { E2E_OUTLINE_PROJECT_ID, E2E_SESSION_ID } from "./fixtures/outline-ids";
@@ -125,6 +126,63 @@ test.describe("canvas home — P2.5 verification", () => {
 	// every nested describe/test below.
 	test.describe.configure({ mode: "serial" });
 
+	test.describe("opening view", () => {
+		test("15 unlinked tasks open as a grid with every title whole", async ({ page, context }) => {
+			await inject_test_user(context);
+			await page.setViewportSize({ width: 1440, height: 1100 });
+			const viewport = await openCanvas(page, E2E_CANVAS_HOMELAB_PROJECT_ID);
+			await waitSettled(page);
+
+			await expect(page.getByTestId("canvas-unlinked")).toHaveText("15 unlinked");
+			await expect(page.getByTestId("canvas-view-count")).toHaveCount(0);
+			await expect(page.locator('[data-canvas-node][data-lod="node"]:visible')).toHaveCount(
+				E2E_CANVAS_HOMELAB_TITLES.length,
+			);
+			expect(await readWorldScale(page)).toBeGreaterThanOrEqual(0.86);
+
+			const truncated = await page
+				.locator(".canvas-node-title")
+				.evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent));
+			expect(truncated).toEqual([]);
+
+			const box = await viewport.boundingBox();
+			if (!box) throw new Error("canvas viewport has no bounding box");
+			const cards = await page.locator("[data-canvas-node]").evaluateAll((els) =>
+				els.map((el) => {
+					const rect = el.getBoundingClientRect();
+					return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
+				}),
+			);
+			expect(new Set(cards.map((c) => Math.round(c.x))).size).toBeGreaterThanOrEqual(4);
+			for (const card of cards) {
+				expect(card.x).toBeGreaterThanOrEqual(box.x);
+				expect(card.y).toBeGreaterThanOrEqual(box.y);
+				expect(card.right).toBeLessThanOrEqual(box.x + box.width);
+				expect(card.bottom).toBeLessThanOrEqual(box.y + box.height);
+			}
+		});
+
+		test("a large project opens readable, counts what is off screen, and fit all shows the map", async ({
+			page,
+			context,
+		}) => {
+			await inject_test_user(context);
+			await openCanvas(page, E2E_CANVAS_PROJECT_ID);
+			await waitSettled(page);
+
+			expect(await readWorldScale(page)).toBeGreaterThanOrEqual(0.86);
+			await expect(page.getByTestId("canvas-view-count")).toHaveText(/^\d+ in view · \d+ off screen$/);
+
+			await page.getByTestId("canvas-fit").click();
+			await expect(anyNodeAtLevel(page, "map")).toBeVisible({ timeout: 5000 });
+			await expect(page.getByTestId("canvas-view-count")).toHaveCount(0);
+
+			await expect(page.getByTestId("canvas-fit")).toHaveText("active work");
+			await page.getByTestId("canvas-fit").click();
+			await expect(anyNodeAtLevel(page, "node")).toBeVisible({ timeout: 5000 });
+		});
+	});
+
 	test.describe("zoom levels", () => {
 		test("all 4 levels are reachable via the HUD control and swap data-lod", async ({ page, context }) => {
 			await inject_test_user(context);
@@ -161,6 +219,8 @@ test.describe("canvas home — P2.5 verification", () => {
 			const box = await viewport.boundingBox();
 			if (!box) throw new Error("canvas viewport has no bounding box");
 			await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+			await expect(page.locator('[data-testid="canvas-viewport"][data-camera-settled="true"]')).toBeVisible();
+			const map_scale = await readWorldScale(page);
 
 			// `map`'s scale is relative (fit-to-forest) — read it live. `level` is
 			// derived from a BAND (bounded by the midpoint between adjacent
@@ -188,8 +248,9 @@ test.describe("canvas home — P2.5 verification", () => {
 
 				const landed_scale = await readWorldScale(page);
 				expect(landed_scale).toBeCloseTo(stepped_scale, 2);
-				for (const camera_level of CAMERA_LEVELS) {
-					expect(Math.abs(landed_scale - LEVEL_SCALE[camera_level])).toBeGreaterThan(0.01);
+				// `map` has no fixed scale: compare against this graph's own fit.
+				for (const exact of [map_scale, LEVEL_SCALE.neighborhood, LEVEL_SCALE.node, LEVEL_SCALE.detail]) {
+					expect(Math.abs(landed_scale - exact)).toBeGreaterThan(0.01);
 				}
 			}
 

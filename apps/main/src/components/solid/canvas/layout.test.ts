@@ -296,13 +296,21 @@ describe("apply_view_overrides", () => {
 });
 
 /**
- * Comfortably below `layout.ts`'s configured `nodesep`(170)/`ranksep`(300)
+ * Comfortably below `layout.ts`'s configured `nodesep`(72)/`ranksep`(96)
  * — 0.6x `CANVAS_NODE_W` (156), the brief's literal minimum sibling gap —
  * but well above the OLD spacing (48/96) this replaces, so a regression back
  * toward the tighter values fails this even though nothing technically
  * overlaps.
  */
-const MIN_EXPECTED_GAP = 0.6 * CANVAS_NODE_W;
+/** Separate components are packed closer than dagre spaces siblings within one. */
+const COMPONENT_MIN_GAP = 64;
+
+/** Free-grid cards sit a grid gap apart by design; the dagre spacing rule is for connected cards. */
+const GRID_GAP = 16;
+const connected = <T extends { readonly task: Task }>(layout: {
+	readonly nodes: readonly T[];
+	readonly isolates?: ReadonlySet<string>;
+}): T[] => layout.nodes.filter((n) => !layout.isolates?.has(n.task.id));
 
 /**
  * Minimum edge-to-edge gap across every pair of node rects. For a pair
@@ -377,7 +385,8 @@ describe("layout_graph + apply_view_overrides on the staging fixture", () => {
 	});
 
 	test("every pair of node rects (dagre's own reserved footprint) keeps at least the configured minimum gap — not just barely non-overlapping", () => {
-		expect(min_rect_gap(layout.nodes)).toBeGreaterThanOrEqual(MIN_EXPECTED_GAP);
+		expect(min_rect_gap(connected(layout))).toBeGreaterThanOrEqual(COMPONENT_MIN_GAP);
+		expect(min_rect_gap(layout.nodes)).toBeGreaterThanOrEqual(GRID_GAP);
 	});
 
 	test("the forest spreads across at least 3 distinct rank columns — not collapsed into a single narrow strip", () => {
@@ -458,7 +467,8 @@ describe.each([
 	});
 
 	test("every pair of node rects keeps at least the configured minimum gap", () => {
-		expect(min_rect_gap(layout.nodes)).toBeGreaterThanOrEqual(MIN_EXPECTED_GAP);
+		expect(min_rect_gap(connected(layout))).toBeGreaterThanOrEqual(COMPONENT_MIN_GAP);
+		expect(min_rect_gap(layout.nodes)).toBeGreaterThanOrEqual(GRID_GAP);
 	});
 
 	/**

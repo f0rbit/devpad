@@ -1,12 +1,7 @@
 ---
-// v2.4 IA consolidation (task B1.4) — tasks + goals merged into the work
-// outline; v2.5 P4.1 absorbed `work` itself into the canvas home's
-// `?view=list` mode. Redirects rather than deletes: bookmarks, external
-// links, and in-flight PRs referencing the old URL keep working. Points
-// straight at the final destination rather than chaining through the old
-// `/work` redirect.
-const project_id = Astro.params.project_id!;
-const search = Astro.url.search;
-const suffix = search ? `${search}&view=list` : "?view=list";
-return Astro.redirect(`/project/${project_id}${suffix}`, 301);
+// Kept as a redirect for bookmarks and external links: goals live under
+// milestones, which the grouped list shows in its milestone lens.
+import { milestones_href } from "@/utils/project-view";
+
+return Astro.redirect(milestones_href(Astro.params.project_id!, Astro.url.search), 301);
 ---

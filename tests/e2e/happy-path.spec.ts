@@ -4,8 +4,8 @@ import { E2E_SESSION_ID } from "./fixtures/outline-ids";
 /**
  * The core devpad loop against today's UI: create a project (the save error
  * Banner first), add tasks, add a milestone and a goal (creating either lands
- * on the outline at `?view=list`, where `/goals` redirects; milestones and
- * goals show in its milestone lens, `m`), then read it back in the history.
+ * on the grouped view with the milestone lens open, where `/goals` redirects),
+ * then read it back in the history.
  */
 
 const inject_test_user = async (context: BrowserContext) => {
@@ -31,21 +31,6 @@ const click_until = async (target: ReturnType<Page["locator"]>, check: () => Pro
 	await check();
 };
 
-/** Opens the outline's milestone lens (`m`) — the outline container must hold focus first. */
-const open_milestone_lens = async (page: Page) => {
-	const lens = page.getByTestId("lens-overlay");
-	await page.getByTestId("outline").focus();
-	await page.keyboard.press("m");
-	const open = await lens.waitFor({ state: "visible", timeout: 3_000 }).then(
-		() => true,
-		() => false,
-	);
-	if (open) return;
-	await page.getByTestId("outline").focus();
-	await page.keyboard.press("m");
-	await expect(lens).toBeVisible({ timeout: 5_000 });
-};
-
 /** Forms are `client:load` islands or inline scripts: fill only once the page has settled, or hydration resets the fields. */
 const open_form = async (page: Page, url: string) => {
 	await page.goto(url);
@@ -69,7 +54,8 @@ test.describe("happy path", () => {
 
 		const project_id = `test-project-${String(Date.now())}`;
 		const project_name = `Test Project ${project_id.slice(-6)}`;
-		const list_url = new RegExp(`/project/${project_id}\\?view=list$`);
+		// `lens` is consumed on load, so it may or may not still be in the URL.
+		const grouped_url = new RegExp(`/project/${project_id}\\?view=list&group=parent(&lens=milestones)?$`);
 
 		// 1. Create the project; saving without an id shows the error Banner.
 		await open_form(page, "/project/create");
@@ -91,19 +77,23 @@ test.describe("happy path", () => {
 		await create_task(page, "Test Task 1", project_name);
 		await create_task(page, "Test Task 2", project_name);
 
-		// 3. A milestone; creating it lands on the outline, which lists the tasks.
+		// 3. The flat list has both tasks.
+		await page.goto(`/project/${project_id}?view=list`);
+		await expect(page.locator(".task-list")).toContainText("Test Task 1", { timeout: 10_000 });
+		await expect(page.locator(".task-list")).toContainText("Test Task 2");
+
+		// Creating a milestone lands on the grouped view with its lens open.
 		await open_form(page, `/project/${project_id}/milestone/new`);
 		await page.fill("#name", "Test Milestone");
 		await page.fill("#description", "A test milestone for the project");
 		await page.fill("#target-version", "v1.0.0");
-		await click_until(page.locator("#submit-milestone"), () => page.waitForURL(list_url, { timeout: 5_000 }));
-		await page.waitForLoadState("networkidle");
+		await click_until(page.locator("#submit-milestone"), () => page.waitForURL(grouped_url, { timeout: 5_000 }));
 
+		await expect(page.getByTestId("lens-overlay")).toBeVisible({ timeout: 10_000 });
 		const rows = page.getByTestId("outline").locator(".outline-row[data-task-id]");
-		await expect(rows.filter({ hasText: "Test Task 1" })).toBeVisible({ timeout: 10_000 });
+		await expect(rows.filter({ hasText: "Test Task 1" })).toBeVisible();
 		await expect(rows.filter({ hasText: "Test Task 2" })).toBeVisible();
 
-		await open_milestone_lens(page);
 		const milestone_card = page.getByTestId("lens-milestone-card").filter({ hasText: "Test Milestone" });
 		await expect(milestone_card).toBeVisible();
 		const milestone_id = await milestone_card.getAttribute("data-task-id");
@@ -113,10 +103,9 @@ test.describe("happy path", () => {
 		await open_form(page, `/project/${project_id}/milestone/${milestone_id ?? ""}/goal/new`);
 		await page.fill("#name", "Test Goal 1");
 		await page.fill("#description", "First goal for the milestone");
-		await click_until(page.locator("#submit-goal"), () => page.waitForURL(list_url, { timeout: 5_000 }));
-		await page.waitForLoadState("networkidle");
+		await click_until(page.locator("#submit-goal"), () => page.waitForURL(grouped_url, { timeout: 5_000 }));
 
-		await open_milestone_lens(page);
+		await expect(page.getByTestId("lens-overlay")).toBeVisible({ timeout: 10_000 });
 		const card = page.locator(`[data-testid="lens-milestone-card"][data-task-id="${milestone_id ?? ""}"]`);
 		await card.locator(".lens-milestone-expand").click();
 		await expect(card.locator(".lens-milestone-child", { hasText: "Test Goal 1" })).toBeVisible();

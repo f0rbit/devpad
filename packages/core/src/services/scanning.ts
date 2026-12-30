@@ -17,6 +17,7 @@ import { parseContextToArray } from "../utils/context-parser.js";
 import type { ServiceError } from "./errors.js";
 import { add_link, set_parent } from "./graph/graph.js";
 import { rank_between } from "./graph/rank.js";
+import { no_pending_signoff } from "./graph/signoff-guard.js";
 import { getProjectConfig } from "./projects.js";
 import { type DiffResult, generateDiff, type ParsedTask, scanGitHubRepo } from "./scanner/index.js";
 
@@ -336,8 +337,8 @@ async function processScanItem(
  * invariant that MUST hold even on this legacy path is the engine's own
  * human-only + mirror rule: a scan can never flip a `kind:"human"` /
  * `kind:"approval"` task, or complete a task whose completion is owned by
- * an ACTIVE GitHub mirror (completion requires the `github` actor). The
- * guard is one WHERE clause instead of an engine reroute because the
+ * an ACTIVE GitHub mirror (completion requires the `github` actor), nor
+ * one with a pending signoff. The guard is one WHERE clause instead of an engine reroute because the
  * engine's cascade/event semantics are a behavior change beyond this
  * hardening scope — and `codebase_task_id` rows are scanner-created
  * `kind:"task"` rows, so the filtered-out cases are exactly the anomalies
@@ -347,6 +348,7 @@ const scan_completable = and(
 	// inarray-small: HUMAN_ONLY_KINDS is a fixed 2-entry enum
 	notInArray(task.kind, [...HUMAN_ONLY_KINDS]),
 	sql`NOT EXISTS (SELECT 1 FROM ${task_issue} WHERE ${task_issue.task_id} = ${task.id} AND ${task_issue.detached_at} IS NULL)`,
+	no_pending_signoff(),
 );
 
 export async function processScanResults(

@@ -1,6 +1,13 @@
 import { AiProvenance, due_state_of, StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
-import { clip_summary, type Project, type Task, type TaskWithDetails, type UpsertTag } from "@devpad/schema";
+import {
+	clip_summary,
+	type Project,
+	type Task,
+	type TaskWithDetails,
+	type UpsertTag,
+	type UpstreamBlocker,
+} from "@devpad/schema";
 import { Tooltip } from "@f0rbit/ui";
 import Circle from "lucide-solid/icons/circle";
 import CircleCheck from "lucide-solid/icons/circle-check";
@@ -11,9 +18,12 @@ import SquareCheck from "lucide-solid/icons/square-check";
 import SquareDot from "lucide-solid/icons/square-dot";
 import Target from "lucide-solid/icons/target";
 import { createSignal, For, onMount, Show } from "solid-js";
+import { IssueChip, UpstreamChip } from "@/components/solid/issue-chip";
 import { TagBadge } from "@/components/solid/tag-editor";
 import { log } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
+import { short_ref } from "@/utils/github-issue";
+import { awaits_signoff, decision_href, is_signoff_required } from "@/utils/sign-off";
 import {
 	advanceTaskProgress,
 	formatDueDate,
@@ -31,6 +41,8 @@ type Props = {
 	class?: string;
 	update?: (id: string, updates: Partial<Task>) => void;
 	draw_project?: boolean;
+	/** Set on a project's own list: the project implies the repo, so issue refs shorten to `#n`. */
+	in_project?: { slug: string; repo_owner: string | null; upstream: UpstreamBlocker[] };
 };
 
 const GoalInfo = ({ goal_id }: { goal_id: string }) => {
@@ -72,12 +84,29 @@ export const TaskCard = (props: Props) => {
 		})
 		.filter(Boolean) as UpsertTag[];
 
+	const [progressError, setProgressError] = createSignal<string | null>(null);
+
+	const open_decision = () => {
+		window.location.assign(decision_href(props.in_project?.slug ?? project?.project_id ?? null, task.id));
+	};
+
 	const progress = async () => {
+		setProgressError(null);
+		if (await awaits_signoff(task, () => getBrowserClient().reviews.pending())) {
+			open_decision();
+			return;
+		}
 		await advanceTaskProgress(
 			task.id,
 			task.owner_id,
 			task.progress,
-			{ onSuccess: (newProgress) => props.update?.(task.id, { progress: newProgress }) },
+			{
+				onSuccess: (newProgress) => props.update?.(task.id, { progress: newProgress }),
+				onError: (error) => {
+					if (is_signoff_required(error)) open_decision();
+					else setProgressError(error.message);
+				},
+			},
 			is_completion_locked(fetched_task),
 		);
 	};
@@ -114,6 +143,11 @@ export const TaskCard = (props: Props) => {
 				</p>
 			)}
 			<div class="stack stack-sm task-card-meta">
+				<Show when={progressError()}>
+					<p class="text-xs text-error" role="alert" data-testid="task-card-error">
+						{progressError()}
+					</p>
+				</Show>
 				{tag_list.length > 0 && (
 					<span class="row row-sm">
 						<For each={tag_list}>
@@ -129,6 +163,23 @@ export const TaskCard = (props: Props) => {
 					)}
 					<PriorityFlag task={task} />
 					<DueDate date={task.end_time} />
+					{fetched_task.issue && (
+						<IssueChip
+							issue={fetched_task.issue}
+							text={
+								props.in_project
+									? `#${String(fetched_task.issue.number)}`
+									: short_ref(fetched_task.issue.repo, fetched_task.issue.number, null)
+							}
+						/>
+					)}
+					{props.in_project && props.in_project.upstream.length > 0 && (
+						<UpstreamChip
+							blockers={props.in_project.upstream}
+							now={new Date()}
+							contextOwner={props.in_project.repo_owner}
+						/>
+					)}
 					{task.goal_id && <GoalInfo goal_id={task.goal_id} />}
 					{project && props.draw_project && (
 						<a href={`/project/${encodeURIComponent(project.project_id)}/tasks`} class="task-card-project">

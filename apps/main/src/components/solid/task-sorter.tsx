@@ -6,24 +6,35 @@ import type {
 	TaskWithDetails as TaskType,
 	TaskView,
 	UpsertTag,
+	UpstreamBlocker,
 	TagWithTypedColor as UserTag,
 } from "@devpad/schema";
-import { Button, Input, Popover, SegmentedControl, Select } from "@f0rbit/ui";
+import { Button, Empty, Input, Popover, SegmentedControl, Select } from "@f0rbit/ui";
 import LayoutGrid from "lucide-solid/icons/layout-grid";
 import LayoutList from "lucide-solid/icons/layout-list";
 import SlidersHorizontal from "lucide-solid/icons/sliders-horizontal";
-import { type Accessor, createEffect, createSignal, For } from "solid-js";
+import { type Accessor, createMemo, createSignal, For, Show } from "solid-js";
 import { ProjectSelector } from "@/components/solid/project-selector";
 import { TagSelect } from "@/components/solid/tag-picker";
 import { log } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
 import { getProjectContext } from "@/utils/project-context";
+import { project_list_href } from "@/utils/project-view";
+import { type EmptyReason, list_tail, list_tasks, SORT_OPTIONS, type SortOption } from "@/utils/task-list";
 import { TaskCard } from "./task-card";
 import { TaskQuickAdd } from "./task-quick-add";
 
-const options = ["upcoming", "recent", "priority", "progress"] as const;
+export type { SortOption };
 
-export type SortOption = (typeof options)[number];
+/** A list that belongs to one project: no project filter or names, and the session's project context is ignored. */
+export type ProjectScope = {
+	id: string;
+	slug: string;
+	repo_owner: string | null;
+	upstream: Partial<Record<string, UpstreamBlocker[]>>;
+	/** Server-side user-agent check: phones lead with quick add. */
+	phone: boolean;
+};
 
 type Props = {
 	tasks: TaskType[];
@@ -36,33 +47,9 @@ type Props = {
 		project_id: string;
 		user_id: string;
 	};
+	scope?: ProjectScope;
 };
 
-// task sorting functions
-
-const last_updated = (a: TaskType, b: TaskType) => {
-	return new Date(b.task.updated_at).getTime() - new Date(a.task.updated_at).getTime();
-};
-
-const by_priority = (a: TaskType, b: TaskType) => {
-	const priority_map = { LOW: 0, MEDIUM: 1, HIGH: 2 };
-	return priority_map[b.task.priority] - priority_map[a.task.priority];
-};
-
-const by_progress = (a: TaskType, b: TaskType) => {
-	const progress_map = { UNSTARTED: 0, IN_PROGRESS: 1, COMPLETED: 2 };
-	return progress_map[b.task.progress] - progress_map[a.task.progress];
-};
-
-const by_due_date = (a: TaskType, b: TaskType) => {
-	if (a.task.end_time == null && b.task.end_time == null) return 0;
-	if (a.task.end_time == null) return 1;
-	if (b.task.end_time == null) return -1;
-	return new Date(a.task.end_time).getTime() - new Date(b.task.end_time).getTime();
-};
-
-// SolidJS component to render <Task />
-// takes list of Tasks, a default selected option, and project_map array as props
 export function TaskSorter(props: Props) {
 	return (
 		<IslandBoundary component="TaskSorter">
@@ -79,76 +66,21 @@ function TaskSorterContent({
 	user_id,
 	defaultView,
 	quick_add,
+	scope,
 }: Props) {
 	const [tasks, setTasks] = createSignal<TaskType[]>(defaultTasks);
 	const [selectedOption, setSelectedOption] = createSignal<SortOption>(defaultOption);
-	const [sortedTasks, setSortedTasks] = createSignal<TaskType[]>([]);
 	const [search, setSearch] = createSignal("");
-	const [project, setProject] = createSignal<string | null>(getProjectContext()?.id ?? null);
-	const [tag, setTag] = createSignal<string | null>(null); // id of selected tag
-	const [goal] = createSignal<string | null>(null); // id of selected goal
+	const [project, setProject] = createSignal<string | null>(scope ? null : (getProjectContext()?.id ?? null));
+	const [tag, setTag] = createSignal<string | null>(null);
 	const [view, setView] = createSignal<TaskView>(defaultView ?? "list");
+	let quick_input: HTMLInputElement | undefined;
 
-	// sort tasks based on selected option
-	createEffect(() => {
-		// filter out 'archived' and 'deleted' tasks
-		let filtered = tasks().filter((task) => {
-			return (
-				task.task.visibility !== "ARCHIVED" && task.task.visibility !== "DELETED" && task.task.visibility !== "HIDDEN"
-			);
-		});
-
-		const search_term = search();
-		if (search_term.length > 0) {
-			filtered = filtered.filter((task) => {
-				return task.task.title.toLowerCase().includes(search_term.toLowerCase());
-			});
-		}
-
-		const search_project = project();
-		if (search_project != null && search_project !== "") {
-			filtered = filtered.filter((task) => task.task.project_id === search_project);
-		}
-
-		const search_tag = tag();
-		if (search_tag != null && search_tag !== "") {
-			filtered = filtered.filter((task) => task.tags.some((tag_id) => tag_id === search_tag));
-		}
-
-		const search_goal = goal();
-		if (search_goal != null && search_goal !== "") {
-			filtered = filtered.filter((task) => task.task.goal_id === search_goal);
-		}
-
-		if (selectedOption() === "upcoming") {
-			filtered = filtered.filter((task) => task.task.progress !== "COMPLETED");
-		}
-
-		const sorted = filtered.toSorted((a, b) => {
-			if (selectedOption() === "recent") {
-				return last_updated(a, b);
-			} else if (selectedOption() === "priority") {
-				return by_priority(a, b);
-			} else if (selectedOption() === "progress") {
-				return by_progress(a, b);
-			} else if (selectedOption() === "upcoming") {
-				// at the top should be tasks that are set as "IN_PROGRESS"
-				// within those, they should be sorted by priority & then due date
-				// for those that are not in progress, they should be sorted by priority & then due date
-				// for those that have the same due date, they should be sorted by updated_at
-				const progress = by_progress(a, b);
-				if (progress !== 0) return progress;
-				const priority = by_priority(a, b);
-				if (priority !== 0) return priority;
-				const due_date = by_due_date(a, b);
-				if (due_date !== 0) return due_date;
-				return last_updated(a, b);
-			}
-
-			return a.task.id < b.task.id ? -1 : 1;
-		});
-		setSortedTasks(sorted);
-	}, [tasks]);
+	// A memo, not an effect: effects don't run on the server, which would render an empty list.
+	const listing = createMemo(() =>
+		list_tasks(tasks(), { sort: selectedOption(), search: search(), project: project(), tag: tag() }),
+	);
+	const visible = () => listing().tasks;
 
 	async function selectView(next_view: TaskView) {
 		setView(next_view);
@@ -168,17 +100,18 @@ function TaskSorterContent({
 	}
 
 	const update = (task_id: string, data: Partial<Task>) => {
-		// replace the task with the updated task
-		const new_tasks = tasks().map((t) => {
-			if (t.task.id === task_id) {
-				return { ...t, task: { ...t.task, ...data } };
-			}
-			return t;
-		});
-		setTasks(new_tasks);
+		setTasks((prev) => prev.map((t) => (t.task.id === task_id ? { ...t, task: { ...t.task, ...data } } : t)));
 	};
 
-	const show_projects = Object.keys(project_map).length > 1;
+	const clear_filters = () => {
+		setSearch("");
+		setTag(null);
+		setProject(null);
+	};
+
+	const show_projects = !scope && Object.keys(project_map).length > 1;
+	const add_target = scope ? { project_id: scope.id, user_id } : quick_add;
+	const tag_title = () => tags.find((t) => t.id === tag())?.title ?? "any tag";
 
 	/** Sort, project and tag: inline on wide screens, in a Popover on phones. `suffix` keeps ids unique. */
 	const filters = (suffix: string) => (
@@ -189,7 +122,7 @@ function TaskSorterContent({
 				value={selectedOption()}
 				onChange={(e) => setSelectedOption(e.currentTarget.value as SortOption)}
 			>
-				{options.map((option) => (
+				{SORT_OPTIONS.map((option) => (
 					<option value={option}>{option}</option>
 				))}
 			</Select>
@@ -206,6 +139,7 @@ function TaskSorterContent({
 			<TagSelect
 				id={`task-filter-tag${suffix}`}
 				tags={tags}
+				value={tag() ?? ""}
 				onSelect={(selected_tag) => setTag(selected_tag?.id ?? null)}
 			/>
 		</>
@@ -216,110 +150,166 @@ function TaskSorterContent({
 		{ value: "grid", label: <LayoutGrid size={16} aria-hidden="true" />, attrs: { "aria-label": "grid view" } },
 	];
 
+	const quick = () =>
+		add_target && (
+			<TaskQuickAdd
+				project_id={add_target.project_id}
+				user_id={add_target.user_id}
+				input_ref={(el) => (quick_input = el)}
+				onCreated={(task) => setTasks((prev) => [task, ...prev])}
+			/>
+		);
+
+	const toolbar = () => (
+		<div class="task-filters" data-testid="task-filters">
+			<Input
+				type="search"
+				class="task-filters-search"
+				aria-label="search tasks"
+				placeholder="search tasks"
+				value={search()}
+				onInput={(e) => setSearch(e.currentTarget.value)}
+			/>
+			<div class="task-filters-inline">{filters("")}</div>
+			<div class="task-filters-popover">
+				<Popover
+					label="task filters"
+					placement="bottom-end"
+					trigger={(trigger) => (
+						<Button variant="secondary" {...trigger}>
+							<SlidersHorizontal size={16} /> filters
+						</Button>
+					)}
+				>
+					<div class="stack stack-sm task-filters-panel">{filters("-mobile")}</div>
+				</Popover>
+			</div>
+			<SegmentedControl
+				label="task view"
+				size="sm"
+				value={view()}
+				items={view_items}
+				onChange={(next) => {
+					run_task(selectView(next as TaskView), { component: "task-sorter" });
+				}}
+			/>
+			{scope && (
+				<span class="task-filters-summary">
+					{selectedOption()} · {tag_title()}
+				</span>
+			)}
+		</div>
+	);
+
+	const items = () => <TaskItems tasks={visible} layout={view} props={{ project_map, tags, update, scope }} />;
+
 	return (
 		<div class="stack stack-lg">
-			{quick_add && (
-				<TaskQuickAdd
-					project_id={quick_add.project_id}
-					user_id={quick_add.user_id}
-					onCreated={(task) => setTasks((prev) => [task, ...prev])}
-				/>
-			)}
-			<div class="task-filters" data-testid="task-filters">
-				<Input
-					type="search"
-					class="task-filters-search"
-					aria-label="search tasks"
-					placeholder="search tasks"
-					value={search()}
-					onInput={(e) => setSearch(e.currentTarget.value)}
-				/>
-				<div class="task-filters-inline">{filters("")}</div>
-				<div class="task-filters-popover">
-					<Popover
-						label="task filters"
-						placement="bottom-end"
-						trigger={(trigger) => (
-							<Button variant="secondary" {...trigger}>
-								<SlidersHorizontal size={16} /> filters
-							</Button>
+			{scope?.phone && quick()}
+			{toolbar()}
+			{!scope?.phone && quick()}
+			{scope ? (
+				<div class="stack stack-sm">
+					<div class="row row-between task-group-row">
+						<span class="task-list-note task-group-caption">
+							{selectedOption()} · {scope.slug}
+						</span>
+						<a href={project_list_href(scope.slug, "parent")} class="btn btn-ghost btn-sm">
+							group by parent
+						</a>
+					</div>
+					{items()}
+					<Show when={listing().empty}>
+						{(reason) => (
+							<EmptyList
+								reason={reason()}
+								add={() => {
+									quick_input?.focus();
+								}}
+								clear={clear_filters}
+								recent={() => setSelectedOption("recent")}
+							/>
 						)}
-					>
-						<div class="stack stack-sm task-filters-panel">{filters("-mobile")}</div>
-					</Popover>
+					</Show>
+					<Show when={visible().length > 0}>
+						<p class="task-list-note" data-testid="task-list-tail">
+							{list_tail(listing())}
+						</p>
+					</Show>
 				</div>
-				<SegmentedControl
-					label="task view"
-					size="sm"
-					value={view()}
-					items={view_items}
-					onChange={(next) => {
-						run_task(selectView(next as TaskView), { component: "task-sorter" });
-					}}
-				/>
-			</div>
-			{view() === "list" ? (
-				<ListView tasks={sortedTasks} project_map={project_map} user_tags={tags} update={update} />
 			) : (
-				<GridView tasks={sortedTasks} project_map={project_map} user_tags={tags} update={update} />
+				items()
 			)}
 		</div>
 	);
 }
 
-type ListProps = {
-	tasks: Accessor<Props["tasks"]>;
-	project_map: Props["project_map"];
-	user_tags: UpsertTag[];
-	update: (task_id: string, data: Partial<Task>) => void;
+type EmptyListProps = { reason: EmptyReason; add: () => void; clear: () => void; recent: () => void };
+
+const EMPTY_STATES: Record<EmptyReason, { title: string; label: string; action: "add" | "clear" | "recent" }> = {
+	"no-tasks": { title: "no tasks yet", label: "add task", action: "add" },
+	"no-match": { title: "no matching tasks", label: "clear filters", action: "clear" },
+	"all-completed": { title: "no open tasks", label: "show recent", action: "recent" },
 };
 
-function ListView({ tasks, project_map, user_tags, update }: ListProps) {
+function EmptyList(props: EmptyListProps) {
+	const state = () => EMPTY_STATES[props.reason];
 	return (
-		<ul class="stack stack-sm task-list">
-			<For each={tasks()}>
-				{(task) => {
-					let project = null;
-					if (task.task.project_id) project = project_map[task.task.project_id];
-					return (
-						<li>
-							<TaskCard
-								task={task}
-								project={project}
-								user_tags={user_tags}
-								view="list"
-								update={update}
-								draw_project={Object.keys(project_map).length > 1}
-							/>
-						</li>
-					);
+		<Empty size="sm" title={state().title} data-testid="task-list-empty">
+			<Button
+				variant="secondary"
+				size="sm"
+				onClick={() => {
+					props[state().action]();
 				}}
-			</For>
-		</ul>
+			>
+				{state().label}
+			</Button>
+		</Empty>
 	);
 }
 
-function GridView({ tasks, project_map, user_tags, update }: ListProps) {
+type ItemsProps = {
+	tasks: Accessor<TaskType[]>;
+	layout: Accessor<TaskView>;
+	props: {
+		project_map: Record<string, Project>;
+		tags: UpsertTag[];
+		update: (task_id: string, data: Partial<Task>) => void;
+		scope: ProjectScope | undefined;
+	};
+};
+
+function TaskItems({ tasks, layout, props }: ItemsProps) {
+	const { project_map, tags, update, scope } = props;
+	const draw_project = !scope && Object.keys(project_map).length > 1;
+
+	// Keyed: a card reads its view once, so switching layout rebuilds the cards.
 	return (
-		<ul class="task-grid">
-			<For each={tasks()}>
-				{(task) => {
-					let project = null;
-					if (task.task.project_id) project = project_map[task.task.project_id];
-					return (
-						<li>
-							<TaskCard
-								task={task}
-								project={project}
-								user_tags={user_tags}
-								view="grid"
-								update={update}
-								draw_project={Object.keys(project_map).length > 1}
-							/>
-						</li>
-					);
-				}}
-			</For>
-		</ul>
+		<Show when={layout()} keyed>
+			{(current) => (
+				<ul class={current === "list" ? "stack stack-sm task-list" : "task-grid"}>
+					<For each={tasks()}>
+						{(task) => (
+							<li>
+								<TaskCard
+									task={task}
+									project={task.task.project_id ? (project_map[task.task.project_id] ?? null) : null}
+									user_tags={tags}
+									view={current}
+									update={update}
+									draw_project={draw_project}
+									in_project={
+										scope
+											? { slug: scope.slug, repo_owner: scope.repo_owner, upstream: scope.upstream[task.task.id] ?? [] }
+											: undefined
+									}
+								/>
+							</li>
+						)}
+					</For>
+				</ul>
+			)}
+		</Show>
 	);
 }
