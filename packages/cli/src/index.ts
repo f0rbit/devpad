@@ -30,6 +30,7 @@ import {
 	type RowProjection,
 	github_branch_row,
 } from "./table";
+import { err, ok, type Result } from "@f0rbit/corpus";
 import { resolve_owner_id } from "./task-progress";
 import { build_goal_create_input, build_milestone_create_input, build_task_create_input } from "./create-inputs";
 import { SUMMARY_MAX_WORDS, summary_violation } from "@devpad/schema";
@@ -39,20 +40,28 @@ import { cli_version } from "./version";
 
 // Helper to get API client — key from the SecretStore (Keychain) first,
 // then the DEVPAD_API_KEY env fallback (task 3.2).
-function getApiClient(): ApiClient {
+function try_api_client(): Result<ApiClient, string> {
 	const base_url = process.env.DEVPAD_BASE_URL || "https://devpad.tools/api/v1";
 	const apiKey = resolve_api_key(base_url);
 
-	if (!apiKey) {
-		console.error(chalk.red("Error: no devpad API key found"));
-		console.error(chalk.yellow("Run `devpad login`, or set the DEVPAD_API_KEY environment variable"));
-		process.exit(1);
-	}
+	if (!apiKey) return err(NO_API_KEY);
 
-	return new ApiClient({
-		api_key: apiKey,
-		base_url,
-	});
+	return ok(
+		new ApiClient({
+			api_key: apiKey,
+			base_url,
+		}),
+	);
+}
+
+const NO_API_KEY = "no devpad API key found";
+
+function getApiClient(): ApiClient {
+	const client = try_api_client();
+	if (client.ok) return client.value;
+	console.error(chalk.red(`Error: ${client.error}`));
+	console.error(chalk.yellow("Run `devpad login`, or set the DEVPAD_API_KEY environment variable"));
+	process.exit(1);
 }
 
 // Helper to handle errors
@@ -723,7 +732,7 @@ register_login_commands(program);
 const inbox = program.command("inbox").description("Machine-side inbox: daemon, picker, digest");
 register_inbox_commands(
 	inbox,
-	inbox_deps(() => getApiClient()),
+	inbox_deps(() => getApiClient(), try_api_client),
 );
 
 // Pipelines subcommand group — `init` is fully local (no API key);

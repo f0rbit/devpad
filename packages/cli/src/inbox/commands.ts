@@ -109,6 +109,8 @@ export type PromptFn = (message: string) => Promise<string>;
 
 export type InboxDeps = {
 	get_client: () => ApiClient;
+	/** For callers that must report a missing key themselves instead of exiting (the picker popup). */
+	try_client: () => Result<ApiClient, string>;
 	env: DirEnv;
 	fs: FsLike;
 	runner: Runner;
@@ -120,8 +122,9 @@ export type InboxDeps = {
 	entry: () => EntryPoint;
 };
 
-export const inbox_deps = (get_client: () => ApiClient): InboxDeps => ({
+export const inbox_deps = (get_client: () => ApiClient, try_client: () => Result<ApiClient, string>): InboxDeps => ({
 	get_client,
+	try_client,
 	env: env_from_process(),
 	fs: real_fs,
 	runner: real_runner,
@@ -587,8 +590,10 @@ export function register_inbox_commands(inbox_cmd: Command, deps: InboxDeps): vo
 		dismiss: async (key) => {
 			const config = config_of();
 			if (!config.ok) return err(config.error);
+			const client = deps.try_client();
+			if (!client.ok) return err(`${client.error} - run \`devpad login\``);
 			return dismiss_key(key, {
-				api: deps.get_client().inbox,
+				api: client.value.inbox,
 				env: deps.env,
 				fs: deps.fs,
 				config: config.value,

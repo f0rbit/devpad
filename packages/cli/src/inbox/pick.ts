@@ -16,7 +16,15 @@ import { createInterface } from "node:readline/promises";
 import { err, ok, try_catch, try_catch_async, type Result } from "@f0rbit/corpus";
 import { inbox_state_file, type InboxItem, type InboxItemKind, type InboxStateFile } from "@devpad/schema/inbox";
 import { log_diag } from "../printer.js";
-import { bun_glue_process, write_stdout, type InboxGlueDeps, type InboxGlueProcess } from "./deps.js";
+import { POLL_INTERVAL_MS } from "./daemon.js";
+import {
+	bun_glue_process,
+	write_stdout,
+	type InboxGlueDeps,
+	type InboxGlueProcess,
+	type InboxScreen,
+	type InboxTerminal,
+} from "./deps.js";
 
 /* ─── pure formatting (unit-tested) ───────────────────────────────── */
 
@@ -216,28 +224,125 @@ const apply_choice = async (
 	return ok(undefined);
 };
 
-/**
- * One picker run. Reads the state file only; the network acks / open go
- * through `deps`. Returns an error for the caller to report — never sets
- * `process.exitCode` itself.
- */
-export const run_pick = async (deps: InboxGlueDeps): Promise<Result<void, string>> => {
-	const proc = deps.process ?? bun_glue_process();
-	const state = await load_state(deps);
-	if (!state.ok) return err(state.error);
-	const items = state.value.items;
-	if (items.length === 0) {
-		write_stdout("inbox empty");
-		return ok(undefined);
+/* ─── screens that keep the popup open ────────────────────────────── */
+
+const REFRESH_MS = 2_000;
+/** A healthy daemon polls every interval, so a few missed polls means it has probably stopped. */
+const STALE_POLL_MS = 3 * POLL_INTERVAL_MS;
+const CLEAR = `${cp(0x1b)}[H${cp(0x1b)}[2J`;
+const CLOSE_KEYS = new Set(["q", cp(0x1b), cp(3), "\r", "\n"]);
+
+const poll_lines = (state: InboxStateFile, now: number): string[] => {
+	const failed = state.last_error === null ? [] : [`warning: last poll failed - ${state.last_error}`];
+	if (state.last_poll === null) {
+		return ["never checked", ...failed, "warning: is the daemon running? try `devpad inbox status`"];
 	}
-	if (state.value.last_error !== null) {
-		log_diag(`last poll failed - ${state.value.last_error}`);
+	const age = format_age(state.last_poll, now);
+	const stale =
+		now - Date.parse(state.last_poll) > STALE_POLL_MS
+			? [`warning: no successful poll for ${age} - is the daemon running? try \`devpad inbox status\``]
+			: [];
+	return [`last checked ${age} ago`, ...failed, ...stale];
+};
+
+const empty_screen = (state: InboxStateFile, now: number): string =>
+	[
+		"inbox empty",
+		"",
+		...poll_lines(state, now),
+		"",
+		"Unblocked tasks, GitHub issues and tasks that need you show up here.",
+		"",
+		"q to close",
+	].join("\n");
+
+const failure = (e: unknown): string => `terminal failed: ${String(e)}`;
+
+const with_screen = async <T>(
+	terminal: InboxTerminal,
+	use: (screen: InboxScreen) => Promise<Result<T, string>>,
+): Promise<Result<T, string>> => {
+	const screen = try_catch(() => terminal.open(), failure);
+	if (!screen.ok) return err(screen.error);
+	const used = await try_catch_async(() => use(screen.value), failure);
+	screen.value.close();
+	return used.ok ? used.value : err(used.error);
+};
+
+/** Redraw until items arrive (the new state) or the user closes (null). */
+const watch_empty = async (
+	deps: InboxGlueDeps,
+	terminal: InboxTerminal,
+	screen: InboxScreen,
+	shown = "",
+): Promise<Result<InboxStateFile | null, string>> => {
+	const state = await load_state(deps);
+	if (!state.ok) return state;
+	if (state.value.items.length > 0) {
+		screen.write(CLEAR);
+		return state;
+	}
+	const text = empty_screen(state.value, terminal.now());
+	if (text !== shown) screen.write(`${CLEAR}${text}\n`);
+	const key = await screen.key(REFRESH_MS);
+	if (key !== null && CLOSE_KEYS.has(key)) return ok(null);
+	return watch_empty(deps, terminal, screen, text);
+};
+
+/** The state to pick from, or null when there is nothing left to do. */
+const next_state = async (
+	deps: InboxGlueDeps,
+	terminal: InboxTerminal,
+): Promise<Result<InboxStateFile | null, string>> => {
+	const state = await load_state(deps);
+	if (!state.ok || state.value.items.length > 0) return state;
+	if (!terminal.interactive()) {
+		write_stdout("inbox empty");
+		return ok(null);
+	}
+	return with_screen(terminal, (screen) => watch_empty(deps, terminal, screen));
+};
+
+const hold_error = async (terminal: InboxTerminal, message: string): Promise<void> => {
+	const held = await with_screen(terminal, async (screen) => {
+		screen.write(`\ndevpad inbox pick: ${message}\n\npress any key to close\n`);
+		await screen.key(null);
+		return ok(undefined);
+	});
+	if (!held.ok) log_diag(held.error);
+};
+
+/* ─── one run ─────────────────────────────────────────────────────── */
+
+const pick_from_list = async (deps: InboxGlueDeps, proc: InboxGlueProcess): Promise<Result<void, string>> => {
+	const state = await next_state(deps, proc.terminal);
+	if (!state.ok) return err(state.error);
+	if (state.value === null) return ok(undefined);
+	const { items, last_error } = state.value;
+	if (last_error !== null) {
+		log_diag(`last poll failed - ${last_error}`);
 	}
 	const ascii = should_use_ascii();
-	const lines = items.map((entry) => format_inbox_item(entry, { ascii }));
+	const lines = items.map((entry) => format_inbox_item(entry, { ascii, now: proc.terminal.now() }));
 	const choice = (await proc.which("fzf")) === null ? await prompt_numbered(lines) : await prompt_fzf(lines, proc);
 	if (!choice.ok) return err(choice.error);
 	if (choice.value === null) return ok(undefined);
 	// parse bounds the index to 1..items.length
-	return apply_choice(deps, choice.value, items[choice.value.index - 1]);
+	const applied = await apply_choice(deps, choice.value, items[choice.value.index - 1]);
+	// open and accept both switch to the workspace; only a dismiss leaves the user still triaging
+	if (!applied.ok || choice.value.action !== "dismiss" || !proc.terminal.interactive()) return applied;
+	return pick_from_list(deps, proc);
+};
+
+/**
+ * One picker run. Reads the state file only; the network acks / open go
+ * through `deps`. On a TTY the popup stays open while the inbox is empty and
+ * after a failure. Returns an error for the caller to report — never sets
+ * `process.exitCode` itself.
+ */
+export const run_pick = async (deps: InboxGlueDeps): Promise<Result<void, string>> => {
+	const proc = deps.process ?? bun_glue_process();
+	const picked = await pick_from_list(deps, proc);
+	if (!picked.ok && proc.terminal.interactive()) await hold_error(proc.terminal, picked.error);
+	return picked;
 };
