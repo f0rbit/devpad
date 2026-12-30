@@ -38,7 +38,7 @@ export DEVPAD_GATE_RUN="$$-$RANDOM"
 
 # Playwright starts each dev server in its own process group, so killing the gate's group misses them.
 stop_e2e_servers() {
-  for port in 3000 3001; do
+  for port in "$DEVPAD_TEST_APP_PORT" "$DEVPAD_TEST_API_PORT"; do
     for pid in $(lsof -t -nP -iTCP:"$port" -sTCP:LISTEN 2> /dev/null); do
       if ps eww -o command= -p "$pid" 2> /dev/null | tr ' ' '\n' | grep -qx "DEVPAD_GATE_RUN=$DEVPAD_GATE_RUN"; then
         kill "$pid" 2> /dev/null || true
@@ -97,6 +97,15 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# A free block of test ports for this run, starting at the checkout's own (tests/shared/ports.ts).
+choose_ports() {
+  local ports
+  ports="$(bun tests/shared/ports.ts)"
+  read -r DEVPAD_TEST_APP_PORT DEVPAD_TEST_API_PORT DEVPAD_TEST_STUB_PORT <<< "$ports"
+  export DEVPAD_TEST_APP_PORT DEVPAD_TEST_API_PORT DEVPAD_TEST_STUB_PORT
+  echo "Test ports: app $DEVPAD_TEST_APP_PORT, api $DEVPAD_TEST_API_PORT, pipelines stub $DEVPAD_TEST_STUB_PORT"
+}
+
 check_prerequisites() {
   local tools="shellcheck actionlint"
   if [ "$quick" -eq 0 ]; then tools="$tools lsof"; fi
@@ -107,13 +116,13 @@ check_prerequisites() {
     fi
   done
   # The root bunfig preload binds these two for every `bun test` run from the repo root.
-  require_free_ports 3001 3793
+  require_free_ports "$DEVPAD_TEST_API_PORT" "$DEVPAD_TEST_STUB_PORT"
   [ "$quick" -eq 0 ] || return 0
   if ! bun -e 'process.exit(require("node:fs").existsSync(require("playwright").chromium.executablePath()) ? 0 : 1)'; then
     echo "gate: Playwright Chromium is not installed (bunx playwright install chromium)" >&2
     exit 1
   fi
-  require_free_ports 3000
+  require_free_ports "$DEVPAD_TEST_APP_PORT"
 }
 
 check_formatting() {
@@ -146,7 +155,7 @@ check_ui_ratchets() {
 }
 
 run_e2e() {
-  require_free_ports 3000 3001
+  require_free_ports "$DEVPAD_TEST_APP_PORT" "$DEVPAD_TEST_API_PORT"
   e2e_started=1
   # A fresh database, as on a clean runner: rows left by earlier runs change what the specs see.
   rm -f database/test.db database/test.db-shm database/test.db-wal
@@ -154,6 +163,7 @@ run_e2e() {
 }
 
 step "Checking the lockfile is current" bun install --frozen-lockfile
+step "Choosing test ports" choose_ports
 step "Checking gate prerequisites" check_prerequisites
 # Seconds each, so a formatting slip fails before the slow suites.
 step "Checking AGENTS.md size" bun scripts/check-agents-size.ts
@@ -169,6 +179,7 @@ step "Checking migration rebuild safety" bun run db:migration-check
 full_step "Running config preflight (static, no network)" config_preflight
 step "Running unit tests" env DATABASE_FILE=./test.db NODE_ENV=test bun run test:unit
 step "Checking island boundaries" bun scripts/check-island-boundaries.ts
+step "Checking for hard-coded test ports" bun scripts/check-test-ports.ts
 step "Checking UI ratchets (tokens, style literals, class collisions)" check_ui_ratchets
 step "Checking inArray batching (D1 100-param limit)" bun scripts/check-inarray-batched.ts
 step "Running script tests" bun run test:scripts
@@ -189,7 +200,7 @@ full_step "Running E2E" run_e2e
 
 print_slowest
 if [ "$quick" -eq 1 ]; then
-  echo "Quick gate passed. This is NOT the release gate: skipped the unified worker and orchestrator builds, config preflight, census bookkeeping and screenshot census, integration tests, workerd suites, render crawl, E2E (with the port 3000 and Chromium checks) and the full lint. Run 'bun run gate' before signoff."
+  echo "Quick gate passed. This is NOT the release gate: skipped the unified worker and orchestrator builds, config preflight, census bookkeeping and screenshot census, integration tests, workerd suites, render crawl, E2E (with the app port and Chromium checks) and the full lint. Run 'bun run gate' before signoff."
 else
   echo "Gate passed."
 fi

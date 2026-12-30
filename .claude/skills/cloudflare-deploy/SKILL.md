@@ -81,7 +81,7 @@ First-time setup uses a two-pass deploy to break the circular dependency: deploy
 - Any other caller-attributed metadata must travel the same way. `~/dev/vault/src/github-handler.ts` is the example to copy.
 
 - **Alchemy's public `WorkerRef` factory drops the entrypoint field.** Workaround: construct the binding object directly with the internal `__entrypoint__` key — `bindings.GRANTS = { type: "service", service: pipelines_service, __entrypoint__: "PipelinesGrantsEndpoint" } as ReturnType<typeof WorkerRef>`. This is a known limitation of alchemy as of 0.93.x; when it ships the field publicly, swap back to the typed factory. Known limitation as of v0.93.7.
-- **`CALLER_ENV` is the canonical key, NOT `CALLER_ENVIRONMENT`.** Each caller Worker reads its own stage from `env.CALLER_ENV` (defined per stage in its own infra/wrangler config). `caller-identity.ts:62` in pipelines maps stage values to two literals only: `staging` or `production`. The grants registry keys against these exact strings; anything else (e.g. `prod`, `live`, `preview`) won't match a grant and the call denies. Vault reads it; orchestrator writes it (`environment_for_stage`).
+- **`CALLER_ENV` is the canonical key, NOT `CALLER_ENVIRONMENT`.** Each caller Worker reads its own stage from `env.CALLER_ENV` (defined per stage in its own infra/wrangler config). `packages/core/src/services/pipelines/caller-identity.ts` maps stage values to two literals only: `staging` or `production`. The grants registry keys against these exact strings; anything else (e.g. `prod`, `live`, `preview`) won't match a grant and the call denies. Vault reads it; orchestrator writes it (`environment_for_stage`).
 
 ## Worker Renames (Phase 13.C)
 

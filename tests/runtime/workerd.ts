@@ -153,7 +153,7 @@ export type StartOptions = {
 	overrides?: Readonly<Record<string, string>>;
 	/** Answer the Worker's outbound fetches; requests are recorded either way. */
 	outbound?: OutboundHandler;
-	/** Listen on this port instead of a random one (the integration suite keeps its fixed `:3001`). */
+	/** Listen on this port instead of a random one (the integration suite passes its api port). */
 	port?: number;
 	/**
 	 * Answer the main Worker's `PIPELINES_SESSIONS.introspect(input)` RPC from

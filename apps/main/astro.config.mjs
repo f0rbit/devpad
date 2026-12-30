@@ -4,6 +4,7 @@ import solidJs from "@astrojs/solid-js";
 import { defineConfig } from "astro/config";
 
 const site = process.env.SITE_URL ?? "https://devpad.tools";
+const api_proxy_target = process.env.API_PROXY_TARGET ?? "http://localhost:3001";
 
 export default defineConfig({
 	server: { port: process.env.PORT ? Number(process.env.PORT) : 3000 },
@@ -26,11 +27,11 @@ export default defineConfig({
 		server: {
 			proxy: {
 				"/api": {
-					target: "http://localhost:3001",
+					target: api_proxy_target,
 					changeOrigin: true,
 				},
 				"/health": {
-					target: "http://localhost:3001",
+					target: api_proxy_target,
 					changeOrigin: true,
 				},
 			},

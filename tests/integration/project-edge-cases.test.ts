@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { setupIntegration } from "../shared/base-integration-test";
 import { TestDataFactory } from "./factories";
+import { TEST_BASE_URL } from "./setup";
 
 const t = setupIntegration();
 
@@ -103,7 +104,7 @@ describe("Project Edge Cases Integration", () => {
 			}
 
 			try {
-				const response = await fetch("http://localhost:3001/api/v1/projects/public", {
+				const response = await fetch(`${TEST_BASE_URL}/projects/public`, {
 					headers: {
 						Authorization: `Bearer ${t.client.getApiKey()}`,
 						"Content-Type": "application/json",
@@ -223,10 +224,10 @@ describe("Project Edge Cases Integration", () => {
 	describe("Project Query Parameter Edge Cases", () => {
 		test("should handle malformed query parameters", async () => {
 			const testCases = [
-				"http://localhost:3001/api/v1/projects?id=",
-				"http://localhost:3001/api/v1/projects?name=",
-				"http://localhost:3001/api/v1/projects?id=null",
-				"http://localhost:3001/api/v1/projects?name=undefined",
+				`${TEST_BASE_URL}/projects?id=`,
+				`${TEST_BASE_URL}/projects?name=`,
+				`${TEST_BASE_URL}/projects?id=null`,
+				`${TEST_BASE_URL}/projects?name=undefined`,
 			];
 
 			for (const url of testCases) {
@@ -277,7 +278,7 @@ describe("Project Edge Cases Integration", () => {
 			expect(project.repo_id).toBeNull();
 
 			try {
-				const response = await fetch(`http://localhost:3001/api/v1/projects/fetch_spec?project_id=${project.id}`, {
+				const response = await fetch(`${TEST_BASE_URL}/projects/fetch_spec?project_id=${project.id}`, {
 					headers: {
 						Authorization: `Bearer ${t.client.getApiKey()}`,
 					},

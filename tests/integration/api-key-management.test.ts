@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { setupIntegration } from "../shared/base-integration-test";
+import { TEST_BASE_URL } from "./setup";
 
 const t = setupIntegration();
 
@@ -7,7 +8,7 @@ describe("API Key Management Integration", () => {
 	describe("API Key Creation", () => {
 		test("should create a new API key", async () => {
 			try {
-				const response = await fetch("http://localhost:3001/api/v1/keys", {
+				const response = await fetch(`${TEST_BASE_URL}/keys`, {
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${t.client.getApiKey()}`,
@@ -40,7 +41,7 @@ describe("API Key Management Integration", () => {
 
 		test("should create API key with optional name", async () => {
 			try {
-				const response = await fetch("http://localhost:3001/api/v1/keys", {
+				const response = await fetch(`${TEST_BASE_URL}/keys`, {
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${t.client.getApiKey()}`,
@@ -69,7 +70,7 @@ describe("API Key Management Integration", () => {
 	describe("API Key Listing", () => {
 		test("should list user API keys", async () => {
 			try {
-				const response = await fetch("http://localhost:3001/api/v1/keys", {
+				const response = await fetch(`${TEST_BASE_URL}/keys`, {
 					method: "GET",
 					headers: {
 						Authorization: `Bearer ${t.client.getApiKey()}`,
@@ -99,7 +100,7 @@ describe("API Key Management Integration", () => {
 	describe("API Key Deletion", () => {
 		test("should delete API key by ID", async () => {
 			try {
-				const createResponse = await fetch("http://localhost:3001/api/v1/keys", {
+				const createResponse = await fetch(`${TEST_BASE_URL}/keys`, {
 					method: "POST",
 					headers: {
 						Authorization: `Bearer ${t.client.getApiKey()}`,
@@ -120,7 +121,7 @@ describe("API Key Management Integration", () => {
 					const createdKey = raw_created as { id?: string };
 					const keyId = createdKey.id;
 
-					const deleteResponse = await fetch(`http://localhost:3001/api/v1/keys/${String(keyId)}`, {
+					const deleteResponse = await fetch(`${TEST_BASE_URL}/keys/${String(keyId)}`, {
 						method: "DELETE",
 						headers: {
 							Authorization: `Bearer ${t.client.getApiKey()}`,
@@ -142,7 +143,7 @@ describe("API Key Management Integration", () => {
 
 		test("should handle deletion of non-existent key", async () => {
 			try {
-				const response = await fetch("http://localhost:3001/api/v1/keys/non-existent-key", {
+				const response = await fetch(`${TEST_BASE_URL}/keys/non-existent-key`, {
 					method: "DELETE",
 					headers: {
 						Authorization: `Bearer ${t.client.getApiKey()}`,
@@ -167,7 +168,7 @@ describe("API Key Management Integration", () => {
 				const invalidPayloads = [{ name: "" }, { name: "x".repeat(200) }, { name: null }, { invalidField: "test" }];
 
 				for (const payload of invalidPayloads) {
-					const response = await fetch("http://localhost:3001/api/v1/keys", {
+					const response = await fetch(`${TEST_BASE_URL}/keys`, {
 						method: "POST",
 						headers: {
 							Authorization: `Bearer ${t.client.getApiKey()}`,
@@ -192,7 +193,7 @@ describe("API Key Management Integration", () => {
 	describe("API Key Security", () => {
 		test("should require authentication for key operations", async () => {
 			try {
-				const response = await fetch("http://localhost:3001/api/v1/keys", {
+				const response = await fetch(`${TEST_BASE_URL}/keys`, {
 					method: "GET",
 					headers: {
 						"Content-Type": "application/json",
@@ -207,7 +208,7 @@ describe("API Key Management Integration", () => {
 
 		test("should not expose full API key in responses", async () => {
 			try {
-				const response = await fetch("http://localhost:3001/api/v1/keys", {
+				const response = await fetch(`${TEST_BASE_URL}/keys`, {
 					method: "GET",
 					headers: {
 						Authorization: `Bearer ${t.client.getApiKey()}`,
@@ -243,7 +244,7 @@ describe("API Key Management Integration", () => {
 		test("should handle concurrent key operations", async () => {
 			try {
 				const createPromises = Array.from({ length: 3 }, (_, i) =>
-					fetch("http://localhost:3001/api/v1/keys", {
+					fetch(`${TEST_BASE_URL}/keys`, {
 						method: "POST",
 						headers: {
 							Authorization: `Bearer ${t.client.getApiKey()}`,
@@ -275,7 +276,7 @@ describe("API Key Management Integration", () => {
 		test("should handle rapid key creation requests", async () => {
 			try {
 				const rapidRequests = Array.from({ length: 10 }, (_, i) =>
-					fetch("http://localhost:3001/api/v1/keys", {
+					fetch(`${TEST_BASE_URL}/keys`, {
 						method: "POST",
 						headers: {
 							Authorization: `Bearer ${t.client.getApiKey()}`,
