@@ -2,7 +2,7 @@
 
 ## v2.4 Outline (Phase B1)
 
-- **IA:** project tabs are `docs · pulse · pipeline · blog · settings · history` (Canvas P4, in `canvas.md`, removed `overview` and `work`). In B1 `work` absorbed the old `tasks`+`goals` tabs, `docs` absorbs `specification`. Every dropped tab's URL 301s (`Astro.redirect(path, 301)`, preserving `Astro.url.search`) — never delete a route outright. Lenses (graph/milestone overlays, B2) are overlays, never routes; new task surfaces integrate into the project home or `todo` — the page-vs-integrate gate applies to ANY proposed new page.
+- **IA:** see `canvas.md`. A dropped route redirects, preserving the query string; never delete one outright. Lenses are overlays, not routes.
 
 - **The rollup cache (`task_rollup`) was never wired onto a route before this phase** — `/tasks/:id/tree` now embeds a `rollups: Partial<Record<string, RollupCounts>>` map (root + every descendant) alongside `task`/`descendants`; `graph.rollups_for(db, ids)` is the batch reader (D1-param-chunked, never N+1). A `done()`/completion response does NOT include updated rollups — client code must apply the known delta itself (increment `direct_done`/`subtree_done` by exactly one up the `parent_id` chain), not re-fetch or recount; see `outline/store.ts`'s `bumpRollupUpChain`.
 - **Ancestor chains were also never exposed** — `GET /tasks/:id/ancestors` thinly wires the already-tested `graph.ancestors()` service (immediate-parent-first). Needed for zoom breadcrumbs; there was no other way to get "what's above this node" without either a new route or re-fetching a whole project's flat task list.

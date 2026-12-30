@@ -9,6 +9,7 @@ import { get_task_row, type GraphConflictError } from "./graph.js";
 import { children_all_done, emit_event } from "./outbox.js";
 import { check_owned_completion } from "./ownership.js";
 import { refresh_rollup_chain } from "./rollup.js";
+import { check_pending_signoff, no_pending_signoff, still_undecided } from "./signoff-guard.js";
 
 /**
  * The completion engine (task A2.2) — edge-triggered guarded-UPDATE
@@ -53,7 +54,7 @@ const via_for = (actor: CompletionActor): CompletedVia =>
  * live in the WHERE clause, not a pre-check, per the graph invariant rule
  * (one SQL statement carries the full invariant); the diagnostic branch
  * below distinguishes THESE guards from an ordinary conflict/not-found on a
- * 0-row result.
+ * 0-row result. `no_pending_signoff` is the third guard of this kind.
  */
 const human_only_kinds_sql = sql.join(
 	HUMAN_ONLY_KINDS.map((k) => sql`${k}`),
@@ -66,6 +67,7 @@ async function complete_leaf(
 	base_rev: number,
 	via: CompletedVia,
 	actor: CompletionActor,
+	deciding_signoff_id: string | null,
 ): Promise<Task | null> {
 	const rows = await db.all<Task>(sql`
 		UPDATE task
@@ -73,6 +75,8 @@ async function complete_leaf(
 		WHERE id = ${id} AND rev = ${base_rev} AND deleted = 0 AND progress != 'COMPLETED'
 			AND (kind NOT IN (${human_only_kinds_sql}) OR ${actor} = 'user')
 			AND (NOT EXISTS (SELECT 1 FROM task_issue ti WHERE ti.task_id = task.id AND ti.detached_at IS NULL) OR ${actor} = 'github')
+			AND ${no_pending_signoff(deciding_signoff_id)}
+			AND ${still_undecided(deciding_signoff_id)}
 		RETURNING *
 	`);
 	return rows.length === 1 ? rows[0] : null;
@@ -94,6 +98,7 @@ async function try_cascade_parent(db: Database, parent_id: string): Promise<Task
 			AND completion_policy = 'auto_children'
 			AND EXISTS (SELECT 1 FROM task c WHERE c.parent_id = task.id AND c.deleted = 0)
 			AND NOT EXISTS (SELECT 1 FROM task c WHERE c.parent_id = task.id AND c.deleted = 0 AND c.progress != 'COMPLETED')
+			AND ${no_pending_signoff()}
 		RETURNING *
 	`);
 	return rows.length === 1 ? rows[0] : null;
@@ -179,11 +184,16 @@ export async function cascade_from(
 export class SqlCompletionEngine implements CompletionEngine {
 	constructor(private readonly db: Database) {}
 
-	async complete(id: string, actor: CompletionActor, base_rev: number): Promise<Result<CompleteResult, CompleteError>> {
+	async complete(
+		id: string,
+		actor: CompletionActor,
+		base_rev: number,
+		deciding_signoff_id: string | null = null,
+	): Promise<Result<CompleteResult, CompleteError>> {
 		const db = this.db;
 		return run_atomic(db, async (): Promise<Result<CompleteResult, CompleteError>> => {
 			const via = via_for(actor);
-			const completed = await complete_leaf(db, id, base_rev, via, actor);
+			const completed = await complete_leaf(db, id, base_rev, via, actor, deciding_signoff_id);
 			if (!completed) {
 				const current = await get_task_row(db, id);
 				if (!current || current.deleted) return errors.notFound("task", id);
@@ -205,6 +215,8 @@ export class SqlCompletionEngine implements CompletionEngine {
 				if (current.progress === "COMPLETED") {
 					return err({ kind: "graph_conflict", message: `Task ${id} is already completed`, current });
 				}
+				const signoff_check = await check_pending_signoff(db, id);
+				if (!signoff_check.ok && !deciding_signoff_id) return signoff_check;
 				return err({ kind: "graph_conflict", message: `Task ${id} was modified concurrently`, current });
 			}
 

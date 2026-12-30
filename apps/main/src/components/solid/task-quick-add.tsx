@@ -6,16 +6,19 @@ import Plus from "lucide-solid/icons/plus";
 import { createSignal, For, Show } from "solid-js";
 import { track } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
+import { warn_before_unload } from "@/lib/unload-warning";
 import { PRIORITY_OPTIONS } from "@/utils/task-status";
 
 type Props = {
 	project_id: string;
 	user_id: string;
 	onCreated: (task: TaskWithDetails) => void;
+	input_ref?: (input: HTMLInputElement) => void;
 };
 
-export function TaskQuickAdd({ project_id, user_id, onCreated }: Props) {
+export function TaskQuickAdd({ project_id, user_id, onCreated, input_ref }: Props) {
 	const [title, setTitle] = createSignal("");
+	warn_before_unload(() => title().trim().length > 0);
 	const [priority, setPriority] = createSignal<"LOW" | "MEDIUM" | "HIGH">("LOW");
 	const [loading, setLoading] = createSignal(false);
 	const [error, setError] = createSignal("");
@@ -58,7 +61,11 @@ export function TaskQuickAdd({ project_id, user_id, onCreated }: Props) {
 	return (
 		<div class="row task-quick-add">
 			<input
+				ref={(el) => {
+					input_ref?.(el);
+				}}
 				type="text"
+				aria-label="new task title"
 				class="input task-quick-add-title"
 				placeholder="add task…"
 				value={title()}

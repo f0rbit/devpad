@@ -25,6 +25,10 @@ export type CanvasNodeProps = {
 	readonly task: Task;
 	readonly x: number;
 	readonly y: number;
+	/** The height the layout reserved; the card draws exactly this at every LOD. */
+	readonly height: number;
+	/** Sits in the free grid: no kind line unless the kind says something (milestone, goal, staged). */
+	readonly unlinked: boolean;
 	readonly level: CameraLevel;
 	readonly selected: boolean;
 	/** Culled-out nodes stay mounted (tldraw-style — no mount/unmount churn per
@@ -82,31 +86,39 @@ const PROGRESS_FRACTION: Record<Task["progress"], number> = { UNSTARTED: 0, IN_P
 const PILL_HEIGHT_PX = 24;
 const PILL_CHROME_PX = 34;
 const PILL_CHAR_PX = 6.4;
-const PILL_MIN_PX = 56;
-const PILL_MAX_PX = 200;
-const PILL_ROOM_WORLD = 400;
+const PILL_MAX_PX = 220;
+/** Neighbouring grid cards are this far apart (card width + gap), less a little air. */
+const PILL_ROOM_WORLD = 256;
+const PILL_ROOM_AIR_PX = 8;
 /** A dot-only pill is at most the node's own box width on screen, and never under this. */
 const PILL_BOX_WORLD = 240;
 const PILL_DOT_MIN_PX = 8;
-/** Below this much room a label shows a couple of characters at best: the pill drops to its status dot. */
-const PILL_LABEL_MIN_PX = 64;
+/** A label narrower than this is a stub of a title: the pill drops to its status dot instead. */
+const PILL_LABEL_MIN_PX = 140;
 
-/** Whether map pills have room for their titles at this camera scale (the selected pill always does). */
-export const map_pills_labelled = (canvas_scale: number): boolean =>
-	PILL_ROOM_WORLD * canvas_scale >= PILL_LABEL_MIN_PX;
+/** Below this scale even neighbouring landmarks would run into each other. */
+const LANDMARK_LABEL_MIN_SCALE = 0.36;
+
+export type PillTier = "all" | "landmarks" | "none";
+
+/** Which map pills have room for their titles at this camera scale (the selected pill always does). */
+export const pill_tier = (canvas_scale: number): PillTier => {
+	if (PILL_ROOM_WORLD * canvas_scale - PILL_ROOM_AIR_PX >= PILL_LABEL_MIN_PX) return "all";
+	return canvas_scale >= LANDMARK_LABEL_MIN_SCALE ? "landmarks" : "none";
+};
 
 /** Structural kinds keep their title at map whatever the density: the map is the overview tier, and these are its landmarks. */
 const MAP_LANDMARK_KINDS: ReadonlySet<Task["kind"]> = new Set(["milestone", "goal", "phase"]);
 const is_map_landmark = (task: Task): boolean => MAP_LANDMARK_KINDS.has(task.kind);
 
-/** Whether one map pill shows its title: landmarks and the selected pill always do, leaves only when there is room. */
-export const map_pill_labelled = (task: Task, density_labelled: boolean, selected: boolean): boolean =>
-	density_labelled || selected || is_map_landmark(task);
+/** Whether one map pill shows its title: the selected pill always does, landmarks further out than leaves. */
+export const map_pill_labelled = (task: Task, tier: PillTier, selected: boolean): boolean =>
+	tier === "all" || selected || (tier === "landmarks" && is_map_landmark(task));
 
 /** The map pill's on-screen box as a WORLD-space clip shape, so edges end on the pill's border. */
 export function map_pill_shape(task: Task, canvas_scale: number, labelled: boolean): ClipShape {
 	const scale = Math.max(canvas_scale, 1e-6);
-	const max_px = Math.min(PILL_MAX_PX, Math.max(PILL_MIN_PX, PILL_ROOM_WORLD * scale));
+	const max_px = Math.min(PILL_MAX_PX, Math.max(PILL_LABEL_MIN_PX, PILL_ROOM_WORLD * scale - PILL_ROOM_AIR_PX));
 	if (!labelled) {
 		const dot_px = Math.min(PILL_HEIGHT_PX, Math.max(PILL_DOT_MIN_PX, PILL_BOX_WORLD * scale));
 		return { kind: "box", width: dot_px / scale, height: dot_px / scale };
@@ -127,10 +139,15 @@ export default function CanvasNode(props: CanvasNodeProps) {
 	const show_detail_panel = () => props.level === "detail" && props.selected;
 	const is_fold = () => FOLD_KINDS.has(props.task.kind);
 	const show_body = () => props.level === "node" || props.level === "detail";
-	// One fixed box regardless of LOD (`layout.ts`'s `node_size_for`), the same
-	// size dagre spacing reads, so the card and the layout never disagree.
 	const size = () => node_size_for(props.task.kind);
 	const progress = () => props.task.progress;
+	const shows_kind = () => !props.unlinked || props.task.kind !== "task" || props.task.stage !== null;
+	const due = () => {
+		const end = props.task.end_time;
+		if (!end || progress() === "COMPLETED") return null;
+		const date = new Date(end).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+		return { state: due_state_of(end, now), date };
+	};
 	const kind_line = () => {
 		const stage = props.task.stage;
 		return stage ? `${props.task.kind} · ${STAGE_LABEL[stage]}` : props.task.kind;
@@ -141,8 +158,6 @@ export default function CanvasNode(props: CanvasNodeProps) {
 	const issue = () => props.issue;
 	const upstream_views = () =>
 		props.upstream.map((b) => upstream_view(b, now, owner())).toSorted((a, b) => b.days - a.days);
-	const has_cline = () =>
-		!is_map() && props.level !== "neighborhood" && (issue() !== null || upstream_views().length > 0);
 
 	return (
 		<>
@@ -164,10 +179,7 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					left: `${String(props.x)}px`,
 					top: `${String(props.y)}px`,
 					width: `${String(size().width)}px`,
-					// A card carrying a cline row grows past the fixed box (dagre's spacing has room);
-					// every other card keeps the exact reserved height.
-					height: has_cline() ? undefined : `${String(size().height)}px`,
-					"min-height": has_cline() ? `${String(size().height)}px` : undefined,
+					height: `${String(props.height)}px`,
 					display: props.visible ? undefined : "none",
 				}}
 				tabIndex={0}
@@ -195,10 +207,12 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					<div class="canvas-node-head">
 						<div class="canvas-node-text">
 							<h3 class="canvas-node-title">{props.task.title}</h3>
-							<div class="canvas-node-kind">
-								<KindGlyph kind={props.task.kind} />
-								{kind_line()}
-							</div>
+							<Show when={shows_kind()}>
+								<div class="canvas-node-kind">
+									<KindGlyph kind={props.task.kind} />
+									{kind_line()}
+								</div>
+							</Show>
 						</div>
 						<ProgressRing
 							class="canvas-ring"
@@ -213,6 +227,20 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					<div class="canvas-node-body">
 						<div class="canvas-node-chips" data-testid="canvas-node-chips">
 							<StatusBadge kind="task" value={progress()} size="sm" data-testid="canvas-chip-status" />
+							<Show when={props.task.priority !== "LOW" && progress() !== "COMPLETED"}>
+								<StatusBadge kind="priority" value={props.task.priority} size="sm" data-testid="canvas-chip-priority" />
+							</Show>
+							<Show when={due()}>
+								{(d) => (
+									<StatusBadge
+										kind="due"
+										value={d().state}
+										label={`${DUE_STATE[d().state].label} ${d().date}`}
+										size="sm"
+										data-testid="canvas-chip-due"
+									/>
+								)}
+							</Show>
 							<Show when={issue()}>{(i) => <IssueChip issue={i()} text={`#${String(i().number)}`} />}</Show>
 							<Show when={upstream_views().length > 0}>
 								<UpstreamChip blockers={props.upstream} now={now} contextOwner={owner()} />
@@ -288,7 +316,7 @@ export default function CanvasNode(props: CanvasNodeProps) {
 					data-testid="canvas-node-detail-panel"
 					style={{
 						left: `${String(props.x - size().width / 2)}px`,
-						top: `${String(props.y + size().height / 2 + 12)}px`,
+						top: `${String(props.y + props.height / 2 + 12)}px`,
 						width: `${String(size().width)}px`,
 						display: props.visible ? undefined : "none",
 					}}

@@ -26,7 +26,7 @@ test.describe("work page — server plumbing", () => {
 	test("renders the seeded project tree (phase + both children + standalone leaf)", async ({ page, context }) => {
 		await inject_test_user(context);
 
-		const response = await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list`);
+		const response = await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list&group=parent`);
 		expect(response?.status()).toBeLessThan(400);
 
 		await expect(page.getByTestId("outline")).toBeVisible();
@@ -38,7 +38,7 @@ test.describe("work page — server plumbing", () => {
 
 	test("the phase's HIGH-priority claimed child shows its chips", async ({ page, context }) => {
 		await inject_test_user(context);
-		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list`);
+		await page.goto(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list&group=parent`);
 
 		const child = page.locator(`[data-task-id="${E2E_TASK_CHILD_1}"]`);
 		// Chrome is lowercase; the claim is an avatar whose tooltip names the agent.
@@ -58,13 +58,15 @@ test.describe("old task/goal/work/overview/canvas URLs 301 to the canvas home", 
 		expect(response.headers().location).toBe(`/project/${E2E_OUTLINE_PROJECT_ID}?foo=bar&view=list`);
 	});
 
-	test("/goals redirects to the canvas home's list view", async ({ request }) => {
-		const response = await request.get(`/project/${E2E_OUTLINE_PROJECT_ID}/goals`, {
+	test("/goals redirects to the grouped view's milestone lens, preserving query params", async ({ request }) => {
+		const response = await request.get(`/project/${E2E_OUTLINE_PROJECT_ID}/goals?foo=bar`, {
 			maxRedirects: 0,
 			headers: { "X-Test-User": "true" },
 		});
 		expect(response.status()).toBe(301);
-		expect(response.headers().location).toBe(`/project/${E2E_OUTLINE_PROJECT_ID}?view=list`);
+		expect(response.headers().location).toBe(
+			`/project/${E2E_OUTLINE_PROJECT_ID}?foo=bar&view=list&group=parent&lens=milestones`,
+		);
 	});
 
 	test("/work redirects to the canvas home's list view, preserving query params", async ({ request }) => {

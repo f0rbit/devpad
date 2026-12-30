@@ -39,7 +39,7 @@ function signoff_error_response(
 ) {
 	if (error.kind === "not_found") return c.json(null, 404);
 	if (error.kind === "approval_channel") return c.json({ error: error.message, task_id: error.task_id }, 403);
-	if (error.kind === "conflict") return c.json({ error: error.message }, 409);
+	if (error.kind === "conflict" || error.kind === "signoff_required") return c.json({ error: error.message }, 409);
 	if (error.kind === "bad_request") return c.json({ error: error.message }, 400);
 	if (error.kind === "graph_conflict") return c.json({ error: error.message, current: error.current }, 409);
 	return c.json({ error: error.kind }, 500);

@@ -695,6 +695,8 @@ export const review_item = z.object({
 	instructions: z.string().nullable().optional(),
 	/** Titles of the alive, open consumer tasks this item's `blocks` edges point at. */
 	blocks: z.array(z.string()).optional(),
+	/** `signoff` items only: the approval task the decision completes. */
+	task_id: z.string().optional(),
 });
 export type ReviewItem = z.infer<typeof review_item>;
 

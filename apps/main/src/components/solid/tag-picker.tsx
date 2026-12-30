@@ -6,22 +6,30 @@ import Plus from "lucide-solid/icons/plus";
 import { createEffect, createSignal, For } from "solid-js";
 import { TagBadge } from "@/components/solid/tag-editor";
 
-export function TagSelect({ tags, onSelect, id }: { tags: Tag[]; onSelect: (tag: Tag | null) => void; id?: string }) {
+export function TagSelect(props: {
+	tags: Tag[];
+	onSelect: (tag: Tag | null) => void;
+	id?: string;
+	/** Bind to reset the control from outside; omit to leave it uncontrolled. */
+	value?: string;
+}) {
 	function select(tag_id: string) {
-		const found = tags.find((t) => t.id === tag_id) ?? null;
-		onSelect(found);
+		const found = props.tags.find((t) => t.id === tag_id) ?? null;
+		props.onSelect(found);
 	}
 
 	return (
 		<Select
-			id={id}
+			id={props.id}
 			class="tag-select"
+			aria-label="filter by tag"
+			value={props.value}
 			onChange={(e) => {
 				select(e.currentTarget.value);
 			}}
 		>
 			<option value="">any tag</option>
-			{tags.map((tag) => (
+			{props.tags.map((tag) => (
 				<option value={tag.id}>{tag.title}</option>
 			))}
 		</Select>

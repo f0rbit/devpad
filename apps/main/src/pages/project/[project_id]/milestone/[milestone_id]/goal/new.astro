@@ -52,6 +52,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 
 <script>
 	import { getBrowserClient } from "@devpad/core/ui/client";
+	import { milestones_href } from "@/utils/project-view";
 
 	async function createGoal() {
 		const errorEl = document.getElementById("error") as HTMLParagraphElement;
@@ -96,7 +97,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 			}
 
 			const projectSlug = window.location.pathname.split('/')[2];
-			window.location.href = `/project/${projectSlug}/goals`;
+			window.location.href = milestones_href(projectSlug);
 		} catch (error) {
 			console.error("Failed to create goal:", error);
 			errorEl.innerText = "Failed to create goal";
@@ -106,7 +107,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 
 	function cancelGoal() {
 		const projectSlug = window.location.pathname.split('/')[2];
-		window.location.href = `/project/${projectSlug}/goals`;
+		window.location.href = milestones_href(projectSlug);
 	}
 
 	document.getElementById("submit-goal")?.addEventListener("click", createGoal);

@@ -170,7 +170,7 @@ describe("fit", () => {
 		camera.dispose();
 	});
 
-	test("falls back to map when content is larger than any level can fit", () => {
+	test("fit all goes down to map when content is larger than any level can show", () => {
 		const camera = create_camera({ animation_ms: 0 });
 		camera.set_viewport({ width: 400, height: 300 });
 		camera.set_content_bounds({ x: 0, y: 0, w: 5000, h: 4000 });
@@ -264,15 +264,15 @@ describe("map level fits the whole forest", () => {
 	 * now happens purely from `set_content_bounds` itself, while the camera is
 	 * parked at the (stale) map scale.
 	 */
-	test("a camera parked at the placeholder map scale automatically snaps to the real fit once bounds arrive", () => {
+	test("a camera parked at the placeholder scale opens readable once bounds arrive", () => {
 		const camera = create_camera({ animation_ms: 0 });
 		camera.set_viewport({ width: 1200, height: 800 });
 		expect(camera.transform().scale).toBe(LEVEL_SCALE.map);
 
 		camera.set_content_bounds({ x: 0, y: 0, w: 20_000, h: 16_000 });
 
-		expect(camera.transform().scale).toBeLessThan(LEVEL_SCALE.map);
-		expect(camera.level()).toBe("map");
+		expect(camera.transform()).toEqual({ x: 40, y: 40, scale: 1 });
+		expect(camera.level()).toBe("node");
 
 		camera.dispose();
 	});
@@ -324,31 +324,28 @@ describe("map level fits the whole forest", () => {
 	});
 });
 
-describe("re-fit until the user navigates", () => {
-	test("a bounds change re-fits while the user hasn't moved the camera", () => {
+describe("re-frame until the user navigates", () => {
+	test("a bounds change re-frames while the user hasn't moved the camera", () => {
 		const camera = create_camera({ animation_ms: 0 });
 		camera.set_viewport({ width: 1000, height: 800 });
 		camera.set_content_bounds({ x: 0, y: 0, w: 500, h: 400 });
-		camera.fit();
 
-		camera.set_content_bounds({ x: 0, y: 0, w: 20_000, h: 16_000 });
+		camera.set_content_bounds({ x: 0, y: 0, w: 600, h: 500 });
 
-		expect(camera.level()).toBe("map");
 		const t = camera.transform();
-		expect(t.x + 10_000 * t.scale).toBeCloseTo(500, 6);
-		expect(t.y + 8_000 * t.scale).toBeCloseTo(400, 6);
+		expect(t.x + 300 * t.scale).toBeCloseTo(500, 6);
+		expect(t.y + 250 * t.scale).toBeCloseTo(400, 6);
 
 		camera.dispose();
 	});
 
-	test("a viewport change re-fits while the user hasn't moved the camera", () => {
+	test("a viewport change re-frames while the user hasn't moved the camera", () => {
 		const camera = create_camera({ animation_ms: 0 });
-		camera.set_content_bounds({ x: 0, y: 0, w: 20_000, h: 16_000 });
+		camera.set_content_bounds({ x: 0, y: 0, w: 500, h: 400 });
 		camera.set_viewport({ width: 1200, height: 800 });
 
 		const t = camera.transform();
-		expect(t.scale).toBeLessThan(LEVEL_SCALE.map);
-		expect(t.x + 10_000 * t.scale).toBeCloseTo(600, 6);
+		expect(t.x + 250 * t.scale).toBeCloseTo(600, 6);
 
 		camera.dispose();
 	});
@@ -370,7 +367,7 @@ describe("re-fit until the user navigates", () => {
 		camera.dispose();
 	});
 
-	test("zoom_to counts as user navigation; fit() hands control back", () => {
+	test("zoom_to counts as user navigation; open() hands control back", () => {
 		const camera = create_camera({ animation_ms: 0 });
 		camera.set_viewport({ width: 1000, height: 800 });
 		camera.set_content_bounds({ x: 0, y: 0, w: 500, h: 400 });
@@ -379,9 +376,9 @@ describe("re-fit until the user navigates", () => {
 		camera.set_content_bounds({ x: 0, y: 0, w: 20_000, h: 16_000 });
 		expect(camera.level()).toBe("detail");
 
-		camera.fit();
+		camera.open();
 		camera.set_content_bounds({ x: 0, y: 0, w: 40_000, h: 32_000 });
-		expect(camera.level()).toBe("map");
+		expect(camera.level()).toBe("node");
 
 		camera.dispose();
 	});

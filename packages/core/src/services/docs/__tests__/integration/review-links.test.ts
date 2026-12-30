@@ -122,6 +122,31 @@ describe("queue links open real pages by slug", () => {
 	});
 });
 
+describe("a stage sign-off links to where it can be decided", () => {
+	test("the subject task while it has a checkpoint card, otherwise the approval task", async () => {
+		const { db, owner_id, project_id } = await seed();
+		const staged = await seed_task(db, owner_id, { project_id, stage: "plan" });
+		const unstaged = await seed_task(db, owner_id, { project_id });
+		const approvals: string[] = [];
+		for (const subject of [staged, unstaged]) {
+			const requested = await request_checkpoint(
+				db,
+				{ project_id, subject_kind: "stage", subject_id: subject.id, checkpoint: "plan", blocks: [] },
+				{ owner_id, auth_channel: "api" },
+			);
+			if (!requested.ok) throw new Error("checkpoint request failed");
+			approvals.push(requested.value.signoff.task_id);
+		}
+
+		const reviews = await pending_reviews(db, owner_id, new Set([owner_id]));
+		const path_for = (task_id: string) =>
+			reviews.ok ? reviews.value.find((item) => item.task_id === task_id)?.path : undefined;
+
+		expect(path_for(approvals[0])?.endsWith(`?node=${staged.id}`)).toBe(true);
+		expect(path_for(approvals[1])?.endsWith(`?node=${approvals[1]}`)).toBe(true);
+	});
+});
+
 describe("a deleted project's rows leave every queue, since its pages 404", () => {
 	for (const [name, gone] of [
 		["soft-deleted", { deleted: true }],

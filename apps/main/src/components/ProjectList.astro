@@ -1,0 +1,52 @@
+---
+import type { TagWithTypedColor, TaskWithDetails, UpstreamBlocker } from "@devpad/schema";
+import { Banner } from "@f0rbit/ui";
+import Outline from "@/components/solid/outline/outline";
+import { TaskSorter } from "@/components/solid/task-sorter";
+import type { OutlineData } from "@/utils/outline-data";
+
+export type ListData = {
+	tasks: TaskWithDetails[];
+	tags: TagWithTypedColor[];
+	upstream: Partial<Record<string, UpstreamBlocker[]>>;
+	error: string | null;
+};
+
+interface Props {
+	project: { id: string; slug: string; repo_owner: string | null };
+	user: { id: string; task_view: "list" | "grid" };
+	phone: boolean;
+	/** Set for the grouped view; `list` is set for the flat one. */
+	outline: OutlineData | null;
+	list: ListData | null;
+}
+
+const { project, user, phone, outline, list } = Astro.props;
+---
+
+{
+	outline && (
+		<Outline client:load project={{ id: project.id, name: project.slug, repoOwner: project.repo_owner }} ownerId={user.id} initial={outline} />
+	)
+}
+{
+	list?.error && (
+		<Banner tone="warning" data-testid="list-degraded" role="alert">
+			we couldn't load this project's tasks. reload to try again.
+		</Banner>
+	)
+}
+{
+	list && (
+		<TaskSorter
+			client:load
+			tasks={list.tasks}
+			project_map={{}}
+			defaultOption="upcoming"
+			tags={list.tags}
+			user_id={user.id}
+			defaultView={user.task_view || "list"}
+			scope={{ id: project.id, slug: project.slug, repo_owner: project.repo_owner, upstream: list.upstream, phone }}
+		/>
+	)
+}

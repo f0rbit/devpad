@@ -56,7 +56,7 @@ const gotoEditor = async (page: Page, task_id: string) => {
 };
 
 const gotoOutlineList = async (page: Page, project_id: string) => {
-	await page.goto(`/project/${project_id}?view=list`);
+	await page.goto(`/project/${project_id}?view=list&group=parent`);
 	await page.waitForLoadState("networkidle");
 	await expect(page.getByTestId("outline")).toBeVisible();
 };

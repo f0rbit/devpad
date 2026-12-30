@@ -8,17 +8,25 @@ import {
 	type TaskLink,
 	type UpstreamBlocker,
 } from "@devpad/schema";
-import { Breadcrumb, type BreadcrumbItem, Kbd, Popover, SegmentedControl } from "@f0rbit/ui";
+import { Breadcrumb, type BreadcrumbItem, Empty, Kbd, Popover, SegmentedControl } from "@f0rbit/ui";
 import { curveBumpX, curveBumpY, line } from "d3-shape";
 import ChevronUp from "lucide-solid/icons/chevron-up";
 import RotateCcw from "lucide-solid/icons/rotate-ccw";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
-import { CAMERA_LEVELS, create_camera, type CameraLevel, type ViewportSize } from "./camera";
-import CanvasNode, { map_pill_labelled, map_pill_shape, map_pills_labelled } from "./canvas-node";
+import {
+	CAMERA_LEVELS,
+	create_camera,
+	FRAME_MARGIN,
+	FRAME_TOP_INSET,
+	type CameraLevel,
+	type ViewportSize,
+} from "./camera";
+import CanvasNode, { map_pill_labelled, map_pill_shape, pill_tier } from "./canvas-node";
 import {
 	CANVAS_NODE_H,
 	CANVAS_NODE_W,
+	CLINE_H,
 	apply_view_overrides,
 	clip_edge_endpoints,
 	direct_route,
@@ -27,6 +35,7 @@ import {
 	type EdgeKind,
 	type LayoutOrientation,
 } from "./layout";
+import { compare_tasks, stable_order } from "./pack";
 import { fetch_node_projections, type NodeProjection } from "./projections";
 import { build_spatial_index } from "./spatial-index";
 
@@ -187,9 +196,6 @@ const PLACEMENT_CUE_MS = 3600;
 const CULL_CELL_SIZE = Math.max(CANVAS_NODE_W, CANVAS_NODE_H) * 2;
 const CULL_MARGIN = Math.max(CANVAS_NODE_W, CANVAS_NODE_H);
 
-/** The top HUD row (`top: 12px` + a ~32px control) plus breathing room — a constant, since the HUD's height doesn't follow viewport resizes. */
-const CANVAS_TOOLBAR_INSET_PX = 60;
-
 /** How long a viewport must sit still before `layoutViewport` (and therefore `layout_graph`'s orientation pick) updates — avoids re-running dagre twice on every resize-drag pixel. */
 const LAYOUT_VIEWPORT_DEBOUNCE_MS = 300;
 
@@ -235,7 +241,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	const [placementCueIds, setPlacementCueIds] = createSignal<ReadonlySet<string>>(new Set());
 	let viewportRef: HTMLDivElement | undefined;
 
-	const camera = create_camera({ fit_top_inset_px: CANVAS_TOOLBAR_INSET_PX });
+	const camera = create_camera({ fit_margin: FRAME_MARGIN, fit_top_inset_px: FRAME_TOP_INSET });
 	onCleanup(() => {
 		camera.dispose();
 	});
@@ -245,6 +251,11 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	const [initialFitDone, setInitialFitDone] = createSignal(false);
 	const [initialLoaded, setInitialLoaded] = createSignal(false);
 	const ready = () => initialFitDone() && initialLoaded() && !layoutPending();
+	// Latched: cards stay hidden until first framed, so none is painted in the wrong place.
+	const [revealed, setRevealed] = createSignal(false);
+	createEffect(() => {
+		if (ready()) setRevealed(true);
+	});
 
 	let layoutViewportTimer: ReturnType<typeof setTimeout> | undefined;
 	// The very FIRST REAL (non-zero) measurement applies immediately (no
@@ -273,7 +284,16 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 		clearTimeout(layoutViewportTimer);
 	});
 
-	const layout = createMemo(() => layout_graph(data().tasks, data().links, undefined, layoutViewport()));
+	// The free-card order is fixed for the session: a status change must not reshuffle the grid.
+	let card_order: readonly string[] = [];
+	const layout = createMemo(() => {
+		const { tasks, links, upstream } = data();
+		card_order = stable_order(card_order, tasks);
+		const extra_height = new Map(
+			tasks.map((t) => [t.id, (t.issue ? CLINE_H : 0) + (upstream_of(upstream, t.id).length > 0 ? CLINE_H : 0)]),
+		);
+		return layout_graph(tasks, links, undefined, layoutViewport(), { order: card_order, extra_height });
+	});
 	const edgeChips = createMemo(() => edge_chips_for(data().tasks, data().links, data().upstream));
 	/** Graph rows carry the AD-19 ownership facts — layout nodes hold the plain `Task`, so the chip props read them from here. */
 	const graphTaskById = createMemo(() => new Map(data().tasks.map((t) => [t.id, t])));
@@ -286,13 +306,44 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 		return counts;
 	});
 	const [shortcutsOpen, setShortcutsOpen] = createSignal(false);
-	const pillsLabelled = createMemo(() => map_pills_labelled(transform().scale));
+	const pillTier = createMemo(() => pill_tier(transform().scale));
 	const placedLayout = createMemo(() => apply_view_overrides(layout(), undefined, pins()));
 	const nodeById = createMemo(() => new Map(placedLayout().nodes.map((node) => [node.task.id, node])));
 
+	/** What the opening view frames: work in progress, else ready or high-priority work. */
+	const activeTasks = createMemo(() => {
+		const chips = edgeChips();
+		const open = data().tasks.filter((t) => t.progress !== "COMPLETED");
+		const doing = open.filter((t) => t.progress === "IN_PROGRESS");
+		const pool = doing.length > 0 ? doing : open.filter((t) => chips.get(t.id)?.ready || t.priority === "HIGH");
+		return pool.toSorted(compare_tasks);
+	});
+
 	createEffect(() => {
 		const l = placedLayout();
+		const by_id = nodeById();
+		camera.set_active(
+			activeTasks().flatMap((task) => {
+				const node = by_id.get(task.id);
+				if (!node) return [];
+				const h = node.h ?? CANVAS_NODE_H;
+				return [{ x: node.x - CANVAS_NODE_W / 2, y: node.y - h / 2, w: CANVAS_NODE_W, h }];
+			}),
+		);
 		camera.set_content_bounds(l.nodes.length > 0 ? l.bounds : null);
+	});
+
+	/** How many cards have their centre on screen right now. */
+	const viewCounts = createMemo(() => {
+		const viewport = viewportSize();
+		const t = transform();
+		const nodes = placedLayout().nodes;
+		const in_view = nodes.filter((node) => {
+			const x = node.x * t.scale + t.x;
+			const y = node.y * t.scale + t.y;
+			return x >= 0 && x <= viewport.width && y >= 0 && y <= viewport.height;
+		}).length;
+		return { in_view, off_screen: viewport.width > 0 ? nodes.length - in_view : 0 };
 	});
 
 	// Keeps `zoom_to`/HUD level buttons framed on the selected node instead of
@@ -312,9 +363,9 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 			l.nodes.map((node) => ({
 				id: node.task.id,
 				x: node.x - CANVAS_NODE_W / 2,
-				y: node.y - CANVAS_NODE_H / 2,
+				y: node.y - (node.h ?? CANVAS_NODE_H) / 2,
 				w: CANVAS_NODE_W,
-				h: CANVAS_NODE_H,
+				h: node.h ?? CANVAS_NODE_H,
 			})),
 			CULL_CELL_SIZE,
 		);
@@ -356,7 +407,8 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	let projections_loaded = false;
 	createEffect(() => {
 		const level = stableLevel();
-		if (level !== "node" && level !== "detail") return;
+		// Waits for the first graph read, which would otherwise mark this load stale.
+		if (!initialLoaded() || (level !== "node" && level !== "detail")) return;
 		if (projections_loaded) return;
 		projections_loaded = true;
 		run_task(
@@ -365,7 +417,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 		);
 	});
 
-	// P3.3 — one-time placement cue for agent-created nodes the instant the
+	// P3.3 — one-time placement cue for agent-created nodes the first time the
 	// camera leaves `map` (mirrors the UX contract's single `placement_note`
 	// flash rather than re-showing on every subsequent zoom).
 	let cue_shown = false;
@@ -425,7 +477,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 
 		// The first non-zero size drives the initial framing: viewport first,
 		// then the signal (unbatched, so the layout memo + `set_content_bounds`
-		// effect flush synchronously), then fit against the settled bounds.
+		// effect flush synchronously), then open against the settled bounds.
 		let initial_fit_done = false;
 		const observer = new ResizeObserver((entries) => {
 			const entry = entries[0];
@@ -435,7 +487,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 			setViewportSize(size);
 			if (initial_fit_done) return;
 			initial_fit_done = true;
-			camera.fit();
+			camera.open();
 			setInitialFitDone(true);
 		});
 		observer.observe(viewport);
@@ -536,6 +588,10 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 				schedule_save(next_pins);
 			}
 			suppress_click_for = node_drag.id;
+			// The drop re-renders the card, so often no click follows: don't swallow the next real one.
+			setTimeout(() => {
+				suppress_click_for = null;
+			}, 0);
 		}
 		setDragPreview(null);
 		node_drag = null;
@@ -636,7 +692,7 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 		const dragging_id = dragPreview()?.id ?? null;
 		const level = stableLevel();
 		const canvas_scale = transform().scale;
-		const labelled = map_pills_labelled(canvas_scale);
+		const tier = pill_tier(canvas_scale);
 		return placedLayout()
 			.edges.filter((edge) => is_visible(edge.src_id) || is_visible(edge.dst_id))
 			.flatMap((edge) => {
@@ -647,14 +703,14 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 				const dst_pos = node_position(dst);
 				const is_dragging_edge = dragging_id !== null && (edge.src_id === dragging_id || edge.dst_id === dragging_id);
 				const raw_points = is_dragging_edge ? direct_route(src_pos, dst_pos) : edge.points;
-				const shape = (task: Task) =>
+				const shape = ({ task, h }: { task: Task; h?: number }) =>
 					level === "map"
-						? map_pill_shape(task, canvas_scale, map_pill_labelled(task, labelled, task.id === selectedId()))
-						: shape_for(task, level, canvas_scale);
+						? map_pill_shape(task, canvas_scale, map_pill_labelled(task, tier, task.id === selectedId()))
+						: shape_for(task, level, canvas_scale, h);
 				const points = clip_edge_endpoints(
 					raw_points,
-					{ x: src_pos.x, y: src_pos.y, shape: shape(src.task) },
-					{ x: dst_pos.x, y: dst_pos.y, shape: shape(dst.task) },
+					{ x: src_pos.x, y: src_pos.y, shape: shape(src) },
+					{ x: dst_pos.x, y: dst_pos.y, shape: shape(dst) },
 				);
 				return [{ ...edge, points }];
 			});
@@ -697,43 +753,42 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 	]);
 
 	return (
-		<div
-			ref={viewportRef}
-			class="canvas-viewport"
-			classList={{ "canvas-viewport-moving": camera.is_moving() }}
-			data-testid="canvas-viewport"
-			data-canvas-ready={ready() ? "true" : "false"}
-			data-camera-settled={String(!camera.is_moving())}
-			data-layout-rankdir={placedLayout().rankdir}
-			aria-label="project canvas"
-			tabIndex={0}
-			onPointerDown={on_pointer_down}
-			onPointerMove={on_pointer_move}
-			onPointerUp={on_pointer_up}
-			onPointerLeave={on_pointer_up}
-			onKeyDown={(e) => {
-				// HUD controls own their keys (the zoom control's arrows, Escape in a popover).
-				if (in_hud(e.target)) return;
-				if (e.key === "?") {
-					e.preventDefault();
-					setShortcutsOpen((open) => !open);
-					return;
-				}
-				if ((e.key === "Escape" || e.key === "Backspace") && (selectedId() !== null || ancestors().length > 0)) {
-					e.preventDefault();
-					travel_up();
-					return;
-				}
-				if (e.key === "Enter" && selectedId() !== null) {
-					const id = selectedId();
-					if (id) run_task(travel_to(id), { component: "canvas-surface", action: "travel" });
-					return;
-				}
-				camera.handle_key(e);
-			}}
-		>
-			<div class="canvas-hud canvas-hud-top" data-canvas-hud>
-				<Breadcrumb class="canvas-hud-glass" label="canvas location" items={crumbs()} data-testid="canvas-breadcrumb" />
+		<div class="canvas-surface">
+			<div class="canvas-toolbar" data-canvas-hud data-testid="canvas-toolbar">
+				<Breadcrumb class="canvas-crumbs" label="canvas location" items={crumbs()} data-testid="canvas-breadcrumb" />
+				<span class="canvas-toolbar-spacer" />
+				<Show when={pinnedCount() > 0 || saveFailed()}>
+					<p class="canvas-layout-pins">
+						<Show when={pinnedCount() > 0}>
+							<strong>{`${String(pinnedCount())} pinned`}</strong>
+						</Show>
+						<Show when={saveFailed()}>
+							<span class="canvas-layout-unsaved" data-testid="canvas-layout-unsaved">
+								unsaved
+							</span>
+						</Show>
+						<Show when={pinnedCount() > 0}>
+							<button type="button" class="canvas-tool-btn" data-testid="canvas-reset-layout" onClick={reset_layout}>
+								<RotateCcw size={12} aria-hidden="true" />
+								reset layout
+							</button>
+						</Show>
+					</p>
+				</Show>
+				<button
+					type="button"
+					class="canvas-tool-btn"
+					data-testid="canvas-fit"
+					onClick={() => {
+						if (stableLevel() === "map") camera.open();
+						else camera.fit();
+					}}
+				>
+					{stableLevel() === "map" ? "active work" : "fit all"}
+					<Show when={stableLevel() !== "map"}>
+						<Kbd>0</Kbd>
+					</Show>
+				</button>
 				<SegmentedControl
 					class="canvas-zoom"
 					size="sm"
@@ -748,82 +803,145 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 			</div>
 
 			<div
-				class="canvas-world"
-				classList={{ "canvas-world-moving": camera.is_moving() || !ready() }}
-				style={{
-					transform: `translate(${String(transform().x)}px, ${String(transform().y)}px) scale(${String(transform().scale)})`,
-					// Exposed so map-tier dots/fold-pills can counter-scale themselves
-					// back up to a legible on-screen floor (`.canvas-node[data-lod="map"]`
-					// in main.css) — the SAME "stay legible regardless of camera zoom"
-					// idea as `.canvas-edge`'s `vector-effect: non-scaling-stroke`,
-					// generalised to plain HTML elements via a CSS custom property.
-					"--canvas-scale": String(transform().scale),
+				ref={viewportRef}
+				class="canvas-viewport"
+				classList={{ "canvas-viewport-moving": camera.is_moving() }}
+				data-testid="canvas-viewport"
+				data-canvas-ready={ready() ? "true" : "false"}
+				data-camera-settled={String(!camera.is_moving())}
+				data-layout-rankdir={placedLayout().rankdir}
+				aria-label="project canvas"
+				tabIndex={0}
+				onPointerDown={on_pointer_down}
+				onPointerMove={on_pointer_move}
+				onPointerUp={on_pointer_up}
+				onPointerLeave={on_pointer_up}
+				onKeyDown={(e) => {
+					// HUD controls own their keys (Escape in a popover).
+					if (in_hud(e.target)) return;
+					if (e.key === "?") {
+						e.preventDefault();
+						setShortcutsOpen((open) => !open);
+						return;
+					}
+					if ((e.key === "Escape" || e.key === "Backspace") && (selectedId() !== null || ancestors().length > 0)) {
+						e.preventDefault();
+						travel_up();
+						return;
+					}
+					if (e.key === "Enter" && selectedId() !== null) {
+						const id = selectedId();
+						if (id) run_task(travel_to(id), { component: "canvas-surface", action: "travel" });
+						return;
+					}
+					camera.handle_key(e);
 				}}
 			>
-				<svg class="canvas-edges" aria-hidden="true">
-					<defs>
-						<For each={TASK_LINK_KINDS}>
-							{(kind) => (
-								<marker
-									id={arrow_id_for(kind)}
-									viewBox="0 0 10 10"
-									refX="9"
-									refY="5"
-									markerWidth="7"
-									markerHeight="7"
-									orient="auto-start-reverse"
-								>
-									<path d="M0,0 L10,5 L0,10 z" class={`canvas-arrowhead ${EDGE_CLASS[kind]}-arrowhead`} />
-								</marker>
+				<Show when={viewCounts().off_screen > 0}>
+					<p class="canvas-hud canvas-hud-view canvas-hud-glass" data-canvas-hud data-testid="canvas-view-count">
+						{`${String(viewCounts().in_view)} in view · ${String(viewCounts().off_screen)} off screen`}
+					</p>
+				</Show>
+				<Show when={data().tasks.length === 0}>
+					<div class="canvas-empty">
+						<Empty title="no tasks yet" description="tasks you add to this project show up here" />
+					</div>
+				</Show>
+
+				<div
+					class="canvas-world"
+					classList={{
+						"canvas-world-moving": camera.is_moving() || !ready(),
+						"canvas-world-pending": !revealed(),
+					}}
+					style={{
+						transform: `translate(${String(transform().x)}px, ${String(transform().y)}px) scale(${String(transform().scale)})`,
+						// Exposed so map-tier dots/fold-pills can counter-scale themselves
+						// back up to a legible on-screen floor (`.canvas-node[data-lod="map"]`
+						// in main.css) — the SAME "stay legible regardless of camera zoom"
+						// idea as `.canvas-edge`'s `vector-effect: non-scaling-stroke`,
+						// generalised to plain HTML elements via a CSS custom property.
+						"--canvas-scale": String(transform().scale),
+					}}
+				>
+					<svg class="canvas-edges" aria-hidden="true">
+						<defs>
+							<For each={TASK_LINK_KINDS}>
+								{(kind) => (
+									<marker
+										id={arrow_id_for(kind)}
+										viewBox="0 0 10 10"
+										refX="9"
+										refY="5"
+										markerWidth="7"
+										markerHeight="7"
+										orient="auto-start-reverse"
+									>
+										<path d="M0,0 L10,5 L0,10 z" class={`canvas-arrowhead ${EDGE_CLASS[kind]}-arrowhead`} />
+									</marker>
+								)}
+							</For>
+						</defs>
+						<For each={renderableEdges()}>
+							{(edge) => (
+								<path
+									d={path_for(edge.points, placedLayout().rankdir)}
+									class={`canvas-edge ${EDGE_CLASS[edge.kind]}`}
+									classList={{ "canvas-edge-selected": selected_edge_ids().has(edge.id) }}
+									data-edge-kind={edge.kind}
+									data-edge-src={edge.src_id}
+									data-edge-dst={edge.dst_id}
+									marker-end={edge.kind === "hierarchy" ? undefined : `url(#${arrow_id_for(edge.kind)})`}
+								/>
 							)}
 						</For>
-					</defs>
-					<For each={renderableEdges()}>
-						{(edge) => (
-							<path
-								d={path_for(edge.points, placedLayout().rankdir)}
-								class={`canvas-edge ${EDGE_CLASS[edge.kind]}`}
-								classList={{ "canvas-edge-selected": selected_edge_ids().has(edge.id) }}
-								data-edge-kind={edge.kind}
-								data-edge-src={edge.src_id}
-								data-edge-dst={edge.dst_id}
-								marker-end={edge.kind === "hierarchy" ? undefined : `url(#${arrow_id_for(edge.kind)})`}
+					</svg>
+					<Show when={placedLayout().unlinked}>
+						{(label) => (
+							<p
+								class="canvas-unlinked"
+								data-testid="canvas-unlinked"
+								style={{ left: `${String(label().x)}px`, top: `${String(label().y)}px` }}
+							>
+								{`${String(label().count)} unlinked`}
+							</p>
+						)}
+					</Show>
+					<For each={placedLayout().nodes}>
+						{(node) => (
+							<CanvasNode
+								task={node.task}
+								x={node_position(node).x}
+								y={node_position(node).y}
+								height={node.h ?? CANVAS_NODE_H}
+								unlinked={placedLayout().isolates?.has(node.task.id) ?? false}
+								level={stableLevel()}
+								selected={selectedId() === node.task.id}
+								visible={is_visible(node.task.id)}
+								pinned={Object.hasOwn(pins(), node.task.id)}
+								programmatic={placedLayout().programmaticIds.has(node.task.id)}
+								blocked={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).blocked}
+								ready={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).ready}
+								issue={graphTaskById().get(node.task.id)?.issue ?? null}
+								upstream={upstream_of(data().upstream, node.task.id)}
+								repoOwner={props.repoOwner}
+								connections={connectionCounts().get(node.task.id) ?? 0}
+								labelled={map_pill_labelled(node.task, pillTier(), selectedId() === node.task.id)}
+								showPlacementCue={placementCueIds().has(node.task.id)}
+								projection={
+									stableLevel() === "node" || stableLevel() === "detail"
+										? (projections().get(node.task.id) ?? null)
+										: undefined
+								}
+								onSelect={on_node_select}
+								onPointerDownNode={on_node_pointer_down}
 							/>
 						)}
 					</For>
-				</svg>
-				<For each={placedLayout().nodes}>
-					{(node) => (
-						<CanvasNode
-							task={node.task}
-							x={node_position(node).x}
-							y={node_position(node).y}
-							level={stableLevel()}
-							selected={selectedId() === node.task.id}
-							visible={is_visible(node.task.id)}
-							pinned={Object.hasOwn(pins(), node.task.id)}
-							programmatic={placedLayout().programmaticIds.has(node.task.id)}
-							blocked={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).blocked}
-							ready={(edgeChips().get(node.task.id) ?? NO_EDGE_CHIPS).ready}
-							issue={graphTaskById().get(node.task.id)?.issue ?? null}
-							upstream={upstream_of(data().upstream, node.task.id)}
-							repoOwner={props.repoOwner}
-							connections={connectionCounts().get(node.task.id) ?? 0}
-							labelled={map_pill_labelled(node.task, pillsLabelled(), selectedId() === node.task.id)}
-							showPlacementCue={placementCueIds().has(node.task.id)}
-							projection={
-								stableLevel() === "node" || stableLevel() === "detail"
-									? (projections().get(node.task.id) ?? null)
-									: undefined
-							}
-							onSelect={on_node_select}
-							onPointerDownNode={on_node_pointer_down}
-						/>
-					)}
-				</For>
+				</div>
 			</div>
 
-			<div class="canvas-hud canvas-hud-bottom" data-canvas-hud>
+			<div class="canvas-hud-bottom" data-canvas-hud>
 				<div class="canvas-hud-group">
 					<Popover
 						label="edge legend"
@@ -861,25 +979,10 @@ function CanvasSurfaceContent(props: CanvasSurfaceProps) {
 							<span data-testid="canvas-layout-rankdir">{placedLayout().rankdir}</span>
 						</p>
 					</Popover>
-					<Show when={pinnedCount() > 0 || saveFailed()}>
-						<p class="canvas-hud-glass canvas-layout-pins">
-							<Show when={pinnedCount() > 0}>
-								<strong>{`${String(pinnedCount())} pinned`}</strong>
-							</Show>
-							<Show when={saveFailed()}>
-								<span class="canvas-layout-unsaved" data-testid="canvas-layout-unsaved">
-									unsaved
-								</span>
-							</Show>
-							<Show when={pinnedCount() > 0}>
-								<button type="button" class="canvas-reset-btn" data-testid="canvas-reset-layout" onClick={reset_layout}>
-									<RotateCcw size={12} aria-hidden="true" />
-									reset
-								</button>
-							</Show>
-						</p>
-					</Show>
 				</div>
+				<Show when={renderableEdges().length > 0}>
+					<p class="canvas-caption">Solid: parent to child · Dashed arrow: blocks</p>
+				</Show>
 				<Popover
 					label="keyboard shortcuts"
 					placement="top-end"

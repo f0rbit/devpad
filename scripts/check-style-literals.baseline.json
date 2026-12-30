@@ -5,8 +5,8 @@
 			"why": "per-node world position and size from the dagre layout (left/top/width/height) plus culling (display), for the card and its detail overlay"
 		},
 		"apps/main/src/components/solid/canvas/canvas-surface.tsx": {
-			"count": 1,
-			"why": "the camera transform (translate/scale) and the --canvas-scale custom property, recomputed every frame"
+			"count": 2,
+			"why": "the camera transform (translate/scale) and the --canvas-scale custom property, recomputed every frame; the free-grid heading's world position from the layout"
 		},
 		"apps/main/src/components/solid/pipelines/pipeline-dashboard.tsx": {
 			"count": 1,

@@ -57,6 +57,9 @@ function graph_error_response(
 	// never overrides this, so /done (through the engine) lands here too.
 	if (error.kind === "github_owned")
 		return c.json({ error: "github_owned", fields: error.fields, url: error.url, message: error.message }, 409);
+	if (error.kind === "signoff_required") {
+		return c.json({ error: error.message, code: error.kind, task_id: error.task_id }, 409);
+	}
 	if (error.kind === "conflict") return c.json({ error: error.message }, 409);
 	if (error.kind === "protected")
 		return c.json(
@@ -180,6 +183,9 @@ app.patch("/", requireAuth, zValidator("json", upsert_todo), async (c) => {
 		// through the same engine as `/done`; approval_channel is 403 here too.
 		if (result.error.kind === "approval_channel") {
 			return c.json({ error: result.error.message, task_id: result.error.task_id }, 403);
+		}
+		if (result.error.kind === "signoff_required") {
+			return c.json({ error: result.error.message, code: result.error.kind, task_id: result.error.task_id }, 409);
 		}
 		// devpad-inbox (task 1.4, AD-6) — mirrored task's title/description are
 		// github-owned; `force` does not override.
@@ -565,6 +571,10 @@ app.post("/apply", requireAuth, zValidator("json", apply_request), async (c) => 
 					},
 					409,
 				);
+			}
+			if (result.error.error.kind === "signoff_required") {
+				const { message, kind, task_id } = result.error.error;
+				return c.json({ error: message, code: kind, task_id, op_index: result.error.op_index }, 409);
 			}
 			return c.json(
 				{ error: result.error.error.kind, op_index: result.error.op_index, details: result.error.error },

@@ -268,9 +268,10 @@ const open_lens = async (page: Page, key: "g" | "m", testid: string): Promise<vo
 	});
 };
 
-// ─── the list ────────────────────────────────────────────────────────
+// ─── the list, grouped by parent ─────────────────────────────────────
 
-const OUTLINE_LIST: StateTarget = { app: "main", template: PROJECT_HOME, context: "outline", variant: "?view=list" };
+const GROUPED = "?view=list&group=parent";
+const OUTLINE_LIST: StateTarget = { app: "main", template: PROJECT_HOME, context: "outline", variant: GROUPED };
 const CANVAS_STAGING: StateTarget = {
 	app: "main",
 	template: PROJECT_HOME,
@@ -280,9 +281,9 @@ const CANVAS_STAGING: StateTarget = {
 // ─── devpad inbox (task 5.7) ─────────────────────────────────────────
 
 const INBOX_UP: StateTarget = { app: "main", template: PROJECT_HOME, context: "inbox · mirror" };
-const INBOX_UP_LIST: StateTarget = { ...INBOX_UP, variant: "?view=list" };
+const INBOX_UP_LIST: StateTarget = { ...INBOX_UP, variant: GROUPED };
 const INBOX_CANVAS: StateTarget = { app: "main", template: PROJECT_HOME, context: "inbox · consumer" };
-const INBOX_CANVAS_LIST: StateTarget = { ...INBOX_CANVAS, variant: "?view=list" };
+const INBOX_CANVAS_LIST: StateTarget = { ...INBOX_CANVAS, variant: GROUPED };
 const ACCOUNT: StateTarget = { app: "main", template: "/account" };
 const INBOX_SETTINGS: StateTarget = {
 	app: "main",

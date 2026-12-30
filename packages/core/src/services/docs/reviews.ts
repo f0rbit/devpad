@@ -24,6 +24,7 @@ import {
 import type { Database } from "@devpad/schema/database/types";
 import { ok, type Result } from "@f0rbit/corpus";
 import { and, eq, isNull, ne, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { batchedQuery } from "../batch.js";
 import type { ServiceError } from "../errors.js";
 import { open_human_task } from "../graph/human-tasks.js";
@@ -32,6 +33,7 @@ import { is_operator, type Operators } from "../pipelines/operators.js";
 import { project_path } from "../project-path.js";
 
 async function pending_signoffs(db: Database, owner_id: string): Promise<ReviewItem[]> {
+	const subject = alias(task, "subject_task");
 	const rows = await db
 		.select({
 			id: signoff.id,
@@ -41,11 +43,17 @@ async function pending_signoffs(db: Database, owner_id: string): Promise<ReviewI
 			created_at: signoff.created_at,
 			project_id: task.project_id,
 			owner_id: task.owner_id,
+			task_id: task.id,
 			project_slug: project.project_id,
+			subject_stage: subject.stage,
 		})
 		.from(signoff)
 		.innerJoin(task, eq(signoff.task_id, task.id))
 		.leftJoin(project, eq(task.project_id, project.id))
+		.leftJoin(
+			subject,
+			and(eq(signoff.subject_id, subject.id), eq(subject.project_id, task.project_id), eq(subject.deleted, false)),
+		)
 		.where(
 			and(
 				isNull(signoff.decision),
@@ -58,6 +66,7 @@ async function pending_signoffs(db: Database, owner_id: string): Promise<ReviewI
 	return rows.map((row) => ({
 		kind: "signoff",
 		subject_id: row.id,
+		task_id: row.task_id,
 		title: `${row.checkpoint} checkpoint — ${row.subject_kind}/${row.subject_id}`,
 		project_id: row.project_id,
 		created_at: row.created_at,
@@ -72,7 +81,10 @@ async function pending_signoffs(db: Database, owner_id: string): Promise<ReviewI
 				? "/todo"
 				: project_path(
 						row.project_slug,
-						row.subject_kind === "doc_version" ? `/docs?doc=${row.subject_id}` : `/work?node=${row.subject_id}`,
+						row.subject_kind === "doc_version"
+							? `/docs?doc=${row.subject_id}`
+							: // Only a subject at plan or review has a checkpoint card; otherwise decide on the approval task.
+								`/work?node=${row.subject_stage === "plan" || row.subject_stage === "review" ? row.subject_id : row.task_id}`,
 					),
 	}));
 }

@@ -1,49 +1,43 @@
 import dagre, { type GraphLabel, type NodeLabel } from "@dagrejs/dagre";
 import type { Task, TaskLink } from "@devpad/schema";
-import type { CameraLevel, ContentBounds, ViewportSize } from "./camera";
+import {
+	type CameraLevel,
+	type ContentBounds,
+	FRAME_MARGIN,
+	FRAME_TOP_INSET,
+	READABLE_SCALE,
+	type ViewportSize,
+} from "./camera";
+import {
+	best_columns,
+	columns_within,
+	type GridSpec,
+	type Offset,
+	pack_shelves,
+	partition_graph,
+	stable_order,
+} from "./pack";
 
 export type NodeSize = { readonly width: number; readonly height: number };
 
-/**
- * Fold kinds (goal/milestone) show a title at every LOD (even `map`) instead
- * of collapsing to a bare dot — purely a `canvas-node.tsx` content decision
- * now that the box itself (below) no longer varies by kind or LOD.
- */
+/** Fold kinds (goal/milestone) show a title at every LOD (even `map`) instead of collapsing to a bare dot. */
 export const FOLD_KINDS: ReadonlySet<Task["kind"]> = new Set(["milestone", "goal"]);
 
 /**
- * ONE fixed world-space box for every node, regardless of kind or camera
- * LOD — Tom's staging feedback ("space things out better so when we zoom in
- * things are still spaced properly") traced to the box dagre reserved for
- * spacing (`CANVAS_NODE_W`/`H`, a single uniform size) disagreeing with the
- * box `canvas-node.tsx` actually RENDERED, which used to grow per LOD up to
- * 320x300 at `detail` — bigger than dagre had reserved, so a zoomed-in card
- * could grow past its allocated footprint and overlap a neighbour. There is
- * exactly one reserved/rendered box, always this size: LOD only swaps INNER
- * content (`canvas-node.tsx`) and the `map`-tier dot/pill treatment is a pure
- * CSS `transform: scale` DOWN into that same fixed box — it never changes the
- * box's actual width/height, so it can never grow past what dagre reserved
- * for it.
- *
- * **Sized to `node`-tier content, not a round number** — Tom's staging
- * feedback ("the boxes should be smaller"): the previous 260x200 box left
- * ~60% empty chrome below the title/meta/chip-row content, which actually
- * needs roughly 240x104 (head: title + meta line + 31px ring, padding
- * 15/8px ≈54px; body: border + one chip row + padding ≈54px). `detail`'s
- * extra content (description/sparkline) no longer grows this box at all — it
- * renders as a separate `.canvas-node-detail-overlay`, absolutely positioned
- * in the world layer OUTSIDE this box (see `canvas-node.tsx`), so it may
- * overlap a neighbour without needing dagre to reserve space for it. Node/
- * detail content (title + kind/status meta + one chip row) is structurally
- * IDENTICAL for fold (`milestone`/`goal`) and non-fold kinds at this LOD —
- * fold kinds only differ at `map` (dot vs. pill, a pure CSS transform, never
- * a box-size change) — so a single uniform box for every kind is correct,
- * not a simplification. `node_size_for` keeps a `kind` parameter anyway (a
- * future kind-specific size has exactly one call site to change) but every
- * kind currently maps to the same box.
+ * The reserved AND drawn card box at every LOD: a two-line title, the kind
+ * line and two rows of footer chips. A card with GitHub/upstream lines is
+ * taller by `CLINE_H` per line, reserved per task (`LaidOutNode.h`), so what
+ * dagre and the grid reserve is always what `canvas-node.tsx` draws.
  */
 export const CANVAS_NODE_W = 240;
-export const CANVAS_NODE_H = 108;
+export const CANVAS_NODE_H = 136;
+export const CLINE_H = 31;
+
+const GRID: GridSpec = { card: { w: CANVAS_NODE_W, h: CANVAS_NODE_H }, gap: 16 };
+const COMPONENT_GAP = 64;
+const UNLINKED_LABEL_H = 28;
+/** Assumed viewport before the real one is measured (SSR, unit tests). */
+const DEFAULT_VIEWPORT: ViewportSize = { width: 1200, height: 800 };
 
 export function node_size_for(_kind: Task["kind"]): NodeSize {
 	return { width: CANVAS_NODE_W, height: CANVAS_NODE_H };
@@ -51,28 +45,20 @@ export function node_size_for(_kind: Task["kind"]): NodeSize {
 
 /**
  * `hierarchy` is a structural edge derived from `parent_id` — never a row in
- * `task_link` — so it isn't part of `TASK_LINK_KINDS`. It's added purely so
- * dagre's LR ranking follows the goal -> milestone -> task -> subtask tree
- * instead of treating every node as a disconnected island; the surface
- * renders it as a thin/muted line with no arrowhead (containment, not a
- * directional relationship).
+ * `task_link` — so it isn't part of `TASK_LINK_KINDS`. It's added so dagre's
+ * ranking follows the goal -> milestone -> task -> subtask tree; the surface
+ * renders it as a thin/muted line with no arrowhead.
  */
 export type EdgeKind = TaskLink["kind"] | "hierarchy";
 
 /**
- * dagre's own rank direction. Chosen per-graph by `layout_graph` (see below)
- * rather than hardcoded — a graph that's naturally deep-and-narrow (many
- * ranks, few siblings) fits a landscape viewport well as `LR`; a graph
- * that's shallow-and-wide (few ranks, many siblings — e.g. one milestone
- * with ~20 direct children) fits better as `TB`, ranks stacking vertically
- * instead of one rank ballooning tall. dagre still owns BOTH the node
- * positions AND the edge routing for whichever direction is picked — never
- * reflowed after the fact (see the reverted `wrap_dense_ranks`: moving nodes
- * post-layout without re-routing edges produced a hairball, PR #152 review).
+ * dagre's own rank direction, chosen per graph by `layout_graph`. dagre owns
+ * BOTH node positions AND edge routing inside a connected component; the
+ * packer only ever translates a whole component together with its edge paths.
  */
 export type LayoutOrientation = "LR" | "TB";
 
-export type LaidOutNode = { readonly task: Task; readonly x: number; readonly y: number };
+export type LaidOutNode = { readonly task: Task; readonly x: number; readonly y: number; readonly h?: number };
 export type LaidOutEdge = {
 	readonly id: string;
 	readonly kind: EdgeKind;
@@ -80,11 +66,29 @@ export type LaidOutEdge = {
 	readonly src_id: string;
 	readonly dst_id: string;
 };
+/** The free-card grid's heading: how many tasks it holds and where its baseline sits (world coords). */
+export type UnlinkedLabel = { readonly count: number; readonly x: number; readonly y: number };
+/** The free-card grid's top-left corner and column count. */
+export type FreeGrid = { readonly x: number; readonly y: number; readonly columns: number };
+
 export type GraphLayout = {
 	readonly nodes: readonly LaidOutNode[];
 	readonly edges: readonly LaidOutEdge[];
 	readonly bounds: ContentBounds;
 	readonly rankdir: LayoutOrientation;
+	/** Task ids of each connected component. */
+	readonly components?: readonly (readonly string[])[];
+	/** Tasks with no in-project parent, child or link; they sit in the grid. */
+	readonly isolates?: ReadonlySet<string>;
+	readonly grid?: FreeGrid | null;
+	readonly unlinked?: UnlinkedLabel | null;
+};
+
+export type LayoutOptions = {
+	/** The session's card order for the free grid (see `stable_order`); defaults to the sorted order. */
+	readonly order?: readonly string[];
+	/** Extra card height per task id (GitHub/upstream lines). */
+	readonly extra_height?: ReadonlyMap<string, number>;
 };
 
 type EdgeLabel = {
@@ -100,56 +104,43 @@ const hierarchy_edge_id = (parent_id: string, child_id: string): string => `hier
 const EMPTY_BOUNDS: ContentBounds = { x: 0, y: 0, w: 0, h: 0 };
 export const EMPTY_LAYOUT: GraphLayout = { nodes: [], edges: [], bounds: EMPTY_BOUNDS, rankdir: "LR" };
 
-/** Above this many tasks, running dagre TWICE (once per candidate `rankdir`) just to compare fit scores isn't worth the extra layout pass — falls back to the fixed `LR` default matching pre-orientation behaviour. */
+/** Above this many tasks, running dagre TWICE just to compare orientations isn't worth it — `LR` it is. */
 const ORIENTATION_COMPARE_TASK_CAP = 500;
 
-/**
- * Single dagre pass for one `rankdir` candidate — factored out of
- * `layout_graph` so orientation selection (below) can run it twice (once per
- * candidate direction) without duplicating the graph-building logic.
- */
+const height_of = (id: string, extra: ReadonlyMap<string, number> | undefined): number =>
+	CANVAS_NODE_H + (extra?.get(id) ?? 0);
+
+type Piece = { readonly nodes: LaidOutNode[]; readonly edges: LaidOutEdge[] };
+
+/** One dagre pass over one connected component. */
 function run_dagre(
 	tasks: readonly Task[],
 	links: readonly TaskLink[],
-	node_size: NodeSize,
 	rankdir: LayoutOrientation,
-): { readonly nodes: LaidOutNode[]; readonly edges: LaidOutEdge[] } {
+	extra: ReadonlyMap<string, number> | undefined,
+): Piece {
 	// `multigraph: true` — a hierarchy edge and a task_link edge can share the
-	// same (parent, child) pair, and dagre's default single-edge graph would
-	// silently overwrite one with the other. `acyclicer: "greedy"` is a
-	// defensive no-op for the hierarchy edges specifically (a cycle is
-	// impossible via `parent_id` — guarded elsewhere) but keeps dagre robust
-	// if a future edge source ever introduces one.
+	// same (parent, child) pair. `acyclicer: "greedy"` keeps dagre robust if a
+	// future edge source ever introduces a cycle.
 	const g = new dagre.graphlib.Graph<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
-	// Spacing per Tom's staging feedback ("space things out better") — at
-	// least 0.6x the card's width between siblings and a full card width
-	// between ranks, so the fixed `node_size_for` box (see above) always has
-	// visible breathing room around it, not just enough to avoid touching.
-	// Scaled with `CANVAS_NODE_W` (the smaller content-sized box) rather than
-	// hardcoded, so a future box resize doesn't silently drift below either
-	// minimum.
 	g.setGraph({
 		rankdir,
-		nodesep: Math.round(node_size.width * 0.65),
-		ranksep: Math.round(node_size.width * 1.15),
-		marginx: 32,
-		marginy: 32,
+		nodesep: Math.round(CANVAS_NODE_W * 0.3),
+		ranksep: Math.round(CANVAS_NODE_W * 0.4),
 		acyclicer: "greedy",
 	});
 
 	const id_set = new Set(tasks.map((task) => task.id));
-	for (const task of tasks) g.setNode(task.id, { width: node_size.width, height: node_size.height });
+	for (const task of tasks) g.setNode(task.id, { width: CANVAS_NODE_W, height: height_of(task.id, extra) });
 
-	// Hierarchy edges (parent -> child) first, so dagre's rank assignment
-	// follows the goal/milestone/task tree — without these, tasks with no
-	// `task_link` are disconnected islands dagre ranks arbitrarily.
+	// Hierarchy edges first, so dagre's rank assignment follows the task tree.
 	for (const task of tasks) {
 		if (!task.parent_id || !id_set.has(task.parent_id)) continue;
 		const id = hierarchy_edge_id(task.parent_id, task.id);
 		g.setEdge(task.parent_id, task.id, { kind: "hierarchy", id, src_id: task.parent_id, dst_id: task.id }, id);
 	}
 	for (const link of links) {
-		if (!link.dst_id || !id_set.has(link.src_id) || !id_set.has(link.dst_id)) continue; // edge culling — dangling/foreign links never reach the layout
+		if (!link.dst_id || !id_set.has(link.src_id) || !id_set.has(link.dst_id)) continue;
 		g.setEdge(
 			link.src_id,
 			link.dst_id,
@@ -161,7 +152,7 @@ function run_dagre(
 
 	const nodes: LaidOutNode[] = tasks.map((task) => {
 		const pos = g.node(task.id);
-		return { task, x: pos.x ?? 0, y: pos.y ?? 0 };
+		return { task, x: pos.x ?? 0, y: pos.y ?? 0, h: height_of(task.id, extra) };
 	});
 	const edges: LaidOutEdge[] = g.edges().map((e) => {
 		const label = g.edge(e);
@@ -170,113 +161,208 @@ function run_dagre(
 	return { nodes, edges };
 }
 
-/** How much of `viewport` a `bounds`-sized forest would occupy at its best uniform-scale fit — purely a COMPARISON metric between `LR`/`TB` candidates, not the camera's actual fit computation (`camera.ts` owns that, with its own margin/inset/cap rules). Larger is better; `0` for a degenerate (zero-area) bounds always loses. */
+function bounds_for(nodes: readonly LaidOutNode[]): ContentBounds {
+	const min_x = Math.min(...nodes.map((node) => node.x - CANVAS_NODE_W / 2));
+	const max_x = Math.max(...nodes.map((node) => node.x + CANVAS_NODE_W / 2));
+	const min_y = Math.min(...nodes.map((node) => node.y - (node.h ?? CANVAS_NODE_H) / 2));
+	const max_y = Math.max(...nodes.map((node) => node.y + (node.h ?? CANVAS_NODE_H) / 2));
+	return { x: min_x, y: min_y, w: max_x - min_x, h: max_y - min_y };
+}
+
+/** `bounds_for` plus the grid heading above the free cards. */
+function content_bounds(nodes: readonly LaidOutNode[], grid: FreeGrid | null | undefined): ContentBounds {
+	const cards = bounds_for(nodes);
+	if (!grid) return cards;
+	const x = Math.min(cards.x, grid.x);
+	const y = Math.min(cards.y, grid.y - UNLINKED_LABEL_H);
+	return { x, y, w: cards.x + cards.w - x, h: cards.y + cards.h - y };
+}
+
+const translate = (piece: Piece, by: Offset): Piece => ({
+	nodes: piece.nodes.map((node) => ({ ...node, x: node.x + by.x, y: node.y + by.y })),
+	edges: piece.edges.map((edge) => ({ ...edge, points: edge.points.map((p) => ({ x: p.x + by.x, y: p.y + by.y })) })),
+});
+
+/** Row-major cards in `columns` columns; each row is as tall as its tallest card. */
+function grid_nodes(
+	tasks: readonly Task[],
+	grid: FreeGrid,
+	extra: ReadonlyMap<string, number> | undefined,
+): LaidOutNode[] {
+	const rows = Array.from({ length: Math.ceil(tasks.length / grid.columns) }, (_, row) =>
+		tasks.slice(row * grid.columns, (row + 1) * grid.columns),
+	);
+	let top = grid.y;
+	return rows.flatMap((row) => {
+		const row_top = top;
+		top += Math.max(...row.map((task) => height_of(task.id, extra))) + GRID.gap;
+		return row.map((task, column) => ({
+			task,
+			x: grid.x + column * (CANVAS_NODE_W + GRID.gap) + CANVAS_NODE_W / 2,
+			y: row_top + height_of(task.id, extra) / 2,
+			h: height_of(task.id, extra),
+		}));
+	});
+}
+
+/**
+ * Connected components are dagre-laid-out on their own and shelf-packed;
+ * everything unconnected goes in a card grid under them, its column count
+ * fitted to the viewport.
+ */
+function assemble(
+	components: readonly (readonly Task[])[],
+	isolates: readonly Task[],
+	links: readonly TaskLink[],
+	rankdir: LayoutOrientation,
+	viewport: ViewportSize,
+	extra: ReadonlyMap<string, number> | undefined,
+): GraphLayout {
+	const usable = {
+		w: viewport.width - FRAME_MARGIN * 2,
+		h: viewport.height - FRAME_MARGIN * 2 - FRAME_TOP_INSET,
+	};
+	const pieces = components.map((tasks) => run_dagre(tasks, links, rankdir, extra));
+	const boxes = pieces.map((piece) => bounds_for(piece.nodes));
+	const area = boxes.reduce((sum, box) => sum + (box.w + COMPONENT_GAP) * (box.h + COMPONENT_GAP), 0);
+	const shelf_width = Math.max(
+		usable.w / READABLE_SCALE,
+		Math.sqrt(area * (usable.w / Math.max(1, usable.h))),
+		...boxes.map((box) => box.w),
+	);
+	const shelves = pack_shelves(boxes, shelf_width, COMPONENT_GAP);
+	const placed = pieces.map((piece, index) =>
+		translate(piece, {
+			x: shelves.offsets[index].x - boxes[index].x,
+			y: shelves.offsets[index].y - boxes[index].y,
+		}),
+	);
+
+	const packed_width = Math.max(0, ...boxes.map((box, index) => shelves.offsets[index].x + box.w));
+	const columns =
+		boxes.length === 0
+			? best_columns(isolates.length, usable, READABLE_SCALE, UNLINKED_LABEL_H, GRID)
+			: Math.min(isolates.length, columns_within(Math.max(packed_width, usable.w), GRID));
+	const grid: FreeGrid | null =
+		isolates.length === 0
+			? null
+			: { x: 0, y: (boxes.length === 0 ? 0 : shelves.height + COMPONENT_GAP) + UNLINKED_LABEL_H, columns };
+
+	const nodes = [...placed.flatMap((piece) => piece.nodes), ...(grid ? grid_nodes(isolates, grid, extra) : [])];
+	return {
+		nodes,
+		edges: placed.flatMap((piece) => piece.edges),
+		bounds: content_bounds(nodes, grid),
+		rankdir,
+		components: components.map((tasks) => tasks.map((task) => task.id)),
+		isolates: new Set(isolates.map((task) => task.id)),
+		grid,
+		unlinked: grid ? { count: isolates.length, x: grid.x, y: grid.y - 8 } : null,
+	};
+}
+
+/** How much of `viewport` a `bounds`-sized forest would occupy at its best uniform-scale fit — only used to COMPARE `LR`/`TB`. */
 function fit_scale_for(bounds: ContentBounds, viewport: ViewportSize): number {
 	if (bounds.w <= 0 || bounds.h <= 0) return 0;
 	return Math.min(viewport.width / bounds.w, viewport.height / bounds.h);
 }
 
 /**
- * Layered (dagre) layout — NEVER force-directed, per the canvas UX contract:
- * a graph you can predict beats one that resettles every render. Extracted
- * from `lenses/graph-lens.tsx`'s `layoutGraph` (kept identical rank/parent
- * layout logic; the lens keeps its own smaller-node-footprint copy since it
- * returns a lens-local `{width, height}` shape rather than camera-ready
- * `ContentBounds` — not a clean swap without touching the lens' render path).
+ * Layered (dagre) layout — NEVER force-directed — plus packing for whatever
+ * has no relation at all.
  *
- * `viewport`, when given, picks `rankdir` by comparing each candidate's
- * `fit_scale_for` against it (ties -> `LR`) — a deliberate deviation from the
- * UX mock's fixed `LR` (see the project-home skill). Omitted (or a
- * degenerate 0x0), or above `ORIENTATION_COMPARE_TASK_CAP` tasks, always
- * yields `LR` (the pre-orientation default) without paying for a second
- * dagre pass. dagre owns positions AND edge routing for whichever direction
- * wins — nothing reflows either afterward.
+ * `viewport`, when given, sizes the grid and picks `rankdir` by comparing each
+ * candidate's fit (ties -> `LR`). Omitted, degenerate, above
+ * `ORIENTATION_COMPARE_TASK_CAP` tasks or with nothing connected yields `LR`.
  */
 export function layout_graph(
 	tasks: readonly Task[],
 	links: readonly TaskLink[],
-	node_size: NodeSize = { width: CANVAS_NODE_W, height: CANVAS_NODE_H },
+	_node_size: NodeSize = { width: CANVAS_NODE_W, height: CANVAS_NODE_H },
 	viewport?: ViewportSize,
+	options: LayoutOptions = {},
 ): GraphLayout {
 	if (tasks.length === 0) return EMPTY_LAYOUT;
 
-	const lr = run_dagre(tasks, links, node_size, "LR");
-	const lr_layout: GraphLayout = {
-		nodes: lr.nodes,
-		edges: lr.edges,
-		bounds: bounds_for(lr.nodes, node_size),
-		rankdir: "LR",
-	};
+	const parts = partition_graph(tasks, links);
+	const by_id = new Map(parts.isolates.map((task) => [task.id, task]));
+	const isolates = stable_order(options.order ?? [], parts.isolates).flatMap((id) => by_id.get(id) ?? []);
+	const measured = viewport && viewport.width > 0 && viewport.height > 0 ? viewport : undefined;
+	const build = (rankdir: LayoutOrientation) =>
+		assemble(parts.components, isolates, links, rankdir, measured ?? DEFAULT_VIEWPORT, options.extra_height);
 
-	if (!viewport || viewport.width <= 0 || viewport.height <= 0 || tasks.length > ORIENTATION_COMPARE_TASK_CAP) {
-		return lr_layout;
-	}
-
-	const tb = run_dagre(tasks, links, node_size, "TB");
-	const tb_layout: GraphLayout = {
-		nodes: tb.nodes,
-		edges: tb.edges,
-		bounds: bounds_for(tb.nodes, node_size),
-		rankdir: "TB",
-	};
-
-	return fit_scale_for(tb_layout.bounds, viewport) > fit_scale_for(lr_layout.bounds, viewport) ? tb_layout : lr_layout;
-}
-function bounds_for(nodes: readonly LaidOutNode[], node_size: NodeSize): ContentBounds {
-	const half_w = node_size.width / 2;
-	const half_h = node_size.height / 2;
-	const xs = nodes.map((node) => node.x);
-	const ys = nodes.map((node) => node.y);
-	const min_x = Math.min(...xs) - half_w;
-	const max_x = Math.max(...xs) + half_w;
-	const min_y = Math.min(...ys) - half_h;
-	const max_y = Math.max(...ys) + half_h;
-	return { x: min_x, y: min_y, w: max_x - min_x, h: max_y - min_y };
+	const lr = build("LR");
+	if (!measured || tasks.length > ORIENTATION_COMPARE_TASK_CAP || parts.components.length === 0) return lr;
+	const tb = build("TB");
+	return fit_scale_for(tb.bounds, measured) > fit_scale_for(lr.bounds, measured) ? tb : lr;
 }
 
 export type ViewPin = { readonly x: number; readonly y: number };
 
-/** Fixed offset (dagre's own nodesep/ranksep-scaled) an un-pinned agent-created node is placed at, relative to its parent — matches the UX contract's "placed beside its parent so it is never lost in the map". */
+/** Fixed offset an un-pinned, unranked agent-created node is placed at, relative to its parent. */
 const AGENT_PLACEMENT_OFFSET = { dx: CANVAS_NODE_W * 0.7, dy: CANVAS_NODE_H * 0.9 };
 
+const overlaps = (a: LaidOutNode, b: LaidOutNode): boolean =>
+	Math.abs(a.x - b.x) < CANVAS_NODE_W && Math.abs(a.y - b.y) < ((a.h ?? CANVAS_NODE_H) + (b.h ?? CANVAS_NODE_H)) / 2;
+
 /**
- * P3.3 — applies view-state pins (drag overrides, last-write-wins). For any
- * UNPINNED agent-created task (`created_by === "api"`) with a parent
- * elsewhere in the same layout, `programmaticIds` still marks it (drives the
- * `.canvas-node-programmatic` chip + one-time placement cue) — but its
- * POSITION is only overridden with the deterministic "beside its parent"
- * offset when dagre never actually ranked it against that parent (no
- * `hierarchy` edge connects them — layout_graph's job since the
- * "hierarchy edges" pass, see layout.ts's top-of-file comment). Every
- * `parent_id` present in the same task set now feeds dagre a hierarchy edge,
- * so this fallback is dormant in the common case; it exists only for the
- * defensive case of a structurally-disconnected agent-created node. dagre
- * stays the layout — this function must never REPLACE a rank dagre already
- * computed, only fill in for a node it couldn't rank at all.
+ * Free grid cards sitting under a pinned card move to the first clear slot
+ * after the grid. Every other card keeps its slot, so pinning one card never
+ * reshuffles the rest.
+ */
+function avoid_pins(
+	nodes: readonly LaidOutNode[],
+	layout: GraphLayout,
+	pins: Readonly<Partial<Record<string, ViewPin>>>,
+): readonly LaidOutNode[] {
+	const grid = layout.grid;
+	const isolates = layout.isolates;
+	if (!grid || !isolates) return nodes;
+	const pinned = nodes.filter((node) => pins[node.task.id]);
+	if (pinned.length === 0) return nodes;
+
+	const pitch = Math.max(...nodes.filter((n) => isolates.has(n.task.id)).map((n) => n.h ?? CANVAS_NODE_H)) + GRID.gap;
+	const bottom = Math.max(
+		...layout.nodes.filter((n) => isolates.has(n.task.id)).map((n) => n.y + (n.h ?? CANVAS_NODE_H) / 2),
+	);
+	let slot = 0;
+	const next_clear = (node: LaidOutNode): LaidOutNode => {
+		const column = slot % grid.columns;
+		const row = Math.floor(slot / grid.columns);
+		slot += 1;
+		const moved = {
+			...node,
+			x: grid.x + column * (CANVAS_NODE_W + GRID.gap) + CANVAS_NODE_W / 2,
+			y: bottom + GRID.gap + row * pitch + (node.h ?? CANVAS_NODE_H) / 2,
+		};
+		return pinned.some((pin) => overlaps(moved, pin)) ? next_clear(node) : moved;
+	};
+
+	return nodes.map((node) => {
+		const free = isolates.has(node.task.id) && !pins[node.task.id];
+		return free && pinned.some((pin) => overlaps(node, pin)) ? next_clear(node) : node;
+	});
+}
+
+/**
+ * Applies view-state pins (drag overrides, last-write-wins). For any UNPINNED
+ * agent-created task (`created_by === "api"`) with a parent in the same
+ * layout, `programmaticIds` marks it — but its POSITION is only overridden
+ * with the "beside its parent" offset when dagre never ranked it against that
+ * parent. This function must never REPLACE a rank dagre already computed.
  *
- * **Stale-elbow fix**: any node whose FINAL position differs from dagre's
- * own (pinned, or agent-placed off-rank) drops dagre's routed `points` for
- * every edge touching it — dagre routed those bends against the position it
- * originally computed, so once the node moves, only re-anchoring the first/
- * last point (`clip_edge_endpoints`) leaves an interior bend hanging in the
- * node's OLD location, a visible elbow in empty space (Tom's staging
- * screenshot: a dragged/pinned node's `tracks_metric` edge). The replacement
- * is a plain 2-point [src, dst] pair — `canvas-surface.tsx`'s `path_for`
- * (`curveBumpX`/`Y`) then draws a clean curve between the two current
- * centers, and the existing per-render `clip_edge_endpoints` call still
- * anchors both ends to the actual box border. Edges untouched by a moved
- * node keep dagre's original multi-point route unchanged.
+ * Any node whose final position differs from the laid-out one drops dagre's
+ * routed `points` for every edge touching it, in favour of a 2-point route, so
+ * no bend is left hanging at its old location.
  */
 export function apply_view_overrides(
 	layout: GraphLayout,
-	node_size: NodeSize = { width: CANVAS_NODE_W, height: CANVAS_NODE_H },
+	_node_size: NodeSize = { width: CANVAS_NODE_W, height: CANVAS_NODE_H },
 	pins: Readonly<Partial<Record<string, ViewPin>>> = {},
 ): GraphLayout & { readonly programmaticIds: ReadonlySet<string> } {
 	if (layout.nodes.length === 0) return { ...layout, programmaticIds: new Set() };
 
-	// Resolve pinned positions first — agent-placement reads off the PARENT's
-	// resolved (pin-aware) position, not its raw dagre position, so pinning a
-	// parent drags its unpinned agent-created children along with it.
+	// Resolve pins first — agent placement reads the PARENT's pin-aware position.
 	const resolved = new Map(
 		layout.nodes.map((node) => {
 			const pin = pins[node.task.id];
@@ -289,7 +375,7 @@ export function apply_view_overrides(
 	const programmaticIds = new Set<string>();
 	const sibling_count = new Map<string, number>();
 
-	const nodes: LaidOutNode[] = layout.nodes.map((node) => {
+	const placed: LaidOutNode[] = layout.nodes.map((node) => {
 		const pin = pins[node.task.id];
 		if (pin) return { ...node, x: pin.x, y: pin.y };
 
@@ -298,16 +384,17 @@ export function apply_view_overrides(
 		if (node.task.created_by !== "api" || !parent_pos || !parent_id) return node;
 
 		programmaticIds.add(node.task.id);
-		if (hierarchy_connected.has(`${parent_id}:${node.task.id}`)) return node; // dagre already ranked it — leave its position alone
+		if (hierarchy_connected.has(`${parent_id}:${node.task.id}`)) return node; // dagre already ranked it
 
 		const index = sibling_count.get(parent_id) ?? 0;
 		sibling_count.set(parent_id, index + 1);
 		return {
 			...node,
 			x: parent_pos.x + AGENT_PLACEMENT_OFFSET.dx,
-			y: parent_pos.y + AGENT_PLACEMENT_OFFSET.dy + index * (node_size.height + 16),
+			y: parent_pos.y + AGENT_PLACEMENT_OFFSET.dy + index * ((node.h ?? CANVAS_NODE_H) + 16),
 		};
 	});
+	const nodes = avoid_pins(placed, layout, pins);
 
 	const moved_ids = new Set(
 		nodes
@@ -323,7 +410,7 @@ export function apply_view_overrides(
 		return { ...edge, points: direct_route(src, dst) };
 	});
 
-	return { nodes, edges, bounds: bounds_for(nodes, node_size), rankdir: layout.rankdir, programmaticIds };
+	return { ...layout, nodes, edges, bounds: content_bounds(nodes, layout.grid), programmaticIds };
 }
 
 type Point = { readonly x: number; readonly y: number };
@@ -331,26 +418,13 @@ type Point = { readonly x: number; readonly y: number };
 /**
  * The shape an edge endpoint clips against — a rect for `neighborhood`/
  * `node`/`detail` (and a fold kind's `map` pill), a circle for a non-fold
- * kind's `map` dot. Distinct from `NodeSize` (the fixed DAGRE-reserved
- * footprint) because the rendered on-screen shape at `map` is neither that
- * size nor square (see `layout.ts`'s `CANVAS_NODE_W`/`H` doc comment and
- * `main.css`'s `.canvas-node[data-lod="map"]` root-cause note) — clipping to
- * the STATIC reserved box left a visible gap between an edge's end and the
- * tiny dot it should touch (Tom's staging screenshot: "the lines don't
- * reach"). `shape_for` (below) is the single place that derives this from a
- * task/level/scale triple; callers never hand-roll a shape.
+ * kind's `map` dot.
  */
 export type ClipShape =
 	| { readonly kind: "box"; readonly width: number; readonly height: number }
 	| { readonly kind: "circle"; readonly radius: number };
 
-/**
- * Half the `main.css` `::before` dot's fixed 36px WORLD-space square — keep
- * this and `map_dot_local_scale_clamp`/`map_fold_local_scale_clamp` below in
- * sync with `.canvas-node[data-lod="map"]`'s two `scale(clamp(...))` rules in
- * `main.css`; CSS and this geometry module can't share one literal, so this
- * comment is the cross-reference.
- */
+/** Keep in sync with `.canvas-node[data-lod="map"]`'s `scale(clamp(...))` rules in `main.css`. */
 const MAP_DOT_RADIUS_WORLD = 18;
 
 function map_dot_local_scale_clamp(canvas_scale: number): number {
@@ -361,17 +435,10 @@ function map_fold_local_scale_clamp(canvas_scale: number): number {
 	return Math.min(0.7, Math.max(0.3, 1.4 / (CANVAS_NODE_W * Math.max(canvas_scale, 1e-6))));
 }
 
-/**
- * The ACTUAL rendered shape for `task` at `level`/`canvas_scale` — the single
- * source `clip_edge_endpoints` callers read, so an edge always clips to what
- * is genuinely on screen rather than the static layout box. `canvas_scale` is
- * `.canvas-world`'s live `transform().scale` (the same value exposed to CSS
- * as `--canvas-scale`) — the map-tier shapes shrink/grow with it exactly like
- * their CSS counterparts.
- */
-export function shape_for(task: Task, level: CameraLevel, canvas_scale: number): ClipShape {
+/** The ACTUAL rendered shape for `task` at `level`/`canvas_scale`, so an edge clips to what is on screen. */
+export function shape_for(task: Task, level: CameraLevel, canvas_scale: number, height = CANVAS_NODE_H): ClipShape {
 	const size = node_size_for(task.kind);
-	if (level !== "map") return { kind: "box", width: size.width, height: size.height };
+	if (level !== "map") return { kind: "box", width: size.width, height };
 	if (FOLD_KINDS.has(task.kind)) {
 		const local = map_fold_local_scale_clamp(canvas_scale);
 		return { kind: "box", width: size.width * local, height: size.height * local };
@@ -379,11 +446,7 @@ export function shape_for(task: Task, level: CameraLevel, canvas_scale: number):
 	return { kind: "circle", radius: MAP_DOT_RADIUS_WORLD * map_dot_local_scale_clamp(canvas_scale) };
 }
 
-/**
- * Where a ray from `center` toward `toward` crosses the border of the
- * axis-aligned box `{center, half_w, half_h}` — the standard "clip a line to
- * a rect" formula (scale by whichever axis hits its half-extent first).
- */
+/** Where a ray from `center` toward `toward` crosses the border of an axis-aligned box. */
 function clip_to_box(center: Point, half_w: number, half_h: number, toward: Point): Point {
 	const dx = toward.x - center.x;
 	const dy = toward.y - center.y;
@@ -411,14 +474,7 @@ function clip_to_shape(center: Point, shape: ClipShape, toward: Point): Point {
 		: clip_to_box(center, shape.width / 2, shape.height / 2, toward);
 }
 
-/**
- * A raw, unclipped 2-point [src, dst] "route" — the direct-curve replacement
- * for a moved node's stale dagre `points` (see `apply_view_overrides`'s doc
- * comment above, and `canvas-surface.tsx`'s live-drag use of this same
- * helper). `clip_edge_endpoints` still re-anchors both ends to the actual
- * box border downstream; `path_for`'s `curveBumpX`/`Y` turns the 2 points
- * into a smooth curve rather than a straight line.
- */
+/** A raw, unclipped 2-point [src, dst] route — the replacement for a moved node's stale dagre `points`. */
 export function direct_route(src: Point, dst: Point): Point[] {
 	return [
 		{ x: src.x, y: src.y },
@@ -427,17 +483,8 @@ export function direct_route(src: Point, dst: Point): Point[] {
 }
 
 /**
- * dagre's `points` are routed for spacing purposes against the node's
- * reserved box position at LAYOUT time — a moved node (see
- * `apply_view_overrides`/`direct_route` above) already gets a fresh 2-point
- * route before this runs. For an UNMOVED edge, this just re-anchors the
- * first/last point to where the line actually crosses the RENDERED shape
- * (`shape_for` — a box at every LOD except a non-fold kind's `map` dot,
- * which is a circle), leaving any interior dagre bend points untouched, so
- * arrowheads land exactly on the visible border without a relayout. Callers
- * pass `shape` freshly computed from the CURRENT level/scale (see
- * `canvas-surface.tsx`'s `renderableEdges`) — never a static layout-time
- * size — since the map-tier shape changes size as the camera zooms.
+ * Re-anchors the first/last point to where the line crosses the RENDERED shape,
+ * leaving interior dagre bend points untouched.
  */
 export function clip_edge_endpoints(
 	points: readonly Point[],

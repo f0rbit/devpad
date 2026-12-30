@@ -6,10 +6,12 @@ import Plus from "lucide-solid/icons/plus";
 import { createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from "solid-js";
 import { track } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
+import { warn_before_unload } from "@/lib/unload-warning";
 import { loadOutline } from "@/utils/outline-data";
+import { project_list_href } from "@/utils/project-view";
 import { Rail } from "./rail";
 import { OutlineRow } from "./row";
-import { createOutlineStore, type OutlineStoreInput } from "./store";
+import { createOutlineStore, type OutlineViewData } from "./store";
 import { hasChildren, isCompactSummary, isMoreSummary, type OutlineTreeNode } from "./types";
 import { ZoomHeader } from "./zoom";
 
@@ -21,7 +23,7 @@ const MilestoneLens = lazy(() => import("../lenses/milestone-lens"));
 export type OutlineProps = {
 	project: { id: string; name: string; repoOwner: string | null };
 	ownerId: string;
-	initial: Omit<OutlineStoreInput, "ownerId" | "projectId">;
+	initial: OutlineViewData;
 };
 
 function CompactRow(props: { count: number; onOpen: () => void; selected: boolean }) {
@@ -67,6 +69,9 @@ const HINTS: readonly { readonly key: string; readonly action: string }[] = [
 
 function pushNodeParam(nodeId: string | null) {
 	const url = new URL(window.location.href);
+	// Keeps a reload of the zoomed-out root on the grouped view.
+	url.searchParams.set("view", "list");
+	url.searchParams.set("group", "parent");
 	if (nodeId) url.searchParams.set("node", nodeId);
 	else url.searchParams.delete("node");
 	window.history.pushState({}, "", url);
@@ -81,8 +86,16 @@ export default function Outline(props: OutlineProps) {
 }
 
 function OutlineContent(props: OutlineProps) {
-	const store = createOutlineStore({ ownerId: props.ownerId, projectId: props.project.id, ...props.initial });
+	const store = createOutlineStore({
+		ownerId: props.ownerId,
+		projectId: props.project.id,
+		openDecision: (id) => {
+			travelTo(id);
+		},
+		...props.initial,
+	});
 	const [quickAdd, setQuickAdd] = createSignal("");
+	warn_before_unload(() => quickAdd().trim().length > 0);
 	const [quickAddOpen, setQuickAddOpen] = createSignal(false);
 	const [lensOpen, setLensOpen] = createSignal<"graph" | "milestone" | null>(null);
 	const [lensFocusId, setLensFocusId] = createSignal<string | null>(null);
@@ -92,7 +105,15 @@ function OutlineContent(props: OutlineProps) {
 	let suppressPush = false;
 
 	onMount(() => {
-		containerRef?.focus();
+		// Without preventScroll a long list opens with the tabs scrolled away.
+		containerRef?.focus({ preventScroll: true });
+		// Consumed once, so closing the lens or reloading doesn't bring it back.
+		const url = new URL(window.location.href);
+		if (url.searchParams.get("lens") === "milestones") {
+			openMilestoneLens();
+			url.searchParams.delete("lens");
+			window.history.replaceState(window.history.state, "", url);
+		}
 		const onPopState = () => {
 			suppressPush = true;
 			run_task(
@@ -148,7 +169,7 @@ function OutlineContent(props: OutlineProps) {
 	// (the hintbar that documents shortcuts is hidden on touch/≤480px).
 	const openGraphLens = () => {
 		const selected = store.selected();
-		const focus = (selected && store.tasks[selected]?.id) ?? store.zoomTask()?.id;
+		const focus = (selected && store.tasks[selected]?.id) ?? store.zoomTask()?.id ?? store.nodes().at(0)?.id;
 		if (focus) {
 			setLensFocusId(focus);
 			setLensOpen("graph");
@@ -280,21 +301,35 @@ function OutlineContent(props: OutlineProps) {
 
 	return (
 		<div ref={containerRef} class="outline-container" data-testid="outline" tabIndex={0} onKeyDown={onKeyDown}>
+			<div class="outline-head">
+				<span class="outline-head-caption">grouped by parent</span>
+				<a href={project_list_href(props.project.name)} class="btn btn-ghost btn-sm">
+					flat list
+				</a>
+				{/* Click equivalents of g/m: the hint bar that documents them is hidden on touch. */}
+				<div class="outline-lensbtns" data-testid="outline-lensbtns">
+					<Button variant="secondary" size="sm" onClick={openGraphLens}>
+						graph <Kbd>g</Kbd>
+					</Button>
+					<Button variant="secondary" size="sm" onClick={openMilestoneLens}>
+						milestones <Kbd>m</Kbd>
+					</Button>
+				</div>
+			</div>
+
 			<ZoomHeader
 				projectName={props.project.name}
 				store={store}
 				onZoomTo={(id) => {
 					travelTo(id, store.zoomTask()?.id ?? null);
 				}}
-				onOpenGraphLens={openGraphLens}
-				onOpenMilestoneLens={openMilestoneLens}
 			/>
 
 			<div class="outline-layout">
 				<div class="outline-main">
 					<Show
 						when={store.nodes().length > 0}
-						fallback={<Empty title="no tasks yet" description="Add your first task to get started." />}
+						fallback={<Empty size="sm" title={store.zoomTask() ? "no child tasks" : "no tasks yet"} />}
 					>
 						<Tree
 							nodes={store.nodes()}
