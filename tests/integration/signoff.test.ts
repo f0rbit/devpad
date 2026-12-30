@@ -156,14 +156,15 @@ describe("Signoff — human-approval checkpoint (task A4.3)", () => {
 			blocks: [],
 		});
 		if (!requested.ok) throw new Error("request failed");
-		const task_id = requested.value.signoff.task_id;
+		const task_id = String(requested.value.signoff.task_id);
 		const send = async (method: string, path: string, body: unknown) => {
 			const res = await fetch(`${TEST_BASE_URL}${path}`, {
 				method,
 				headers: { "content-type": "application/json", cookie: user_cookie },
 				body: JSON.stringify(body),
 			});
-			return { status: res.status, body: (await res.json()) as unknown };
+			const parsed: unknown = await res.json();
+			return { status: res.status, body: parsed };
 		};
 
 		const refusals = [
