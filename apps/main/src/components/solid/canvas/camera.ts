@@ -9,7 +9,7 @@ import { best_window, type Card } from "./frame";
  * `is_moving` signal LOD swaps can debounce against.
  *
  * **Fluid zoom (disclosed deviation from the mock — Tom's staging feedback,
- * see AGENTS.md's Canvas section)**: wheel/pinch zoom is CONTINUOUS, never
+ * see the project-home skill)**: wheel/pinch zoom is CONTINUOUS, never
  * snapped to a named level's exact scale. `level` is a pure function of the
  * current scale — the level whose scale BAND (bounded by the midpoints
  * between adjacent levels' scales) contains it — so LOD/culling/projections

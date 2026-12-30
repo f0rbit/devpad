@@ -1,6 +1,6 @@
 {
 	// Governing project for the render crawl (verification-hardening 4.4) (typescript-eslint's
-	// projectService resolves the NEAREST ancestor tsconfig — see AGENTS.md).
+	// projectService resolves the NEAREST ancestor tsconfig — see the lint-setup skill).
 	"compilerOptions": {
 		"target": "ES2023",
 		"lib": ["ES2023"],

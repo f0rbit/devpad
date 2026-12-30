@@ -5,6 +5,7 @@ import { setupIntegration } from "../shared/base-integration-test";
 import { with_test_db } from "../shared/test-db";
 import { TEST_USER_ID } from "../shared/test-utils";
 import { TestDataFactory } from "./factories";
+import { TEST_BASE_URL } from "./setup";
 
 const t = setupIntegration();
 
@@ -77,7 +78,7 @@ describe("task delete", () => {
 			await db.insert(task).values({ id: ids.task, owner_id: ids.user, project_id: ids.project, title: "theirs" });
 		});
 
-		const response = await fetch(`http://localhost:3001/api/v1/tasks/${ids.task}`, {
+		const response = await fetch(`${TEST_BASE_URL}/tasks/${ids.task}`, {
 			method: "DELETE",
 			headers: { Authorization: `Bearer ${t.client.getApiKey()}` },
 		});

@@ -10,7 +10,7 @@ import { E2E_OUTLINE_PROJECT_ID, E2E_SESSION_ID } from "./fixtures/outline-ids";
  * bun:sqlite seed script has no way to populate it).
  */
 // A `client:load` island's first click can land before Solid's hydration
-// attaches its event delegation (AGENTS.md's B1 outline entry) — retry once.
+// attaches its event delegation (testing-harness skill, B1 outline entry) — retry once.
 // DocViewer's island is also HEAVIER than most (pulls in @f0rbit/ui,
 // @devpad/api, text-diff transitively), so on a cold dev server the initial
 // `client:load` bundle can still be compiling well past a fixed sleep;

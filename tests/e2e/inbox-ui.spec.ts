@@ -38,7 +38,7 @@ const inject_test_user = async (context: BrowserContext) => {
 	await context.addCookies([{ name: "auth_session", value: E2E_SESSION_ID, domain: "localhost", path: "/" }]);
 };
 
-/** The first interaction on a `client:load` island can land before hydration — retry once (AGENTS.md, outline specs). */
+/** The first interaction on a `client:load` island can land before hydration — retry once (testing-harness skill, outline specs). */
 const clickWithRetry = async (page: Page, action: () => Promise<void>, check: () => Promise<void>) => {
 	await action();
 	try {

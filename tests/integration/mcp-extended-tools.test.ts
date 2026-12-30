@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { ApiClient } from "@devpad/api";
 import { MCPTestClient } from "../shared/mcp-test-client";
 import { TestDataFactory } from "./factories";
-import { TEST_USER_ID } from "./setup";
+import { TEST_BASE_URL, TEST_USER_ID } from "./setup";
 
 // Helper function to extract response from MCP result
 function extractMCPResponse(result: any): any {
@@ -33,12 +33,12 @@ describe("MCP Extended Tools Integration", () => {
 		// Create API client for verification
 		api_client = new ApiClient({
 			api_key: test_api_key,
-			base_url: "http://localhost:3001/api/v1",
+			base_url: TEST_BASE_URL,
 		});
 
 		// Start MCP client (in-process mode for better coverage)
 		mcp_client = new MCPTestClient();
-		await mcp_client.start(test_api_key, "http://localhost:3001/api/v1");
+		await mcp_client.start(test_api_key, TEST_BASE_URL);
 	});
 
 	afterAll(async () => {

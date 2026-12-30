@@ -107,7 +107,7 @@ async function captureLevel(page: Page, theme: "light" | "dark", level: CameraLe
 	await page.getByRole("radio", { name: LEVEL_LABEL[level], exact: true }).click();
 	await expect(anyNodeAtLevel(page, level)).toBeVisible({ timeout: 5000 });
 	// `data-lod`/visibility flip at the START of the 210ms `.canvas-world`
-	// transition (see AGENTS.md's "E2E camera-settle gotcha"), not the end —
+	// transition (see the project-home skill's canvas "E2E" note), not the end —
 	// screenshotting before the tween settles catches mid-pan/zoom blur.
 	await waitSettled(page);
 	await page.evaluate(() => document.querySelector("astro-dev-toolbar")?.remove());
@@ -262,8 +262,8 @@ test.describe("canvas home — P2.5 verification", () => {
 			// `fit()`'s initial scale otherwise depends on viewport size.
 			// `clickLevel`'s own visibility check only proves `data-lod` has
 			// flipped, which happens at the START of the REAL (unfaked, 200ms)
-			// `zoom_to` tween, not the end (see AGENTS.md's "E2E camera-settle
-			// gotcha") — under CPU contention this test's first `readWorldScale`
+			// `zoom_to` tween, not the end (see the project-home skill's
+			// canvas "E2E" note) — under CPU contention this test's first `readWorldScale`
 			// call below can otherwise race an in-flight tween and read an
 			// intermediate scale, throwing off every wheel step's math.
 			await clickLevel(page, "map");

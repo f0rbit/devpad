@@ -100,7 +100,7 @@ const EDGE_LEGEND_KINDS: readonly EdgeKind[] = ["hierarchy", ...TASK_LINK_KINDS]
 /**
  * `upstream` is a wire `Record<task_id, UpstreamBlocker[]>` — a task with no
  * blockers is usually absent entirely, so reads go through this null-safe
- * accessor (Partial<Record> semantics per the AGENTS.md "Record lies" gotcha).
+ * accessor (Partial<Record> semantics per the ui-css skill's "Record lies" gotcha).
  */
 const upstream_of = (upstream: ProjectGraphResponse["upstream"], id: string): UpstreamBlocker[] =>
 	id in upstream ? upstream[id] : [];

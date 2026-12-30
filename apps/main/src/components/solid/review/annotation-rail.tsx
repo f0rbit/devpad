@@ -342,7 +342,7 @@ export default function AnnotationRail(props: AnnotationRailProps) {
 			<Show when={pendingAnchor()}>
 				{(anchor) => {
 					// B3 fast-follow #11 — a non-`keyed` `Show` only reruns its
-					// callback on a falsy→truthy transition (AGENTS.md's B3 lesson),
+					// callback on a falsy→truthy transition (the ui-css skill's B3 lesson),
 					// which is exactly "the composer just opened" — the right moment
 					// to autofocus, and the right owner scope for this `onMount`.
 					let bodyRef: HTMLTextAreaElement | undefined;

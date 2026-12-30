@@ -21,7 +21,7 @@ import { dev_session_introspector } from "../../packages/worker/src/lib/session-
  * original guards are pinned to (tests/integration/scoped-keys.test.ts).
  */
 
-const BASE = "http://localhost:3001/api/v1";
+const BASE = TEST_BASE_URL;
 
 const active_check_session = (sub: string, scope: readonly string[] = ["check:read"]): SessionIntrospectionResult => ({
 	active: true,

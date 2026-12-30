@@ -1,6 +1,6 @@
 {
 	// Governing project for the workerd runtime harness (typescript-eslint's
-	// projectService resolves the NEAREST ancestor tsconfig — see AGENTS.md).
+	// projectService resolves the NEAREST ancestor tsconfig — see the lint-setup skill).
 	"compilerOptions": {
 		"target": "ES2023",
 		"lib": ["ES2023"],

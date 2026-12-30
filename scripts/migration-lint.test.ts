@@ -107,7 +107,7 @@ describe("rule: journal_when", () => {
 
 describe("rule: statement_breakpoint", () => {
 	// The exact shape 0026_oidc_trust_repo_ids.sql originally shipped with
-	// (per AGENTS.md): two ALTERs, no --> statement-breakpoint — only the
+	// (per the database skill): two ALTERs, no --> statement-breakpoint — only the
 	// first ALTER ever ran in tests.
 	const BROKEN_0026 = [
 		"-- #171: GitHub Actions immutable-subject support",

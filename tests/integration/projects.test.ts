@@ -7,12 +7,13 @@ import {
 } from "../shared/assertions";
 import { setupIntegration } from "../shared/base-integration-test";
 import { TestDataFactory } from "./factories";
+import { TEST_BASE_URL } from "./setup";
 
 const t = setupIntegration();
 
 describe("projects API client integration", () => {
 	test("should get API status", async () => {
-		const response = await fetch("http://localhost:3001/api/v1");
+		const response = await fetch(TEST_BASE_URL);
 		expectSuccessfulResponse(response);
 
 		const raw: unknown = await response.json();

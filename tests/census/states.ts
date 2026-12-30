@@ -60,7 +60,7 @@ const visible = (locator: Locator, timeout = STATE_TIMEOUT_MS): Promise<void> =>
 
 /**
  * The first interaction on a `client:load` island can land before Solid
- * attaches its delegated listeners (AGENTS.md, outline/canvas specs): act,
+ * attaches its delegated listeners (testing-harness skill, outline/canvas specs): act,
  * check briefly, act once more, then check with the full timeout.
  */
 const with_retry = async (action: () => Promise<void>, check: (timeout: number) => Promise<void>): Promise<void> => {
@@ -381,7 +381,7 @@ export const CENSUS_STATES: readonly CensusState[] = [
 		// A hydrated island's <textarea>/<select> ignore an SSR `value` attribute: the editor
 		// must still show child-1's stored description and selects after hydration.
 		// Pinned to the `todo` context: the locked-mirror editors have no `textarea#description`
-		// (AGENTS.md, UI lessons phase 5).
+		// (inbox skill, UI lessons phase 5).
 		name: "editor-fields",
 		on: { app: "main", template: "/todo/:todo_id", context: "todo" },
 		act: async (page) => {

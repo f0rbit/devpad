@@ -37,6 +37,9 @@
 		"format:check": "bun run fmt:check",
 		"lint:fix": "oxlint --fix --ignore-pattern 'packages/cli/tests/golden/**' . && eslint --fix .",
 		"lint": "oxlint --ignore-pattern 'packages/cli/tests/golden/**' . && NODE_OPTIONS=--max-old-space-size=8192 eslint .",
+		"lint:quiet": "oxlint --quiet --ignore-pattern 'packages/cli/tests/golden/**' . && NODE_OPTIONS=--max-old-space-size=8192 eslint --quiet .",
+		"lint:files": "bun scripts/lint-files.ts",
+		"lint:changed": "bun scripts/lint-files.ts --changed",
 		"fmt": "oxfmt .",
 		"fmt:check": "oxfmt --check .",
 		"build:worker": "bun scripts/build-unified.ts",
@@ -67,7 +70,8 @@
 		"deploy": "bun run build:worker && bunx wrangler deploy --env preview",
 		"ship": "bash scripts/ship.sh",
 		"test:scripts": "bun test scripts/",
-		"gate": "bash scripts/gate.sh"
+		"gate": "bash scripts/gate.sh",
+		"gate:quick": "bash scripts/gate.sh --quick"
 	},
 	"dependencies": {
 		"@types/bun": "^1.3.14"

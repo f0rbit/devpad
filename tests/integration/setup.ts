@@ -22,6 +22,7 @@ import {
 } from "../../packages/worker/src/routes/v1/media/oauth-provider.js";
 import { github_rest_fake } from "../e2e/fixtures/media-github";
 import { controlled_github_app_provider, github_app_fake_response } from "../shared/github-app-fake";
+import { port_conflict, resolve_ports } from "../shared/ports";
 import {
 	bun_file_test_db,
 	d1_test_db,
@@ -32,7 +33,8 @@ import {
 } from "../shared/test-db";
 import { createTestUser, DEBUG_LOGGING, log, TEST_USER_ID, waitForServer } from "../shared/test-utils";
 
-const SERVER_PORT = 3001;
+const PORTS = resolve_ports();
+const SERVER_PORT = PORTS.api;
 const SERVER_ORIGIN = `http://localhost:${String(SERVER_PORT)}`;
 export const TEST_BASE_URL = `${SERVER_ORIGIN}/api/v1`;
 export { TEST_USER_ID, DEBUG_LOGGING };
@@ -58,7 +60,7 @@ export const HOOK_QUEUE_BATCH_TIMEOUT_S = 0;
 const HOOK_DELIVERY_DRAIN_MARGIN_MS = 10_000;
 export const HOOK_DELIVERY_DEADLINE_MS = HOOK_QUEUE_BATCH_TIMEOUT_S * 1000 + HOOK_DELIVERY_DRAIN_MARGIN_MS;
 
-export const PIPELINES_STUB_PORT = 3793;
+export const PIPELINES_STUB_PORT = PORTS.stub;
 export const PIPELINES_STUB_TOKEN = "test-pipelines-token";
 
 // Module scope: runs at import time, before any beforeAll in any file.
@@ -337,6 +339,13 @@ async function performSetup(): Promise<void> {
 	log(`🌍 Starting integration test setup (target: ${target.value})...`);
 
 	process.env.NODE_ENV = "test";
+	// The bun target's OAuth redirect base otherwise defaults to the dev server's port.
+	process.env.API_URL = SERVER_ORIGIN;
+
+	for (const port of [SERVER_PORT, PIPELINES_STUB_PORT]) {
+		const conflict = port_conflict(port);
+		if (conflict !== null) throw new Error(conflict);
+	}
 
 	pipelinesStubServer = Bun.serve({ port: PIPELINES_STUB_PORT, fetch: handlePipelinesStubFetch });
 

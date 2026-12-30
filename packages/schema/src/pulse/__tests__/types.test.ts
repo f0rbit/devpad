@@ -8,7 +8,7 @@ import {
 } from "../types.js";
 
 // Real pulse `/summary/:project_id?range=7d` response, verified live against
-// project_3f0035e0-8530-4542-a087-75a11a419ac3 (see devpad AGENTS.md "Pulse
+// project_3f0035e0-8530-4542-a087-75a11a419ac3 (see the devpad pulse skill, "Pulse
 // Integration → Dashboard"). This is the shape devpad's dashboard was NOT
 // reading — it was invented `{totals, series}` instead.
 const REAL_SUMMARY_PAYLOAD = {

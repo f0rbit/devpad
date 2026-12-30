@@ -7,7 +7,7 @@ import { createApi } from "../../packages/worker/src/index.js";
 import { dev_session_introspector } from "../../packages/worker/src/lib/session-introspector.js";
 import type { AppConfig, OAuthSecrets } from "../../packages/worker/src/bindings.js";
 import { TestDataFactory } from "./factories";
-import { getSharedApiClient, TEST_USER_ID } from "./setup";
+import { getSharedApiClient, TEST_BASE_URL, TEST_USER_ID } from "./setup";
 import { CleanupManager } from "../shared/cleanup-manager";
 import { createUserSessionCookie } from "../shared/test-utils";
 
@@ -21,7 +21,7 @@ import { createUserSessionCookie } from "../shared/test-utils";
  * Cross-project scope enforcement is 3.4b — deliberately NOT asserted here.
  */
 
-const BASE = "http://localhost:3001/api/v1";
+const BASE = TEST_BASE_URL;
 
 const active_check_session = (sub: string, scope: readonly string[] = ["check:read"]): SessionIntrospectionResult => ({
 	active: true,
@@ -230,7 +230,7 @@ describe("unbound introspector (task 3.4a)", () => {
 		const config: AppConfig = {
 			environment: "test",
 			api_url: "http://localhost:8787",
-			frontend_url: "http://localhost:3000",
+			frontend_url: "http://frontend.test.invalid",
 			jwt_secret: "jwt",
 			encryption_key: "key",
 		};
