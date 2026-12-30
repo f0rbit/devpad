@@ -59,7 +59,7 @@ export class DevpadProvider implements Provider<DevpadRaw> {
 }
 
 const makeTaskId = (id: string): string => `devpad:task:${id}`;
-const makeTaskUrl = (id: string): string => `https://devpad.tools/tasks/${id}`;
+const makeTaskUrl = (id: string): string => `https://devpad.tools/todo/${id}`;
 
 export const normalizeDevpad = (raw: DevpadRaw): TimelineItem[] =>
 	raw.tasks.map((task): TimelineItem => {

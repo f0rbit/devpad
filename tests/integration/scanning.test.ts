@@ -1,6 +1,7 @@
 import { Database as BunSqlite } from "bun:sqlite";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { scanning } from "@devpad/core/services";
+import { pending_reviews } from "@devpad/core/services/docs";
 import type { DiffResult } from "@devpad/core/services/scanner";
 import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
 import { GRAPH_DEPTH_CAP, task, task_link } from "@devpad/schema/database/schema";
@@ -187,6 +188,21 @@ describe("scanner reconciliation", () => {
 
 		const edges = await db.select().from(task_link).where(eq(task_link.src_id, new_rows[0].id));
 		expect(edges.length).toBe(0);
+	});
+});
+
+describe("ignoring a pending update", () => {
+	test("approved with no actions clears the pending row and creates no task", async () => {
+		const update_id = await seed_pending_update([new_diff_item("codebase_ignored", "src/ignored.ts")]);
+
+		const result = await processScanResults(db, project_id, owner_id, update_id, {}, {}, true);
+		expect(result.ok).toBe(true);
+
+		const pending = await scanning.getPendingUpdates(db, project_id, owner_id);
+		expect(pending.ok && pending.value).toEqual([]);
+		const queue = await pending_reviews(db, owner_id, new Set([owner_id]));
+		expect(queue.ok && queue.value.filter((item) => item.kind === "scan_diff")).toEqual([]);
+		expect(await db.select().from(task)).toEqual([]);
 	});
 });
 

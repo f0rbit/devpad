@@ -11,8 +11,25 @@
 import { try_catch_async, type Result } from "@f0rbit/corpus";
 import type { InboxItem } from "@devpad/schema/inbox";
 
-/** Spawned processes for the glue (fzf detection + the picker itself). */
+/** A terminal held in raw mode, one key press at a time. */
+export type InboxScreen = {
+	write: (text: string) => void;
+	/** The next key press, or null when `timeout_ms` passes first. A closed stdin reads as Ctrl-C. */
+	key: (timeout_ms: number | null) => Promise<string | null>;
+	/** Hand the terminal back (cooked mode, no listeners). */
+	close: () => void;
+};
+
+export type InboxTerminal = {
+	/** Both stdin and stdout are TTYs, so waiting for a key makes sense. */
+	interactive: () => boolean;
+	now: () => number;
+	open: () => InboxScreen;
+};
+
+/** Spawned processes and the terminal for the glue (fzf detection + the picker itself). */
 export type InboxGlueProcess = {
+	terminal: InboxTerminal;
 	/** Absolute path of an executable on PATH, or null when absent. */
 	which: (name: string) => Promise<string | null>;
 	/**
@@ -40,8 +57,55 @@ export const write_stdout = (text: string): void => {
 	process.stdout.write(`${text}\n`);
 };
 
+const CTRL_C = String.fromCodePoint(3);
+
+// The stream is paused between reads so typed keys stay buffered and the process can exit.
+const read_key = (timeout_ms: number | null): Promise<string | null> =>
+	new Promise((resolve) => {
+		const done = (key: string | null): void => {
+			clearTimeout(timer);
+			process.stdin.off("data", on_data);
+			process.stdin.off("end", on_end);
+			process.stdin.pause();
+			resolve(key);
+		};
+		const on_data = (chunk: Buffer): void => {
+			done(chunk.toString("utf8"));
+		};
+		const on_end = (): void => {
+			done(CTRL_C);
+		};
+		const timer =
+			timeout_ms === null
+				? undefined
+				: setTimeout(() => {
+						done(null);
+					}, timeout_ms);
+		process.stdin.on("data", on_data);
+		process.stdin.on("end", on_end);
+		process.stdin.resume();
+	});
+
+const tty_terminal: InboxTerminal = {
+	interactive: () => process.stdin.isTTY && process.stdout.isTTY,
+	now: () => Date.now(),
+	open: () => {
+		process.stdin.setRawMode(true);
+		return {
+			write: (text) => {
+				process.stdout.write(text);
+			},
+			key: read_key,
+			close: () => {
+				process.stdin.setRawMode(false);
+			},
+		};
+	},
+};
+
 /** The real runner: Bun.spawn wrapped in a Result, injectable for tests. */
 export const bun_glue_process = (): InboxGlueProcess => ({
+	terminal: tty_terminal,
 	which: (name) => Promise.resolve(Bun.which(name)),
 	run: (argv, options) =>
 		try_catch_async(

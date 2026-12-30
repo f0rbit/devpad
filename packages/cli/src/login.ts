@@ -116,6 +116,8 @@ export type KeychainRunner = (cmd: string[], input?: string) => { exitCode: numb
 
 export const node_runner: KeychainRunner = (cmd, input) => {
 	const spawned = spawnSync(cmd[0] ?? "", cmd.slice(1), { input, encoding: "utf8" });
+	// A command that never started has no output streams, whatever the types say.
+	if (spawned.error !== undefined) return { exitCode: 127, stdout: "", stderr: spawned.error.message };
 	return {
 		exitCode: spawned.status ?? 1,
 		stdout: spawned.stdout,

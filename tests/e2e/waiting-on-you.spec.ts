@@ -75,7 +75,10 @@ test.describe("waiting on you", () => {
 				expect(human).toHaveCount(expected, { timeout: 5000 }),
 			);
 		}
-		await expect(section).toHaveCount(0);
+		// The scan diff card belongs to scan-review.spec.ts, which may not have consumed it yet.
+		await expect(page.locator('[data-testid="waiting-card"]:not([data-kind="scan_diff"])')).toHaveCount(0);
+		const scan_pending = (await page.locator('[data-testid="waiting-card"][data-kind="scan_diff"]').count()) > 0;
+		await expect(section).toHaveCount(scan_pending ? 1 : 0);
 	});
 
 	test("360px viewport — mobile-first layout, no cramped inline row", async ({ page, context }) => {

@@ -2,6 +2,7 @@ import type { ApiClient } from "@devpad/api";
 import type { ApiResultError } from "@devpad/api";
 import { getServerApiClient } from "@devpad/core/ui/api-client";
 import type { Project } from "@devpad/schema";
+import { slug_redirect } from "./project-redirect";
 
 /**
  * An upstream failure as the page's response: a null-body error signal the
@@ -23,6 +24,7 @@ type ProjectGuardOk = {
 export async function getProject(astro: {
 	params: Record<string, string | undefined>;
 	locals: App.Locals;
+	url: URL;
 }): Promise<ProjectGuardOk | Response> {
 	const { project_id } = astro.params;
 	if (!project_id) return new Response(null, { status: 404, statusText: "Project not found" });
@@ -32,7 +34,13 @@ export async function getProject(astro: {
 
 	const client = getServerApiClient(astro.locals);
 	const result = await client.projects.getByName(project_id);
-	if (!result.ok) return rethrow(result.error);
+	if (!result.ok) {
+		const moved =
+			result.error.status_code === 404
+				? await slug_redirect(client, { project_id, user_id: user.id, url: astro.url })
+				: null;
+		return moved ?? rethrow(result.error);
+	}
 
 	const project = result.value;
 	if (project.owner_id !== user.id) return new Response(null, { status: 403, statusText: "Access denied" });

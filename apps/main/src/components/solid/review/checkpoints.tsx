@@ -6,7 +6,12 @@ import { createSignal, onMount, Show } from "solid-js";
 import { run_task } from "@/lib/run-task";
 import { diffLines } from "@/utils/text-diff";
 
-export type CheckpointsProps = { task: Task };
+export type CheckpointsProps = { task: Task; projectSlug: string };
+
+type CardProps = { task: Task; projectSlug: string };
+
+const doc_href = (slug: string, document_id: string): string =>
+	`/project/${encodeURIComponent(slug)}/docs?doc=${document_id}`;
 
 type Classification = "additive" | "breaking" | "unchanged" | "single-version";
 
@@ -30,11 +35,11 @@ export default function Checkpoints(props: CheckpointsProps) {
 	return (
 		<div class="checkpoints" data-testid="checkpoints">
 			<Show when={props.task.stage === "plan"}>
-				<PlanCheckpointCard task={props.task} />
+				<PlanCheckpointCard task={props.task} projectSlug={props.projectSlug} />
 			</Show>
 			<Show when={props.task.stage === "review"}>
-				<TypesCheckpointCard task={props.task} />
-				<DesignCheckpointCard task={props.task} />
+				<TypesCheckpointCard task={props.task} projectSlug={props.projectSlug} />
+				<DesignCheckpointCard task={props.task} projectSlug={props.projectSlug} />
 			</Show>
 		</div>
 	);
@@ -94,7 +99,7 @@ function useStageDecision(task: Task, checkpoint: "plan" | "types") {
 	return { pending, reason, setReason, submitting, error, decide };
 }
 
-function PlanCheckpointCard(props: { task: Task }) {
+function PlanCheckpointCard(props: CardProps) {
 	const doc = useDocForTask(props.task, "plan");
 	const { pending, reason, setReason, submitting, error, decide } = useStageDecision(props.task, "plan");
 
@@ -106,7 +111,7 @@ function PlanCheckpointCard(props: { task: Task }) {
 			</p>
 			<Show when={doc()}>
 				{(d) => (
-					<a class="checkpoint-doc-link" href={`/project/${props.task.project_id ?? ""}/docs?doc=${d().id}`}>
+					<a class="checkpoint-doc-link" href={doc_href(props.projectSlug, d().id)}>
 						view plan doc →
 					</a>
 				)}
@@ -150,7 +155,7 @@ function PlanCheckpointCard(props: { task: Task }) {
 	);
 }
 
-function TypesCheckpointCard(props: { task: Task }) {
+function TypesCheckpointCard(props: CardProps) {
 	const client = getBrowserClient();
 	const doc = useDocForTask(props.task, "interface");
 	const { pending, reason, setReason, submitting, error, decide } = useStageDecision(props.task, "types");
@@ -217,7 +222,7 @@ function TypesCheckpointCard(props: { task: Task }) {
 			</p>
 			<Show when={doc()}>
 				{(d) => (
-					<a class="checkpoint-doc-link" href={`/project/${props.task.project_id ?? ""}/docs?doc=${d().id}`}>
+					<a class="checkpoint-doc-link" href={doc_href(props.projectSlug, d().id)}>
 						view interface report →
 					</a>
 				)}
@@ -294,7 +299,7 @@ function TypesCheckpointCard(props: { task: Task }) {
 	);
 }
 
-function DesignCheckpointCard(props: { task: Task }) {
+function DesignCheckpointCard(props: CardProps) {
 	const doc = useDocForTask(props.task, "design");
 	return (
 		<Show when={doc()}>
@@ -304,7 +309,7 @@ function DesignCheckpointCard(props: { task: Task }) {
 					<p class="text-xs text-faint" data-testid="checkpoint-gate-label-design">
 						{CHECKPOINT_GATE_LABEL.design}
 					</p>
-					<a class="checkpoint-doc-link" href={`/project/${props.task.project_id ?? ""}/docs?doc=${d().id}`}>
+					<a class="checkpoint-doc-link" href={doc_href(props.projectSlug, d().id)}>
 						view design doc →
 					</a>
 					<p class="text-xs text-faint">Decided from the design doc's own verdict bar.</p>

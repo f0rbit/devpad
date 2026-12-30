@@ -115,7 +115,7 @@ export function ZoomHeader(props: ZoomHeaderProps) {
 
 					<Show when={task().stage}>
 						<SdlcStepper task={task()} onAdvanced={props.store.setZoomTask} />
-						<Checkpoints task={task()} />
+						<Checkpoints task={task()} projectSlug={props.projectName} />
 					</Show>
 				</div>
 			)}

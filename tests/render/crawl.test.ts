@@ -18,6 +18,7 @@
  * Run with `bun run test:render` (builds both bundles first).
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { reviews_pending_response } from "@devpad/schema/validation";
 import type { Result } from "@f0rbit/corpus";
 import { dispose_runtime_cache, type WorkerdHandle } from "../runtime/workerd";
 import { set_test_db } from "../shared/test-db";
@@ -191,6 +192,38 @@ for (const app of APPS) {
 		}
 	});
 }
+
+// ─── queue links: what "Waiting on you" hands out ────────────────────
+
+/** `path` must render as a page, following the permanent redirects a link may pass through. */
+const follow_link = async (url: string, hop = 0): Promise<string[]> => {
+	const rendered = await render(url, RENDER_TIMEOUT_MS);
+	if (!rendered.ok) return [rendered.error];
+	const page = rendered.value;
+	if (page.status >= 300 && page.status < 400 && page.location !== null && hop < MAX_REDIRECT_HOPS)
+		return follow_link(new URL(page.location, url).href, hop + 1);
+	const problems = page.status === 200 ? [] : [`status ${String(page.status)}, expected 200`];
+	return [...problems, ...document_problems(page, [], [], [])].map((problem) => `${url}: ${problem}`);
+};
+
+describe("render crawl: queue links", () => {
+	test(
+		"every /reviews/pending link renders",
+		async () => {
+			if (main === null) throw new Error("render crawl setup did not complete");
+			const origin = origin_for("main", main);
+			const listed = await render(`${origin}/api/v1/reviews/pending`, RENDER_TIMEOUT_MS);
+			if (!listed.ok) throw new Error(listed.error);
+			const { items } = reviews_pending_response.parse(JSON.parse(listed.value.body));
+			const kinds = new Set(items.map((item) => item.kind));
+			expect([kinds.has("pipeline_gate"), kinds.has("scan_diff")]).toEqual([true, true]);
+			const problems: string[] = [];
+			for (const item of items) problems.push(...(await follow_link(`${origin}${item.path}`)));
+			expect(problems).toEqual([]);
+		},
+		RENDER_TIMEOUT_MS * 6,
+	);
+});
 
 // ─── error answers: styled pages with the exact status ───────────────
 

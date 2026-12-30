@@ -6,6 +6,7 @@ import { run_task } from "@/lib/run-task";
 
 type Project = {
 	id: string;
+	project_id: string;
 	name: string;
 	description: string | null;
 	icon_url?: string | null;
@@ -119,7 +120,7 @@ const ProjectSelector = (props: ProjectSelectorProps) => {
 					<For each={selectedProjects()}>
 						{(p) => (
 							<a
-								href={`https://devpad.tools/project/${p.name}`}
+								href={`https://devpad.tools/project/${encodeURIComponent(p.project_id)}`}
 								target="_blank"
 								rel="noopener noreferrer"
 								class="text-xs text-faint"

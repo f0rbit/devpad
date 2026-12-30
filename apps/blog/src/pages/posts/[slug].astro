@@ -62,6 +62,8 @@ if (projResult.ok) {
 
 const projectMap: Record<string, string> = Object.fromEntries(projects.map(p => [p.id, p.name]));
 const projectName = (id: string): string => projectMap[id] ?? id;
+const slugMap: Record<string, string> = Object.fromEntries(projects.map(p => [p.id, p.project_id]));
+const projectSlug = (id: string): string => encodeURIComponent(slugMap[id] ?? id);
 ---
 
 <AppLayout title="edit post">
@@ -73,7 +75,7 @@ const projectName = (id: string): string => projectMap[id] ?? id;
 		{post && post.project_ids.length > 0 && (
 			<div class="cluster">
 				{post.project_ids.map(id => (
-					<a href={`https://devpad.tools/project/${projectName(id)}`} class="post-project-pill" target="_blank" rel="noopener noreferrer">
+					<a href={`https://devpad.tools/project/${projectSlug(id)}`} class="post-project-pill" target="_blank" rel="noopener noreferrer">
 						{projectName(id)}
 					</a>
 				))}

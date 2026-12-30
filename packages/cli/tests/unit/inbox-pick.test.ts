@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ok } from "@f0rbit/corpus";
+import { err, ok } from "@f0rbit/corpus";
 import { inbox_item, type InboxItem, type InboxItemKind, type InboxStateFile } from "@devpad/schema/inbox";
 import {
 	format_age,
@@ -20,7 +20,7 @@ import {
 	run_pick,
 	should_use_ascii,
 } from "../../src/inbox/pick";
-import type { InboxGlueDeps, InboxGlueProcess } from "../../src/inbox/deps";
+import type { InboxGlueDeps, InboxGlueProcess, InboxTerminal } from "../../src/inbox/deps";
 
 const NOW = Date.parse("2026-12-15T12:00:00.000Z");
 const ISSUE = { type: "issue" as const, repo: "acme/widgets", number: 7 };
@@ -185,7 +185,42 @@ describe("parse_state_file", () => {
 
 /* ─── fzf contract through an injected runner ─────────────────────── */
 
-const fake_process = (stdout: string, code = 0): InboxGlueProcess => ({
+/** A step is what one `key()` call returns: a key press, or a timeout (null) after `then` runs. */
+type Step = { key: string | null; then?: () => Promise<void> };
+
+type MemoryTerminal = InboxTerminal & { output: string[]; waits: Array<number | null>; open_screens: number };
+
+const memory_terminal = (options: { tty?: boolean; now?: number; steps?: Step[] } = {}): MemoryTerminal => {
+	const steps = [...(options.steps ?? [])];
+	const terminal: MemoryTerminal = {
+		output: [],
+		waits: [],
+		open_screens: 0,
+		interactive: () => options.tty ?? false,
+		now: () => options.now ?? Date.now(),
+		open: () => {
+			terminal.open_screens += 1;
+			return {
+				write: (text) => {
+					terminal.output.push(text);
+				},
+				key: async (timeout_ms) => {
+					terminal.waits.push(timeout_ms);
+					const step = steps.shift() ?? { key: "q" };
+					await step.then?.();
+					return step.key;
+				},
+				close: () => {
+					terminal.open_screens -= 1;
+				},
+			};
+		},
+	};
+	return terminal;
+};
+
+const fake_process = (stdout: string, code = 0, terminal = memory_terminal()): InboxGlueProcess => ({
+	terminal,
 	which: async (name) => (name === "fzf" ? "/usr/bin/fzf" : null),
 	run: async () => ok({ stdout, code }),
 });
@@ -264,5 +299,123 @@ describe("run_pick against fake deps", () => {
 		});
 		expect(picked.ok).toBe(false);
 		if (!picked.ok) expect(picked.error).toContain("cannot read state file");
+	});
+});
+
+describe("run_pick keeping the popup open", () => {
+	const fresh: InboxStateFile = { ...state_file([]), last_poll: "2026-12-15T11:59:15.000Z" };
+	const only = item("unblocked", { changed_at: "2020-01-01T00:00:00.000Z" });
+	const only_line = (): string => format_inbox_item(only, { ascii: should_use_ascii() });
+
+	type World = { file: string; calls: string[]; deps: (proc: InboxGlueProcess) => InboxGlueDeps };
+
+	const with_state = async (state: InboxStateFile, run: (world: World) => Promise<void>): Promise<void> => {
+		const dir = await mkdtemp(path.join(tmpdir(), "devpad-inbox-pick-"));
+		const file = path.join(dir, "inbox.json");
+		await writeFile(file, JSON.stringify(state));
+		const calls: string[] = [];
+		const deps = (proc: InboxGlueProcess): InboxGlueDeps => ({
+			state_file_path: async () => ok(file),
+			open: async (entry) => {
+				calls.push(`open:${entry.key}`);
+				return err("tmux is not running");
+			},
+			accept: async (key) => {
+				calls.push(`accept:${key}`);
+				return ok(undefined);
+			},
+			dismiss: async (key) => {
+				calls.push(`dismiss:${key}`);
+				await writeFile(file, JSON.stringify(fresh));
+				return ok(undefined);
+			},
+			process: proc,
+		});
+		await run({ file, calls, deps }).finally(() => rm(dir, { recursive: true, force: true }));
+	};
+
+	const screen_for = async (state: InboxStateFile): Promise<string> => {
+		const terminal = memory_terminal({ tty: true, now: NOW });
+		await with_state(state, async (world) => {
+			expect(await run_pick(world.deps(fake_process("", 0, terminal)))).toEqual(ok(undefined));
+		});
+		return terminal.output.join("");
+	};
+
+	test("empty on a TTY waits and closes on q", async () => {
+		const terminal = memory_terminal({ tty: true, now: NOW, steps: [{ key: "x" }, { key: null }, { key: "q" }] });
+		await with_state(fresh, async (world) => {
+			expect(await run_pick(world.deps(fake_process("", 0, terminal)))).toEqual(ok(undefined));
+		});
+		expect(terminal.waits).toEqual([2000, 2000, 2000]);
+		expect(terminal.output).toHaveLength(1);
+		expect(terminal.output[0]).toContain("inbox empty\n\nlast checked 45s ago\n\nUnblocked tasks");
+		expect(terminal.output[0]).toContain("q to close");
+		expect(terminal.output[0]).not.toContain("warning");
+		expect(terminal.open_screens).toBe(0);
+	});
+
+	test.each(["\u001b", "\r", "\n", "\u0003"])("close key %j", async (key) => {
+		const terminal = memory_terminal({ tty: true, steps: [{ key }] });
+		await with_state(fresh, async (world) => {
+			expect(await run_pick(world.deps(fake_process("", 0, terminal)))).toEqual(ok(undefined));
+		});
+		expect(terminal.waits).toHaveLength(1);
+	});
+
+	test("items arriving while waiting open the picker", async () => {
+		await with_state(fresh, async (world) => {
+			const terminal = memory_terminal({
+				tty: true,
+				steps: [{ key: null, then: () => writeFile(world.file, JSON.stringify(state_file([only]))) }],
+			});
+			const picked = await run_pick(world.deps(fake_process(`ctrl-a\n${only_line()}\n`, 0, terminal)));
+			expect(picked).toEqual(ok(undefined));
+			expect(world.calls).toEqual([`accept:${only.key}`]);
+			expect(terminal.open_screens).toBe(0);
+		});
+	});
+
+	test("dismissing the last item returns to the empty screen", async () => {
+		const terminal = memory_terminal({ tty: true });
+		await with_state(state_file([only]), async (world) => {
+			expect(await run_pick(world.deps(fake_process(`ctrl-d\n${only_line()}\n`, 0, terminal)))).toEqual(ok(undefined));
+			expect(world.calls).toEqual([`dismiss:${only.key}`]);
+		});
+		expect(terminal.output.join("")).toContain("inbox empty");
+	});
+
+	test("warns about a stale poll, a failed poll and a daemon that never polled", async () => {
+		const stale = await screen_for({ ...fresh, last_poll: "2026-12-15T11:50:00.000Z" });
+		expect(stale).toContain("warning: no successful poll for 10m - is the daemon running?");
+		const failed = await screen_for({ ...fresh, last_error: "503 from devpad" });
+		expect(failed).toContain("warning: last poll failed - 503 from devpad");
+		expect(failed).not.toContain("no successful poll");
+		const never = await screen_for({ ...fresh, last_poll: null });
+		expect(never).toContain("never checked\nwarning: is the daemon running?");
+	});
+
+	test("a failure waits for any key and still returns the error", async () => {
+		const terminal = memory_terminal({ tty: true, steps: [{ key: "x" }] });
+		await with_state(state_file([only]), async (world) => {
+			const picked = await run_pick(world.deps(fake_process(`\n${only_line()}\n`, 0, terminal)));
+			expect(picked.ok).toBe(false);
+		});
+		expect(terminal.waits).toEqual([null]);
+		expect(terminal.output.join("")).toContain("tmux is not running\n\npress any key to close");
+		expect(terminal.open_screens).toBe(0);
+	});
+
+	test("without a TTY nothing ever waits", async () => {
+		const terminal = memory_terminal();
+		await with_state(fresh, async (world) => {
+			expect(await run_pick(world.deps(fake_process("", 0, terminal)))).toEqual(ok(undefined));
+		});
+		await with_state(state_file([only]), async (world) => {
+			const failed = await run_pick(world.deps(fake_process("", 2, terminal)));
+			expect(failed.ok).toBe(false);
+		});
+		expect(terminal.waits).toEqual([]);
+		expect(terminal.output).toEqual([]);
 	});
 });

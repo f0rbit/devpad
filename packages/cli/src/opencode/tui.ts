@@ -328,10 +328,9 @@ const plugin: Plugin.Definition = {
 			}
 			const items = matching_items(state, directory_now());
 			if (items.length === 0) {
-				context.ui.toast.show({
+				await context.ui.dialog.alert({
 					title: "devpad inbox",
-					message: "nothing for this directory",
-					variant: "info",
+					message: "Nothing for this directory. Unblocked tasks, GitHub issues and tasks that need you show up here.",
 				});
 				return;
 			}

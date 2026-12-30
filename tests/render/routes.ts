@@ -40,6 +40,7 @@ import {
 	E2E_TASK_MIRROR_RELEASED,
 } from "../e2e/fixtures/github-issues-ids";
 import { E2E_OUTLINE_PROJECT_ID, E2E_TASK_CHILD_1, E2E_TASK_MILESTONE } from "../e2e/fixtures/outline-ids";
+import { E2E_SCAN_PROJECT_ID } from "../e2e/fixtures/scan-review-ids";
 import {
 	E2E_EXTERNAL_PROJECT_ID,
 	E2E_PROJECT_ID,
@@ -254,6 +255,14 @@ export const contexts_for = (seeded: Seeded): Context[] => {
 				only: [PROJECT_HOME],
 			}),
 		),
+		{
+			name: "scan review",
+			app: "main",
+			tag: "scan",
+			params: { project_id: slug_of(E2E_SCAN_PROJECT_ID) },
+			only: ["/project/:project_id/tasks/update"],
+			contains: { "/project/:project_id/tasks/update": ["src/removed.ts", "ignore updates"] },
+		},
 		// child-1 carries a description and non-default progress/priority, so the editor's fields are checkable.
 		{ name: "todo", app: "main", tag: "task", params: { todo_id: E2E_TASK_CHILD_1 } },
 		// devpad-inbox (task 5.7): the mirror/consumer project homes and the mirrored editors.
@@ -648,7 +657,8 @@ export const boot_render_env = async (on_boot: (handle: WorkerdHandle) => void):
 	const booted = await start_workerd({
 		worker: "main",
 		outbound: outbound_for(orchestrator.url),
-		overrides: GITHUB_APP_OVERRIDES,
+		// The seeded user must be a pipeline operator, or their gates are not in the queue.
+		overrides: { ...GITHUB_APP_OVERRIDES, PIPELINES_OPERATOR_IDS: E2E_USER_ID },
 	});
 	if (!booted.ok) throw new Error(`main boot failed: ${JSON.stringify(booted.error)}`);
 	const main = booted.value;

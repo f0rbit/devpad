@@ -66,8 +66,6 @@ export const TaskCard = (props: Props) => {
 	const { task: fetched_task, project, user_tags } = props;
 	const { task, tags } = fetched_task;
 
-	const project_name = project?.name ?? null;
-
 	const tag_list = tags
 		.map((tag_id) => {
 			return user_tags.find((tag) => tag.id === tag_id) ?? null;
@@ -132,9 +130,9 @@ export const TaskCard = (props: Props) => {
 					<PriorityFlag task={task} />
 					<DueDate date={task.end_time} />
 					{task.goal_id && <GoalInfo goal_id={task.goal_id} />}
-					{project_name && props.draw_project && (
-						<a href={`/project/${project_name}/tasks`} class="task-card-project">
-							{project_name}
+					{project && props.draw_project && (
+						<a href={`/project/${encodeURIComponent(project.project_id)}/tasks`} class="task-card-project">
+							{project.name}
 						</a>
 					)}
 					<span class="task-card-provenance">

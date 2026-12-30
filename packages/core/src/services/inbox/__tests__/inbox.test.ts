@@ -356,7 +356,7 @@ describe("inbox items (task 3.1, AD-11)", () => {
 		const unblocked_item = page.value.items.find((item) => item.key === `unblocked:${consumer}`);
 		expect(unblocked_item?.project).toEqual({ id: f.project_a.id, slug: f.project_a.slug, repo: null });
 		expect(unblocked_item?.task?.id).toBe(consumer);
-		expect(unblocked_item?.task?.url).toBe(`/project/${f.project_a.id}/work?node=${consumer}`);
+		expect(unblocked_item?.task?.url).toBe(`/project/${f.project_a.slug}/work?node=${consumer}`);
 		expect(unblocked_item?.autonomy).toBe("notify");
 
 		// The tag wins (AD-16): the human task carries `inbox:queue`.
@@ -638,7 +638,7 @@ describe("digest groups (task 3.1)", () => {
 		expect(keys_of(page.value.needs_you)).toEqual([`needs_you:${human}`]);
 		expect(keys_of(page.value.unreleased)).toEqual([`unreleased:${unreleased}`]);
 		expect(keys_of(page.value.stale)).toEqual([`stale:${stale_at_eight_days}`]);
-		expect(page.value.stale[0].task.url).toBe(`/project/${f.project_a.id}/work?node=${stale_at_eight_days}`);
+		expect(page.value.stale[0].task.url).toBe(`/project/${f.project_a.slug}/work?node=${stale_at_eight_days}`);
 		// A claimed old task and a task with a fresh event are never stale.
 		expect(keys_of(page.value.stale)).not.toContain(`stale:${claimed_old_task}`);
 		expect(keys_of(page.value.stale)).not.toContain(`stale:${fresh_event_task}`);
