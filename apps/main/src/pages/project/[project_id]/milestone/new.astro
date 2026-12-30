@@ -51,6 +51,7 @@ const project_id = Astro.params.project_id!;
 
 <script>
 	import { getBrowserClient } from "@devpad/core/ui/client";
+	import { milestones_href } from "@/utils/project-view";
 
 	async function createMilestone() {
 		const errorEl = document.getElementById("error") as HTMLParagraphElement;
@@ -98,7 +99,7 @@ const project_id = Astro.params.project_id!;
 			}
 
 			const projectSlug = window.location.pathname.split('/')[2];
-			window.location.href = `/project/${projectSlug}/goals`;
+			window.location.href = milestones_href(projectSlug);
 		} catch (error) {
 			console.error("Failed to create milestone:", error);
 			errorEl.innerText = "Failed to create milestone";
@@ -108,7 +109,7 @@ const project_id = Astro.params.project_id!;
 
 	function cancelMilestone() {
 		const projectSlug = window.location.pathname.split('/')[2];
-		window.location.href = `/project/${projectSlug}/goals`;
+		window.location.href = milestones_href(projectSlug);
 	}
 
 	document.getElementById("submit-milestone")?.addEventListener("click", createMilestone);

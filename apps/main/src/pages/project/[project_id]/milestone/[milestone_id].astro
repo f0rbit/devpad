@@ -60,6 +60,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 
 <script>
 	import { getBrowserClient } from "@devpad/core/ui/client";
+	import { milestones_href } from "@/utils/project-view";
 
 	async function updateMilestone() {
 		const errorEl = document.getElementById("error") as HTMLParagraphElement;
@@ -98,7 +99,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 		});
 
 			const projectSlug = window.location.pathname.split('/')[2];
-			window.location.href = `/project/${projectSlug}/goals`;
+			window.location.href = milestones_href(projectSlug);
 		} catch (error) {
 			console.error("Failed to update milestone:", error);
 			errorEl.innerText = "Failed to update milestone";
@@ -127,7 +128,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 			await client.milestones.delete(milestoneId);
 
 			const projectSlug = window.location.pathname.split('/')[2];
-			window.location.href = `/project/${projectSlug}/goals`;
+			window.location.href = milestones_href(projectSlug);
 		} catch (error) {
 			console.error("Failed to delete milestone:", error);
 			errorEl.innerText = "Failed to delete milestone";
@@ -137,7 +138,7 @@ if (!milestone) return new Response(null, { status: 404, statusText: "Milestone 
 
 	function cancelMilestone() {
 		const projectSlug = window.location.pathname.split('/')[2];
-		window.location.href = `/project/${projectSlug}/goals`;
+		window.location.href = milestones_href(projectSlug);
 	}
 
 	document.getElementById("submit-milestone")?.addEventListener("click", updateMilestone);

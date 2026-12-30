@@ -1,8 +1,10 @@
+import { getBrowserClient } from "@devpad/core/ui/client";
 import { rank_between } from "@devpad/schema";
 import type { Task, TaskRead } from "@devpad/schema";
 import { createSignal } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
 import { track } from "@/lib/pulse";
+import { awaits_signoff, is_signoff_required } from "@/utils/sign-off";
 import { is_completion_locked } from "@/utils/task-status";
 import {
 	buildOutlineNodes,
@@ -36,7 +38,12 @@ export type OutlineStoreInput = {
 	nodes: TaskRead[];
 	rollups: Partial<Record<string, RollupCounts>>;
 	edgeSummary: Partial<Record<string, EdgeSummary>>;
+	/** Travels to an approval task's sign-off. */
+	openDecision: (id: string) => void;
 };
+
+/** The part of the input a zoom or travel replaces. */
+export type OutlineViewData = Omit<OutlineStoreInput, "ownerId" | "projectId" | "openDecision">;
 
 const collectIds = (nodes: OutlineTreeNode[]): string[] =>
 	nodes.flatMap((n) => [n.id, ...(n.children ? collectIds(n.children) : [])]);
@@ -197,6 +204,11 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			return;
 		}
 
+		if (await awaits_signoff(task, () => getBrowserClient().reviews.pending())) {
+			input.openDecision(id);
+			return;
+		}
+
 		if (task.progress === "UNSTARTED") {
 			await withPending(id, () => api.startTask(id, input.ownerId)).then((result) => {
 				if (!result.ok) {
@@ -212,6 +224,11 @@ export function createOutlineStore(input: OutlineStoreInput) {
 			const base_rev = task.rev;
 			const result = await withPending(id, () => api.completeTask(id, base_rev));
 			if (!result.ok) {
+				if (is_signoff_required(result.error)) {
+					toast(result.error.message, "error");
+					input.openDecision(id);
+					return;
+				}
 				if (result.error.status_code === 409) {
 					const reload = await api.reloadTask(id);
 					if (reload.ok && reload.value) setTasks(id, keep_ownership(tasks[id], reload.value.task, reload.value));
@@ -261,6 +278,30 @@ export function createOutlineStore(input: OutlineStoreInput) {
 				toast(`⚡ ${result.value.hooks_fired.join(", ")} fired`, "hook");
 			}
 		}
+	};
+
+	/** The zoomed node's own sign-off: it heads the view rather than being one of its rows. */
+	const signOff = async () => {
+		const task = zoomTask();
+		if (!task || pending().has(task.id)) return;
+		const result = await withPending(task.id, () => api.completeTask(task.id, task.rev));
+		if (!result.ok) {
+			toast(`couldn't complete "${task.title}": ${result.error.message}`, "error");
+			return;
+		}
+		setZoomTask(keep_ownership(task, result.value.completed));
+	};
+
+	/** A sign-off decision completes the zoomed task server-side. */
+	const reloadZoom = async () => {
+		const task = zoomTask();
+		if (!task) return;
+		const result = await api.reloadTask(task.id);
+		if (!result.ok || !result.value) {
+			toast(`couldn't reload "${task.title}"`, "error");
+			return;
+		}
+		setZoomTask(keep_ownership(task, result.value.task, result.value));
 	};
 
 	/** Policy-only reopen affordance — the server is the sole enforcement point; a rejection here is always surfaced, never silently swallowed. */
@@ -396,6 +437,8 @@ export function createOutlineStore(input: OutlineStoreInput) {
 		recompact,
 		showMore,
 		advance,
+		signOff,
+		reloadZoom,
 		renamingId,
 		startRename,
 		cancelRename,
@@ -410,7 +453,7 @@ export function createOutlineStore(input: OutlineStoreInput) {
 		 * caller zoomed out FROM, so ⇧z / crumb navigation keeps context instead of
 		 * landing with nothing highlighted; zoom-in / direct-URL loads pass `null`.
 		 */
-		resetView: (data: Omit<OutlineStoreInput, "ownerId" | "projectId">, selectAfter: string | null = null) => {
+		resetView: (data: OutlineViewData, selectAfter: string | null = null) => {
 			setTasks(reconcile(indexById(data.nodes)));
 			setRollups(reconcile({ ...data.rollups }));
 			setEdgeSummary(reconcile({ ...data.edgeSummary }));

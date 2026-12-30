@@ -13,6 +13,7 @@
  */
 import type { Database } from "@devpad/schema/database/types";
 import { E2E_CANVAS_PROJECT_ID, seed_canvas_fixtures } from "./canvas";
+import { E2E_CANVAS_HOMELAB_PROJECT_ID, seed_canvas_homelab_fixtures } from "./canvas-homelab";
 import { E2E_CANVAS_P3_PROJECT_ID, seed_canvas_p3_fixtures } from "./canvas-p3";
 import { E2E_CANVAS_STAGING_PROJECT_ID, seed_canvas_staging_fixtures } from "./canvas-staging";
 import { E2E_DENSITY_PROJECT_ID, seed_density_fixtures } from "./density";
@@ -34,6 +35,7 @@ export const E2E_SEED_STEPS: readonly SeedStep[] = [
 	{ name: "canvas-home synthetic", project_id: E2E_CANVAS_PROJECT_ID, seed: seed_canvas_fixtures },
 	{ name: "canvas-home P3", project_id: E2E_CANVAS_P3_PROJECT_ID, seed: seed_canvas_p3_fixtures },
 	{ name: "canvas-home staging-shape", project_id: E2E_CANVAS_STAGING_PROJECT_ID, seed: seed_canvas_staging_fixtures },
+	{ name: "canvas-home unlinked", project_id: E2E_CANVAS_HOMELAB_PROJECT_ID, seed: seed_canvas_homelab_fixtures },
 	{ name: "github-issues inbox", project_id: E2E_INBOX_MIRROR_PROJECT_ID, seed: seed_github_issue_fixtures },
 ];
 
