@@ -11,7 +11,7 @@ import { SqlCompletionEngine } from "./graph/completion.js";
 import { get_task_row, type GraphConflictError } from "./graph/graph.js";
 import { legacy_goal_id } from "./graph/legacy-goal.js";
 import { type EmitEventInput, write_with_event } from "./graph/outbox.js";
-import { GITHUB_OWNED_TASK_FIELDS, summary_violation } from "@devpad/schema";
+import { GITHUB_OWNED_TASK_FIELDS, HUMAN_ONLY_KINDS, summary_violation } from "@devpad/schema";
 import { check_human_kind_change, is_human_only_kind } from "./graph/human-kind.js";
 import { check_owned_fields } from "./graph/ownership.js";
 import { refresh_rollup_chain } from "./graph/rollup.js";
@@ -30,16 +30,19 @@ export type Task = TaskWithDetails;
 // filter — folding them into the tree for those is the whole point.
 const NOT_FOLD_KIND = notInArray(task.kind, ["milestone", "goal"]);
 
+type ReadOptions = { include_deleted?: boolean };
+
 async function fetchTasksWithDetails(
 	db: Database,
 	where_conditions: (SQL | undefined)[],
 	app_slug: string | null,
+	{ include_deleted = false }: ReadOptions = {},
 ): Promise<Result<Task[], ServiceError>> {
 	const fetched_tasks = await db
 		.select()
 		.from(task)
 		.leftJoin(codebase_tasks, eq(task.codebase_task_id, codebase_tasks.id))
-		.where(and(NOT_FOLD_KIND, ...where_conditions));
+		.where(and(NOT_FOLD_KIND, include_deleted ? undefined : eq(task.deleted, false), ...where_conditions));
 
 	const tasks: Task[] = [];
 	for (const t of fetched_tasks) {
@@ -176,10 +179,135 @@ export async function getTask(
 	db: Database,
 	task_id: string,
 	app_slug: string | null = null,
+	options: ReadOptions = {},
 ): Promise<Result<Task | null, ServiceError>> {
-	const tasks_result = await fetchTasksWithDetails(db, [eq(task.id, task_id)], app_slug);
+	const tasks_result = await fetchTasksWithDetails(db, [eq(task.id, task_id)], app_slug, options);
 	if (!tasks_result.ok) return tasks_result;
 	return ok(tasks_result.value[0] || null);
+}
+
+type DeletedTask = Pick<Task["task"], "id" | "title" | "project_id" | "parent_id">;
+
+/** Read-only: names why the guarded delete matched no row. */
+async function delete_refusal(
+	db: Database,
+	task_id: string,
+	owner_id: string,
+	auth_channel: "user" | "api",
+	force: boolean,
+): Promise<Result<never, ServiceError>> {
+	const current = await get_task_row(db, task_id);
+	if (!current || current.deleted || current.owner_id !== owner_id) return errors.notFound("task", task_id);
+	if (current.kind === "milestone" || current.kind === "goal") {
+		return err({
+			kind: "bad_request",
+			message: `Task ${task_id} is a ${current.kind}: delete it as a ${current.kind}`,
+		});
+	}
+	if (auth_channel === "api" && is_human_only_kind(current.kind)) {
+		return errors.approvalChannel(
+			task_id,
+			`Task ${task_id} is a ${current.kind} task — only a human (auth_channel=user) may delete it`,
+		);
+	}
+	if (auth_channel === "api" && current.protected && !force) {
+		return err({
+			kind: "protected",
+			entity_id: task_id,
+			message: `Task ${task_id} is protected. Pass force=true to override.`,
+			modified_by: current.modified_by,
+			modified_at: current.updated_at,
+		});
+	}
+	const rows = await db.all<{ n: number }>(
+		sql`SELECT COUNT(*) AS n FROM task WHERE parent_id = ${task_id} AND deleted = 0`,
+	);
+	const count = rows.at(0)?.n ?? 0;
+	return err({
+		kind: "conflict",
+		resource: "task",
+		id: task_id,
+		reason: count > 0 ? "has_children" : "modified",
+		count,
+		message:
+			count > 0
+				? `Task ${task_id} has ${String(count)} live child task(s): delete or move them first`
+				: `Task ${task_id} was modified concurrently`,
+	});
+}
+
+/**
+ * Soft delete, never a cascade. Every rule sits in the UPDATE's WHERE clause
+ * so a concurrent child create or kind change cannot slip past it.
+ */
+export async function delete_task(
+	db: Database,
+	task_id: string,
+	owner_id: string,
+	auth_channel: "user" | "api",
+	force = false,
+): Promise<Result<{ id: string }, ServiceError>> {
+	const api_guards =
+		auth_channel === "user"
+			? undefined
+			: and(
+					// inarray-small: HUMAN_ONLY_KINDS is a fixed 2-entry enum
+					notInArray(task.kind, [...HUMAN_ONLY_KINDS]),
+					force ? undefined : eq(task.protected, false),
+				);
+
+	const written = await write_with_event(
+		db,
+		async (): Promise<Result<DeletedTask | null, ServiceError>> => {
+			const rows = await db
+				.update(task)
+				.set({
+					deleted: true,
+					rev: sql`${task.rev} + 1`,
+					modified_by: auth_channel,
+					updated_at: sql`CURRENT_TIMESTAMP`,
+				})
+				.where(
+					and(
+						eq(task.id, task_id),
+						eq(task.owner_id, owner_id),
+						eq(task.deleted, false),
+						NOT_FOLD_KIND,
+						api_guards,
+						sql`NOT EXISTS (SELECT 1 FROM task c WHERE c.parent_id = ${task.id} AND c.deleted = 0)`,
+					),
+				)
+				.returning({ id: task.id, title: task.title, project_id: task.project_id, parent_id: task.parent_id });
+			const deleted = rows.at(0);
+			if (!deleted) return ok(null);
+			const rollup_result = await refresh_rollup_chain(db, deleted.parent_id);
+			if (!rollup_result.ok) return rollup_result;
+			return ok(deleted);
+		},
+		(deleted) =>
+			deleted && {
+				kind: "task.updated",
+				subject_id: deleted.id,
+				project_id: deleted.project_id,
+				actor: auth_channel,
+				payload: { kind: "task.updated", fields: ["deleted"] },
+			},
+	);
+	if (!written.ok) return written;
+	const deleted = written.value;
+	if (!deleted) return delete_refusal(db, task_id, owner_id, auth_channel, force);
+
+	const action_result = await addTaskAction(db, {
+		owner_id,
+		task_id: deleted.id,
+		title: deleted.title,
+		type: "DELETE_TASK",
+		description: "Deleted task",
+		project_id: deleted.project_id,
+		channel: auth_channel,
+	});
+	if (!action_result.ok) return action_result;
+	return ok({ id: deleted.id });
 }
 
 export async function addTaskAction(
@@ -273,8 +401,9 @@ export async function upsertTask(
 	auth_channel: "user" | "api" = "user",
 	app_slug: string | null = null,
 ): Promise<Result<Task | null, ServiceError | GraphConflictError>> {
-	const previous_result = data.id ? await getTask(db, data.id) : null;
-	const previous = previous_result?.ok ? (previous_result.value?.task ?? null) : null;
+	const previous_result = data.id ? await getTask(db, data.id, null, { include_deleted: true }) : null;
+	if (previous_result && !previous_result.ok) return previous_result;
+	const previous = previous_result?.value?.task ?? null;
 
 	if (data.owner_id && data.owner_id !== owner_id) {
 		return err({ kind: "forbidden", reason: "owner_id mismatch" });
@@ -283,6 +412,9 @@ export async function upsertTask(
 	if (previous && previous.owner_id !== owner_id) {
 		return err({ kind: "forbidden", reason: "User does not own this task" });
 	}
+
+	// The insert path's onConflictDoUpdate would otherwise write over the dead row.
+	if (previous?.deleted) return errors.notFound("task", previous.id);
 
 	if (auth_channel === "api" && previous?.protected && !data.force) {
 		return err({
@@ -392,6 +524,11 @@ export async function upsertTask(
 		}
 	}
 	if (fields.goal_id) fields.goal_id = await legacy_goal_id(db, fields.goal_id);
+	// A new child under a deleted task would be unreachable in every tree read.
+	if (fields.parent_id && fields.parent_id !== previous?.parent_id) {
+		const new_parent = await get_task_row(db, fields.parent_id);
+		if (new_parent?.deleted) return err({ kind: "bad_request", message: `Parent task ${new_parent.id} is deleted` });
+	}
 	const id = raw_id === "" || raw_id == null ? undefined : raw_id;
 	const protection = auth_channel === "user" ? { protected: true } : data.force ? { protected: false } : {};
 	const provenance = exists

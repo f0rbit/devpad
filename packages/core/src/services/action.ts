@@ -128,7 +128,8 @@ export async function getTaskHistory(db: Database, task_id: string): Promise<Res
 	// v2.4 (task A4.5) — stage-override audit rows are task-scoped history too.
 	const task_filter: ActionType[] = ["CREATE_TASK", "UPDATE_TASK", "DELETE_TASK", "ADVANCE_STAGE"];
 
-	const task_result = await getTask(db, task_id);
+	// A deleted task keeps its history.
+	const task_result = await getTask(db, task_id, null, { include_deleted: true });
 	if (!task_result.ok) return ok([]);
 	if (!task_result.value) return ok([]);
 

@@ -60,7 +60,7 @@ devpad tasks create --title "My task" --project <project-id>
 devpad tasks create --title "Bug fix" --project <id> --priority high --summary "Fix the login bug"
 devpad tasks done <id>
 devpad tasks todo <id>
-devpad tasks delete <id> --yes
+devpad tasks delete <id> --yes   # --force for a protected task; refused while it has child tasks
 devpad tasks history <id>
 ```
 

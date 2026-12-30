@@ -911,11 +911,12 @@ export class ApiClient {
 		/**
 		 * Delete task (soft delete)
 		 */
-		deleteTask: (task: TaskWithDetails): Promise<ApiResult<void>> =>
+		deleteTask: (id: string, options: { force?: boolean } = {}): Promise<ApiResult<{ success: boolean }>> =>
 			wrap(() =>
-				this.clients.tasks.patch("/tasks", {
-					body: { ...task.task, deleted: true },
-				}),
+				this.clients.tasks.delete<{ success: boolean }>(
+					url_path`/tasks/${id}`,
+					options.force ? { query: { force: "true" } } : {},
+				),
 			),
 
 		/**

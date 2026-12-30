@@ -160,8 +160,8 @@ projects
 	.option("-y, --yes", "Skip confirmation", false)
 	.action(async (id, options) => {
 		if (!options.yes) {
-			console.log(chalk.yellow("Are you sure you want to delete this project? Use --yes to confirm"));
-			return;
+			console.error(chalk.yellow("Are you sure you want to delete this project? Use --yes to confirm"));
+			process.exit(1);
 		}
 
 		const spinner = createSpinner("Deleting project...").start();
@@ -382,10 +382,11 @@ tasks
 	.command("delete <id>")
 	.description("Delete a task")
 	.option("-y, --yes", "Skip confirmation", false)
+	.option("--force", "Delete even if the task is protected by a user edit", false)
 	.action(async (id, options) => {
 		if (!options.yes) {
-			console.log(chalk.yellow("Are you sure you want to delete this task? Use --yes to confirm"));
-			return;
+			console.error(chalk.yellow("Are you sure you want to delete this task? Use --yes to confirm"));
+			process.exit(1);
 		}
 
 		const spinner = createSpinner("Deleting task...").start();
@@ -394,7 +395,7 @@ tasks
 			if (!tool) throw new Error("Tool not found");
 
 			const client = getApiClient();
-			await tool.execute(client, { id });
+			await tool.execute(client, { id, force: options.force });
 			spinner.succeed("Task deleted");
 		} catch (error) {
 			spinner.fail("Failed to delete task");

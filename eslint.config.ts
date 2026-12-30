@@ -159,7 +159,7 @@ export default define_lint_config({
 			//     task_77589418-c5e0-4f8f-8864-713d5199085f
 			//   - no-unsafe-{assignment,member-access,argument,call,return} +
 			//     functional/no-this-expressions + functional/no-classes: tracked by
-			//     task_ed8646a5-97e8-41a8-b279-317fe5b210bd. verification-hardening
+			//     task_77589418-c5e0-4f8f-8864-713d5199085f. verification-hardening
 			//     2.3c graduated the five `no-unsafe-*` to ERROR for the boundary scope
 			//     (BOUNDARY_FILES + apps/*/src, see the blocks at the END of this
 			//     file); they stay warn everywhere else.
@@ -168,7 +168,7 @@ export default define_lint_config({
 			//     time by naming-convention/unsafe-*) but the post-bump survey found
 			//     it at 327+243 -- a real architectural migration to Result
 			//     combinators, not a mechanical fix. Tracked by
-			//     task_90024e9a-6d3a-4ebc-8134-55ff2c5f3616
+			//     task_77589418-c5e0-4f8f-8864-713d5199085f
 			// f0rbit/must-use-result is deliberately NOT here -- it stays error and
 			// every baseline violation was fixed in this PR (real discarded-Result
 			// bugs, not a style debt bucket).
@@ -180,10 +180,10 @@ export default define_lint_config({
 			//   - f0rbit/no-ambient-effects (236 baseline hits): graduates to error
 			//     once packages designate clock/rng provider modules via
 			//     ambient_effect_files (pulse phase-3 precedent). Tracked by
-			//     task_20d205a2-5c6d-40a2-a9af-e47940a6dba2
+			//     task_77589418-c5e0-4f8f-8864-713d5199085f
 			//   - f0rbit/prefer-pipe (15 baseline hits): needs manual per-site
 			//     pipe() composition, not mechanical. Tracked by
-			//     task_093e3f71-2291-4f2e-99ce-2e8392793187
+			//     task_77589418-c5e0-4f8f-8864-713d5199085f
 			// f0rbit/require-schema-at-boundary, no-console, and
 			// consistent-type-definitions (0.2.0/0.3.0 error-tier additions) were
 			// fixed for real in this rollout -- no override, no exceptions beyond

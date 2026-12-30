@@ -1,5 +1,5 @@
 import { Database as BunSqlite } from "bun:sqlite";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Project, Task, User } from "@devpad/schema";
@@ -50,7 +50,9 @@ function build_pre_fold_migrations_dir(): string {
  */
 export function create_pre_fold_db(): { sqlite: BunSqlite; db: Database } {
 	const sqlite = new BunSqlite(":memory:");
-	migrateBunDatabase(sqlite, build_pre_fold_migrations_dir());
+	const migrations_dir = build_pre_fold_migrations_dir();
+	migrateBunDatabase(sqlite, migrations_dir);
+	rmSync(migrations_dir, { recursive: true, force: true });
 	return { sqlite, db: createBunDatabase(sqlite) };
 }
 

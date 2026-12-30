@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Database } from "@devpad/schema/database/types";
 import { github_repo_sync, task, task_issue } from "@devpad/schema/database/schema";
 import { eq } from "drizzle-orm";
+import { delete_task } from "../../tasks.js";
 import { delete_mirror, detach_mirrors, upsert_mirror, type MirrorUpsertOptions } from "../mirror.js";
 import {
 	create_test_db,
@@ -481,7 +482,8 @@ describe("upsert_mirror — tenant binding (AD-22/H2)", () => {
 		const created = await upsert_mirror(db, tenant, issue, project, webhook_opts);
 		if (!created.ok) throw created.error;
 		const old_task = created.value.task.id;
-		await db.update(task).set({ deleted: true }).where(eq(task.id, old_task));
+		const removed = await delete_task(db, old_task, tenant.user_id, "api");
+		if (!removed.ok) throw new Error(removed.error.kind);
 
 		const closed = make_issue({ ...issue, state: "closed", gh_updated_at: "2026-12-14T11:00:00Z" });
 		const again = await upsert_mirror(db, tenant, closed, project, webhook_opts);

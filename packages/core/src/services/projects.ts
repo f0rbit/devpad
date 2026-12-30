@@ -19,7 +19,7 @@ export async function getUserProjects(db: Database, user_id: string): Promise<Re
 	const result = await db
 		.select()
 		.from(project)
-		.where(and(eq(project.owner_id, user_id), not(eq(project.visibility, "DELETED"))));
+		.where(and(eq(project.owner_id, user_id), eq(project.deleted, false), not(eq(project.visibility, "DELETED"))));
 	return ok(result);
 }
 

@@ -57,6 +57,17 @@ function graph_error_response(
 	// never overrides this, so /done (through the engine) lands here too.
 	if (error.kind === "github_owned")
 		return c.json({ error: "github_owned", fields: error.fields, url: error.url, message: error.message }, 409);
+	if (error.kind === "conflict") return c.json({ error: error.message }, 409);
+	if (error.kind === "protected")
+		return c.json(
+			{
+				error: error.message,
+				entity_id: error.entity_id,
+				modified_by: error.modified_by,
+				modified_at: error.modified_at,
+			},
+			409,
+		);
 	return c.json({ error: error.kind }, 500);
 }
 
@@ -119,7 +130,7 @@ app.get("/history/:task_id", requireAuth, async (c) => {
 
 	if (!task_id) return c.json({ error: "Missing task_id parameter" }, 400);
 
-	const task_result = await tasks.getTask(db, task_id);
+	const task_result = await tasks.getTask(db, task_id, null, { include_deleted: true });
 	if (!task_result.ok) return c.json({ error: task_result.error.kind }, 500);
 	if (!task_result.value) return c.json(null, 404);
 	if (task_result.value.task.owner_id !== auth_user.id) return c.json({ error: "Unauthorized" }, 401);
@@ -164,6 +175,7 @@ app.patch("/", requireAuth, zValidator("json", upsert_todo), async (c) => {
 				409,
 			);
 		if (result.error.kind === "bad_request") return c.json({ error: result.error.message }, 400);
+		if (result.error.kind === "not_found") return c.json(null, 404);
 		// v2.4 (task A4.3) — a fresh-complete on an approval-kind task routes
 		// through the same engine as `/done`; approval_channel is 403 here too.
 		if (result.error.kind === "approval_channel") {
@@ -481,6 +493,22 @@ app.delete("/link/:id", requireAuth, async (c) => {
 	if (is_project_scope_denied(project_scope_of(c), src.value.task.project_id)) return scope_denied_response(c);
 
 	const result = await graph.remove_link(db, id);
+	if (!result.ok) return graph_error_response(c, result.error);
+	return c.json({ success: true });
+});
+
+app.delete("/:id", requireAuth, async (c) => {
+	const db = c.get("db");
+	const auth_user = c.get("user");
+	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
+	const id = c.req.param("id");
+
+	const existing = await graph.get_task_row(db, id); // fold kinds must reach the service's refusal
+	if (!existing || existing.deleted || existing.owner_id !== auth_user.id) return c.json(null, 404);
+	if (is_project_scope_denied(project_scope_of(c), existing.project_id)) return scope_denied_response(c);
+
+	const auth_channel = service_channel(c.get("auth_channel"));
+	const result = await tasks.delete_task(db, id, auth_user.id, auth_channel, c.req.query("force") === "true");
 	if (!result.ok) return graph_error_response(c, result.error);
 	return c.json({ success: true });
 });

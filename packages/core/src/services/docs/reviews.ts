@@ -42,7 +42,7 @@ async function pending_signoffs(db: Database, owner_id: string): Promise<ReviewI
 		})
 		.from(signoff)
 		.innerJoin(task, eq(signoff.task_id, task.id))
-		.where(and(isNull(signoff.decision), eq(task.owner_id, owner_id)));
+		.where(and(isNull(signoff.decision), eq(task.owner_id, owner_id), eq(task.deleted, false)));
 
 	return rows.map((row) => ({
 		kind: "signoff",
