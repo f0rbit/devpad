@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CAMERA_LEVELS, create_camera, LEVEL_SCALE, type WheelInput } from "./camera";
+import { CAMERA_LEVELS, create_camera, LEVEL_SCALE, READABLE_SCALE, type WheelInput } from "./camera";
 
 const wheel = (partial: Partial<WheelInput>): WheelInput => ({
 	offsetX: 0,
@@ -271,7 +271,7 @@ describe("map level fits the whole forest", () => {
 
 		camera.set_content_bounds({ x: 0, y: 0, w: 20_000, h: 16_000 });
 
-		expect(camera.transform()).toEqual({ x: 40, y: 40, scale: 1 });
+		expect(camera.transform()).toEqual({ x: 40, y: 40, scale: READABLE_SCALE });
 		expect(camera.level()).toBe("node");
 
 		camera.dispose();

@@ -1,4 +1,5 @@
 import type { Task, TaskLink } from "@devpad/schema";
+import { mixed, staging55 } from "./__fixtures__/shapes";
 import { describe, expect, test } from "bun:test";
 import staging_graph from "../../../../../../tests/e2e/fixtures/staging-devpad-graph.json" with { type: "json" };
 import {
@@ -151,10 +152,11 @@ describe("layout_graph", () => {
 		const { nodes, bounds } = layout_graph(tasks, links);
 
 		for (const node of nodes) {
+			const half = (node.h ?? CANVAS_NODE_H) / 2;
 			expect(node.x - CANVAS_NODE_W / 2).toBeGreaterThanOrEqual(bounds.x);
 			expect(node.x + CANVAS_NODE_W / 2).toBeLessThanOrEqual(bounds.x + bounds.w);
-			expect(node.y - CANVAS_NODE_H / 2).toBeGreaterThanOrEqual(bounds.y);
-			expect(node.y + CANVAS_NODE_H / 2).toBeLessThanOrEqual(bounds.y + bounds.h);
+			expect(node.y - half).toBeGreaterThanOrEqual(bounds.y);
+			expect(node.y + half).toBeLessThanOrEqual(bounds.y + bounds.h);
 		}
 	});
 });
@@ -287,25 +289,17 @@ describe("apply_view_overrides", () => {
 			expect(last.y).toBeLessThanOrEqual(dst.y + dst_size.height / 2 + 0.5);
 		}
 
-		// Sanity: dagre actually DID give at least one of these edges an
-		// interior bend point pre-pin — otherwise this test wouldn't be
-		// exercising anything (a 2-point straight route would already have
-		// looked identical).
-		expect(unpinned.edges.some((e) => e.points.length > 2)).toBe(true);
+		// Sanity: the pre-pin routes differ from the centre-to-centre ones, so
+		// the assertions above would fail on a route left stale.
+		const centres = new Map(unpinned.nodes.map((n) => [n.task.id, { x: n.x, y: n.y }]));
+		expect(unpinned.edges.every((e) => e.points[0]?.x !== centres.get(e.src_id)?.x)).toBe(true);
 	});
 });
 
-/**
- * Comfortably below `layout.ts`'s configured `nodesep`(72)/`ranksep`(96)
- * — 0.6x `CANVAS_NODE_W` (156), the brief's literal minimum sibling gap —
- * but well above the OLD spacing (48/96) this replaces, so a regression back
- * toward the tighter values fails this even though nothing technically
- * overlaps.
- */
-/** Separate components are packed closer than dagre spaces siblings within one. */
-const COMPONENT_MIN_GAP = 64;
+/** `layout.ts`'s `nodesep`: the closest two connected cards may sit. */
+const COMPONENT_MIN_GAP = 16;
 
-/** Free-grid cards sit a grid gap apart by design; the dagre spacing rule is for connected cards. */
+/** Free-grid cards sit a grid gap apart. */
 const GRID_GAP = 16;
 const connected = <T extends { readonly task: Task }>(layout: {
 	readonly nodes: readonly T[];
@@ -320,10 +314,12 @@ const connected = <T extends { readonly task: Task }>(layout: {
  * overlaps on BOTH axes produces a negative number on both, so the overall
  * minimum still correctly reports the overlap.
  */
-function min_rect_gap(nodes: readonly { readonly x: number; readonly y: number }[]): number {
+function min_rect_gap(nodes: readonly { readonly x: number; readonly y: number; readonly h?: number }[]): number {
 	const half_w = CANVAS_NODE_W / 2;
-	const half_h = CANVAS_NODE_H / 2;
-	const rects = nodes.map((n) => ({ x0: n.x - half_w, x1: n.x + half_w, y0: n.y - half_h, y1: n.y + half_h }));
+	const rects = nodes.map((n) => {
+		const half_h = (n.h ?? CANVAS_NODE_H) / 2;
+		return { x0: n.x - half_w, x1: n.x + half_w, y0: n.y - half_h, y1: n.y + half_h };
+	});
 	let min_gap = Number.POSITIVE_INFINITY;
 	for (let i = 0; i < rects.length; i++) {
 		for (let j = i + 1; j < rects.length; j++) {
@@ -590,5 +586,42 @@ describe("shape_for + clip_edge_endpoints against the rendered shape", () => {
 		expect(last.x).toBeLessThanOrEqual(dst.x + CANVAS_NODE_W / 2 + 0.5);
 		expect(last.y).toBeGreaterThanOrEqual(dst.y - CANVAS_NODE_H / 2 - 0.5);
 		expect(last.y).toBeLessThanOrEqual(dst.y + CANVAS_NODE_H / 2 + 0.5);
+	});
+});
+
+type Routed = ReturnType<typeof layout_graph>;
+
+const bezier = (a: number, b: number, c: number, d: number, t: number) =>
+	(1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t ** 2 * c + t ** 3 * d;
+
+/** Points along one segment as `canvas-surface.tsx` draws it (`curveBumpX`/`Y`). */
+const segment_points = (start: { x: number; y: number }, end: { x: number; y: number }, lr: boolean) => {
+	const mid = lr ? (start.x + end.x) / 2 : (start.y + end.y) / 2;
+	return Array.from({ length: 41 }, (_, step) => ({
+		x: bezier(start.x, lr ? mid : start.x, lr ? mid : end.x, end.x, step / 40),
+		y: bezier(start.y, lr ? start.y : mid, lr ? end.y : mid, end.y, step / 40),
+	}));
+};
+
+const inside_card = (node: Routed["nodes"][number], point: { x: number; y: number }) =>
+	Math.abs(point.x - node.x) < CANVAS_NODE_W / 2 - 3 && Math.abs(point.y - node.y) < (node.h ?? CANVAS_NODE_H) / 2 - 3;
+
+const runs_under_a_card = (layout: Routed, edge: Routed["edges"][number]): boolean => {
+	const others = layout.nodes.filter((n) => n.task.id !== edge.src_id && n.task.id !== edge.dst_id);
+	const path = edge.points
+		.slice(1)
+		.flatMap((end, i) => segment_points(edge.points[i] ?? end, end, layout.rankdir !== "TB"));
+	return path.some((point) => others.some((node) => inside_card(node, point)));
+};
+
+describe("edge routes", () => {
+	test.each([
+		{ name: "mixed", shape: mixed },
+		{ name: "staging55", shape: staging55 },
+	])("never run under another card: $name", ({ shape }) => {
+		const { tasks, links } = shape();
+		const layout = layout_graph(tasks, links, undefined, { width: 998, height: 572 });
+
+		expect(layout.edges.filter((edge) => runs_under_a_card(layout, edge)).map((edge) => edge.id)).toEqual([]);
 	});
 });

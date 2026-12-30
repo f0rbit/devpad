@@ -780,18 +780,14 @@ details[open] .down-arrow {
 /* D1-B/D4-B on the canvas node. The chip row may now carry a status + issue
    + upstream + edge chip, so it wraps instead of clipping; the canvas is a
    desktop surface (mobile renders the outline) so wrap only bites at node/detail. */
-.canvas-node-chips {
-	flex-wrap: wrap;
-	row-gap: 4px;
-}
-
-/* The cline fact row under the chips: glyph, truncating ref, fixed meta, and a
-   24px-square icon-only github link. The ref shrinks; the meta (state + age)
-   and the link never do, so state survives every width. */
+/* The cline fact row under the chips: glyph, ref, meta (state + age) and a
+   24px-square icon-only github link. The meta truncates first, the ref only
+   past most of the row, the link never. */
 .canvas-cline {
 	display: flex;
 	align-items: center;
 	gap: 5px;
+	height: 24px;
 	margin-top: 7px;
 	min-width: 0;
 	color: var(--fg-subtle);
@@ -804,15 +800,18 @@ details[open] .down-arrow {
 }
 
 .canvas-cline-ref {
-	flex: 0 1 auto;
-	min-width: 0;
+	flex: 0 0 auto;
+	max-width: 65%;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
 .canvas-cline-meta {
-	flex: none;
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
@@ -908,7 +907,7 @@ details[open] .down-arrow {
 
 .outline-lensbtns {
 	display: flex;
-	gap: 6px;
+	gap: 3px;
 	margin-left: auto;
 }
 
@@ -2077,7 +2076,7 @@ details[open] .down-arrow {
 
 /* Sized to the viewport so the bottom HUD row never falls below the fold. */
 .canvas-home-surface {
-	height: clamp(440px, calc(100dvh - 280px), 780px);
+	height: clamp(440px, calc(100dvh - 240px), 860px);
 }
 
 .project-title {
@@ -2193,9 +2192,9 @@ details[open] .down-arrow {
 }
 
 .canvas-hud-view {
-	top: 8px;
-	right: auto;
 	margin: 0;
+	color: var(--fg-subtle);
+	font-size: 12px;
 }
 
 .canvas-empty {
@@ -2533,9 +2532,10 @@ details[open] .down-arrow {
 
 .canvas-node-head {
 	display: flex;
+	flex: 1 0 auto;
 	align-items: flex-start;
 	gap: 10px;
-	padding: 12px 14px 8px;
+	padding: 8px 14px 4px;
 }
 
 .canvas-node-text {
@@ -2565,6 +2565,7 @@ details[open] .down-arrow {
 	margin-top: 2px;
 	color: var(--fg-subtle);
 	font-size: 12px;
+	line-height: 16px;
 }
 
 .canvas-kind-glyph {
@@ -2577,17 +2578,42 @@ details[open] .down-arrow {
 }
 
 .canvas-node-body {
-	margin-top: auto;
 	border-top: 1px solid var(--border);
-	padding: 8px 14px;
+	padding: 7px 14px;
 }
 
-/* Footer chips wrap to a second row; the card reserves room for two. */
+/* One unwrapped line per `chip_rows` entry, at the height `card_height`
+   reserves: a chip too long for its row is cut short, never wrapped. */
 .canvas-node-chips {
 	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.canvas-chip-row {
+	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 4px;
+	height: 20px;
 	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+}
+
+.canvas-chip-row > * {
+	flex: none;
+}
+
+.canvas-chip-row > [data-testid="upstream-chip"] {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+}
+
+.canvas-chip-row .inbox-chip-ref {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .canvas-node-icons {
@@ -2596,6 +2622,10 @@ details[open] .down-arrow {
 	gap: 6px;
 	margin-left: auto;
 	color: var(--fg-subtle);
+}
+
+.canvas-node-icons:empty {
+	display: none;
 }
 
 .canvas-node-icon {
@@ -2608,6 +2638,7 @@ details[open] .down-arrow {
 }
 
 .canvas-node[data-lod="neighborhood"] .canvas-node-head {
+	flex: none;
 	padding: 12px 14px;
 }
 

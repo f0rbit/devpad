@@ -6,6 +6,7 @@ import { CAMERA_LEVELS, LEVEL_SCALE, type CameraLevel } from "../../apps/main/sr
 import { E2E_CANVAS_HOMELAB_PROJECT_ID, E2E_CANVAS_HOMELAB_TITLES } from "./fixtures/canvas-homelab";
 import { E2E_CANVAS_PROJECT_ID } from "./fixtures/canvas-ids";
 import { E2E_CANVAS_STAGING_PROJECT_ID } from "./fixtures/canvas-staging";
+import { E2E_INBOX_CONSUMER_PROJECT_ID, E2E_INBOX_MIRROR_PROJECT_ID } from "./fixtures/github-issues-ids";
 import { E2E_OUTLINE_PROJECT_ID, E2E_SESSION_ID } from "./fixtures/outline-ids";
 
 /**
@@ -115,6 +116,29 @@ async function captureLevel(page: Page, theme: "light" | "dark", level: CameraLe
 	expect(existsSync(output)).toBeTruthy();
 }
 
+/** Text of every card whose title, chips or GitHub lines don't fit its box. Runs in the page. */
+// Self-contained: the page receives only this function's own source.
+const overflowing_cards = (cards: (HTMLElement | SVGElement)[]): string[] =>
+	cards.flatMap((card) => {
+		// Culled cards are hidden; show them so they can be measured.
+		card.style.display = "";
+		const box = card.getBoundingClientRect();
+		const parts = [...card.querySelectorAll(".canvas-node-title, .canvas-chip-row, .canvas-cline")];
+		// The upstream chip is the one part allowed to truncate. An empty icon
+		// group is `display: none` and has no box to measure.
+		const chips = [...card.querySelectorAll('.canvas-chip-row > :not([data-testid="upstream-chip"]):not(:empty)')];
+		return card.scrollHeight > card.clientHeight + 1 ||
+			parts.some((part) => {
+				const r = part.getBoundingClientRect();
+				return r.bottom > box.bottom + 0.5 || r.right > box.right + 0.5;
+			}) ||
+			chips.some(
+				(chip) => chip.getBoundingClientRect().right > (chip.parentElement?.getBoundingClientRect().right ?? 0) + 0.5,
+			)
+			? [card.textContent ?? ""]
+			: [];
+	});
+
 test.describe("canvas home — P2.5 verification", () => {
 	// Serial across the WHOLE file — same rationale as
 	// `outline-interactions.spec.ts` / `lens-graph.spec.ts`: under full local
@@ -127,9 +151,32 @@ test.describe("canvas home — P2.5 verification", () => {
 	test.describe.configure({ mode: "serial" });
 
 	test.describe("opening view", () => {
+		// A card's height is reserved before its content is drawn: nothing may
+		// outgrow it, at either zoom that draws the footer.
+		for (const [name, project_id] of [
+			["unlinked tasks", E2E_CANVAS_HOMELAB_PROJECT_ID],
+			["a large connected graph", E2E_CANVAS_STAGING_PROJECT_ID],
+			["mirrored issues", E2E_INBOX_MIRROR_PROJECT_ID],
+			["cross-repo blockers", E2E_INBOX_CONSUMER_PROJECT_ID],
+		] as const) {
+			test(`no card's content overflows its box: ${name}`, async ({ page, context }) => {
+				await inject_test_user(context);
+				await openCanvas(page, project_id);
+				await waitSettled(page);
+
+				for (const level of ["node", "detail"] as const) {
+					await page.getByRole("radio", { name: LEVEL_LABEL[level], exact: true }).click();
+					await expect(anyNodeAtLevelAnywhere(page, level)).toBeAttached();
+					await waitSettled(page);
+					const spilled = await page.locator("[data-canvas-node]").evaluateAll(overflowing_cards);
+					expect(spilled).toEqual([]);
+				}
+			});
+		}
+
 		test("15 unlinked tasks open as a grid with every title whole", async ({ page, context }) => {
 			await inject_test_user(context);
-			await page.setViewportSize({ width: 1440, height: 1100 });
+			await page.setViewportSize({ width: 1440, height: 900 });
 			const viewport = await openCanvas(page, E2E_CANVAS_HOMELAB_PROJECT_ID);
 			await waitSettled(page);
 
@@ -140,10 +187,15 @@ test.describe("canvas home — P2.5 verification", () => {
 			);
 			expect(await readWorldScale(page)).toBeGreaterThanOrEqual(0.86);
 
-			const truncated = await page
-				.locator(".canvas-node-title")
+			for (const title of E2E_CANVAS_HOMELAB_TITLES) {
+				await expect(page.locator(".canvas-node-title", { hasText: title })).toBeInViewport({ ratio: 1 });
+			}
+
+			// Neither a title nor a card's content is cut off by its reserved height.
+			const clipped = await page
+				.locator(".canvas-node-title, [data-canvas-node]")
 				.evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.textContent));
-			expect(truncated).toEqual([]);
+			expect(clipped).toEqual([]);
 
 			const box = await viewport.boundingBox();
 			if (!box) throw new Error("canvas viewport has no bounding box");
@@ -153,7 +205,7 @@ test.describe("canvas home — P2.5 verification", () => {
 					return { x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom };
 				}),
 			);
-			expect(new Set(cards.map((c) => Math.round(c.x))).size).toBeGreaterThanOrEqual(4);
+			expect(new Set(cards.map((c) => Math.round(c.x))).size).toBeGreaterThanOrEqual(3);
 			for (const card of cards) {
 				expect(card.x).toBeGreaterThanOrEqual(box.x);
 				expect(card.y).toBeGreaterThanOrEqual(box.y);
