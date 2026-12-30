@@ -17,7 +17,7 @@
 		// packages/cli's tests -- each one ships its own full lint toolchain wiring
 		// (own .oxlintrc.json/eslint.config.ts/tsconfig.json). Linting them from the
 		// root would double-lint against the wrong project graph and is meaningless
-		// for fixture data. See AGENTS.md lint/format section.
+		// for fixture data. See the lint-setup skill.
 		"packages/cli/tests/golden/**",
 		// Handlebars template stubs (*.hbs) for `devpad pipelines init` scaffolding --
 		// oxlint only matches real ts/js extensions so this is a no-op in practice,
@@ -25,7 +25,7 @@
 		"packages/pipeline-templates/src/scaffolder/templates/**",
 		// oxlint/typescript-eslint don't parse Astro -- apps/{main,blog,media} pages
 		// are out of scope for this toolchain until Astro support exists upstream.
-		// Known scope boundary, not silent exclusion. Tracked in AGENTS.md.
+		// Known scope boundary, not silent exclusion. Tracked in the lint-setup skill.
 		"**/*.astro"
 	],
 	"overrides": [
@@ -35,7 +35,7 @@
 			// same precedent as corpus's own tests/** override) and mock arbitrary
 			// external API JSON payloads (pulse/CF/GitHub responses) where full
 			// static typing would add noise without real safety. Production code
-			// does NOT get this exception -- see AGENTS.md lint section for the
+			// does NOT get this exception -- see the lint-setup skill for the
 			// real fixes applied there. `then` on the drizzle-chain fakes
 			// (packages/core/src/services/**/__tests__/*.test.ts) is a genuine
 			// thenable by design -- it mirrors drizzle's own query builder, which
@@ -50,7 +50,7 @@
 		{
 			// __reset_jwks_cache_for_tests is the documented "__ prefix = test-only
 			// escape hatch" convention (see ~/dev/corpus's identical
-			// __reset_registry_for_tests precedent, AGENTS.md testing substrate
+			// __reset_registry_for_tests precedent, testing-harness skill, testing substrate
 			// section).
 			"files": ["packages/pipelines/src/providers/oidc-verifier.ts"],
 			"rules": {

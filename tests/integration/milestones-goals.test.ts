@@ -3,7 +3,7 @@ import type { Goal, Milestone, Project, UpsertGoal, UpsertMilestone } from "@dev
 import { expectMatchesPartial, expectValidArray } from "../shared/assertions";
 import { setupIntegration } from "../shared/base-integration-test";
 import { TestDataFactory } from "./factories";
-import { TEST_USER_ID } from "./setup";
+import { TEST_BASE_URL, TEST_USER_ID } from "./setup";
 
 const expectValidApiError = (response: Response, expectedCodes: number[] = [400, 401, 404, 500]) => {
 	expect(expectedCodes).toContain(response.status);
@@ -22,7 +22,7 @@ async function createTestMilestone(projectId: string, milestoneData?: Partial<Up
 		...milestoneData,
 	};
 
-	const response = await fetch("http://localhost:3001/api/v1/milestones", {
+	const response = await fetch(`${TEST_BASE_URL}/milestones`, {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
@@ -39,7 +39,7 @@ async function createTestMilestone(projectId: string, milestoneData?: Partial<Up
 	const milestone = milestoneRaw as Milestone;
 	t.cleanup.registerCleanup("milestones", async () => {
 		try {
-			const deleteResponse = await fetch(`http://localhost:3001/api/v1/milestones/${milestone.id}`, {
+			const deleteResponse = await fetch(`${TEST_BASE_URL}/milestones/${milestone.id}`, {
 				method: "DELETE",
 				headers: { Authorization: `Bearer ${t.client["api_key_field"]}` },
 			});
@@ -62,7 +62,7 @@ async function createTestGoal(milestoneId: string, goalData?: Partial<UpsertGoal
 		...goalData,
 	};
 
-	const response = await fetch("http://localhost:3001/api/v1/goals", {
+	const response = await fetch(`${TEST_BASE_URL}/goals`, {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
@@ -79,7 +79,7 @@ async function createTestGoal(milestoneId: string, goalData?: Partial<UpsertGoal
 	const goal = goalRaw as Goal;
 	t.cleanup.registerCleanup("goals", async () => {
 		try {
-			const deleteResponse = await fetch(`http://localhost:3001/api/v1/goals/${goal.id}`, {
+			const deleteResponse = await fetch(`${TEST_BASE_URL}/goals/${goal.id}`, {
 				method: "DELETE",
 				headers: { Authorization: `Bearer ${t.client["api_key_field"]}` },
 			});
@@ -94,7 +94,7 @@ async function createTestGoal(milestoneId: string, goalData?: Partial<UpsertGoal
 }
 
 async function deleteTestMilestone(milestoneId: string): Promise<void> {
-	const response = await fetch(`http://localhost:3001/api/v1/milestones/${milestoneId}`, {
+	const response = await fetch(`${TEST_BASE_URL}/milestones/${milestoneId}`, {
 		method: "DELETE",
 		headers: {
 			Authorization: `Bearer ${t.client["api_key_field"]}`,
@@ -145,7 +145,7 @@ describe("Milestones & Goals Integration Tests", () => {
 			await createTestMilestone(testProject.id, { name: "Milestone 1" });
 			await createTestMilestone(testProject.id, { name: "Milestone 2" });
 
-			const response = await fetch("http://localhost:3001/api/v1/milestones", {
+			const response = await fetch(`${TEST_BASE_URL}/milestones`, {
 				headers: {
 					Authorization: `Bearer ${t.client["api_key_field"]}`,
 				},
@@ -164,7 +164,7 @@ describe("Milestones & Goals Integration Tests", () => {
 		test("should get milestone by ID", async () => {
 			const createdMilestone = await createTestMilestone(testProject.id);
 
-			const response = await fetch(`http://localhost:3001/api/v1/milestones/${createdMilestone.id}`, {
+			const response = await fetch(`${TEST_BASE_URL}/milestones/${createdMilestone.id}`, {
 				headers: {
 					Authorization: `Bearer ${t.client["api_key_field"]}`,
 				},
@@ -199,7 +199,7 @@ describe("Milestones & Goals Integration Tests", () => {
 
 			await deleteTestMilestone(createdMilestone.id);
 
-			const response = await fetch(`http://localhost:3001/api/v1/milestones/${createdMilestone.id}`, {
+			const response = await fetch(`${TEST_BASE_URL}/milestones/${createdMilestone.id}`, {
 				headers: {
 					Authorization: `Bearer ${t.client["api_key_field"]}`,
 				},
@@ -212,7 +212,7 @@ describe("Milestones & Goals Integration Tests", () => {
 			const milestone1 = await createTestMilestone(testProject.id, { name: "Project Milestone 1" });
 			const milestone2 = await createTestMilestone(testProject.id, { name: "Project Milestone 2" });
 
-			const response = await fetch(`http://localhost:3001/api/v1/projects/${testProject.id}/milestones`, {
+			const response = await fetch(`${TEST_BASE_URL}/projects/${testProject.id}/milestones`, {
 				headers: {
 					Authorization: `Bearer ${t.client["api_key_field"]}`,
 				},
@@ -264,7 +264,7 @@ describe("Milestones & Goals Integration Tests", () => {
 			await createTestGoal(testMilestone.id, { name: "Goal 1" });
 			await createTestGoal(testMilestone.id, { name: "Goal 2" });
 
-			const response = await fetch("http://localhost:3001/api/v1/goals", {
+			const response = await fetch(`${TEST_BASE_URL}/goals`, {
 				headers: {
 					Authorization: `Bearer ${t.client["api_key_field"]}`,
 				},
@@ -284,7 +284,7 @@ describe("Milestones & Goals Integration Tests", () => {
 		test("should get goal by ID", async () => {
 			const createdGoal = await createTestGoal(testMilestone.id);
 
-			const response = await fetch(`http://localhost:3001/api/v1/goals/${createdGoal.id}`, {
+			const response = await fetch(`${TEST_BASE_URL}/goals/${createdGoal.id}`, {
 				headers: {
 					Authorization: `Bearer ${t.client["api_key_field"]}`,
 				},
@@ -334,7 +334,7 @@ describe("Milestones & Goals Integration Tests", () => {
 			const goal1 = await createTestGoal(testMilestone.id, { name: "Milestone Goal 1" });
 			const goal2 = await createTestGoal(testMilestone.id, { name: "Milestone Goal 2" });
 
-			const response = await fetch(`http://localhost:3001/api/v1/milestones/${testMilestone.id}/goals`, {
+			const response = await fetch(`${TEST_BASE_URL}/milestones/${testMilestone.id}/goals`, {
 				headers: {
 					Authorization: `Bearer ${t.client["api_key_field"]}`,
 				},
@@ -359,7 +359,7 @@ describe("Milestones & Goals Integration Tests", () => {
 				name: "Test Milestone",
 			};
 
-			const response = await fetch("http://localhost:3001/api/v1/milestones", {
+			const response = await fetch(`${TEST_BASE_URL}/milestones`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -377,7 +377,7 @@ describe("Milestones & Goals Integration Tests", () => {
 				name: "Test Goal",
 			};
 
-			const response = await fetch("http://localhost:3001/api/v1/goals", {
+			const response = await fetch(`${TEST_BASE_URL}/goals`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -394,7 +394,7 @@ describe("Milestones & Goals Integration Tests", () => {
 				project_id: testProject.id,
 			};
 
-			const response = await fetch("http://localhost:3001/api/v1/milestones", {
+			const response = await fetch(`${TEST_BASE_URL}/milestones`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -412,7 +412,7 @@ describe("Milestones & Goals Integration Tests", () => {
 				milestone_id: testMilestone.id,
 			};
 
-			const response = await fetch("http://localhost:3001/api/v1/goals", {
+			const response = await fetch(`${TEST_BASE_URL}/goals`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
@@ -438,7 +438,7 @@ describe("Milestones & Goals Integration Tests", () => {
 			expect(milestone.project_id).toBe(testProject.id);
 			expect(goal.milestone_id).toBe(milestone.id);
 
-			const milestoneGoalsResponse = await fetch(`http://localhost:3001/api/v1/milestones/${milestone.id}/goals`, {
+			const milestoneGoalsResponse = await fetch(`${TEST_BASE_URL}/milestones/${milestone.id}/goals`, {
 				headers: {
 					Authorization: `Bearer ${t.client["api_key_field"]}`,
 				},

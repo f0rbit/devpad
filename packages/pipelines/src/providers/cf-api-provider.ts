@@ -309,7 +309,7 @@ const build_version_metadata = (input: {
 	// reads) — they ride `keep_bindings`, which Cloudflare resolves
 	// against the script's previous upload (CF: "binding types to keep
 	// from previous_upload"). Caveat documented in
-	// AGENTS.md: latest-version inheritance is fine in practice because
+	// pipelines skill: latest-version inheritance is fine in practice because
 	// every orchestrated upload already preserves secrets too, so the
 	// latest version always carries the same secret binding set.
 	if (input.keep_bindings !== undefined && input.keep_bindings.length > 0) {

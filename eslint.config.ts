@@ -146,7 +146,7 @@ export default define_lint_config({
 		{
 			// --- Rule tiers (fix/lint-gate PR) ---
 			// devpad is mid-migration from camelCase to snake_case naming (user
-			// decision, phased separately -- see AGENTS.md) and carries substantial
+			// decision, phased separately -- see the lint-setup skill) and carries substantial
 			// pre-toolchain debt in unsafe-* boundary typing, class-based provider
 			// code, and raw try/catch/throw. None of these are "off" -- they stay
 			// visible in CI/editor output at warn severity and graduate back to
@@ -310,7 +310,7 @@ export default define_lint_config({
 			//  - packages/api/tsup.config.ts, packages/schema/drizzle.config.ts :
 			//    single root-level config files outside their package's rootDir:
 			//    "./src" -- adding them to `include` would trip a rootDir violation.
-			// See AGENTS.md lint/format section and the wiring PR body survey.
+			// See the lint-setup skill and the wiring PR body survey.
 			ignores: [
 				"packages/api/tests/**",
 				"packages/core/src/**/__tests__/**",

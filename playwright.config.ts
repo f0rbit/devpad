@@ -1,4 +1,5 @@
 import { defineConfig } from "@playwright/test";
+import { port_conflict, repo_root, resolve_ports } from "./tests/shared/ports";
 
 /**
  * E2E test configuration for multiple environments:
@@ -12,23 +13,36 @@ const TEST_ENV = process.env.TEST_ENV || "local";
 
 // Environment-specific configurations
 //
-// Local dev is TWO servers: the Astro frontend serves PAGES on :3000 and proxies
-// /api + /health to the worker on :3001 (apps/main/astro.config.mjs). The worker
-// serves ONLY /api/v1 + /health and 404s page routes. Both must boot for the page
-// suite to render, so `webServer` is an array. NODE_ENV=test on the Astro process
-// enables the fake-auth middleware (apps/main/src/middleware.ts) which resolves the
-// fake user to id "test-user-e2e".
+// Local dev is TWO servers: the Astro frontend serves PAGES and proxies /api +
+// /health to the worker (apps/main/astro.config.mjs). The worker serves ONLY
+// /api/v1 + /health and 404s page routes. Both must boot for the page suite to
+// render, so `webServer` is an array. NODE_ENV=test on the Astro process enables
+// the fake-auth middleware (apps/main/src/middleware.ts) which resolves the fake
+// user to id "test-user-e2e". Ports are per checkout (tests/shared/ports.ts).
+const ports = resolve_ports();
+const app_origin = `http://localhost:${String(ports.app)}`;
+const api_origin = `http://localhost:${String(ports.api)}`;
+
+// `reuseExistingServer` must never attach to another checkout's server.
+if (TEST_ENV === "local") {
+	for (const port of [ports.app, ports.api]) {
+		const conflict = port_conflict(port, repo_root);
+		if (conflict !== null) throw new Error(conflict);
+	}
+}
+
 const environments = {
 	local: {
-		baseURL: "http://localhost:3000",
+		baseURL: app_origin,
 		webServer: [
 			{
 				command: "bun run --filter=@devpad/app dev",
-				url: "http://localhost:3000",
+				url: app_origin,
 				env: {
 					NODE_ENV: "test",
-					PORT: "3000",
-					PUBLIC_API_SERVER_URL: "http://localhost:3001/api/v1",
+					PORT: String(ports.app),
+					API_PROXY_TARGET: api_origin,
+					PUBLIC_API_SERVER_URL: `${api_origin}/api/v1`,
 				},
 				reuseExistingServer: !process.env.CI,
 				timeout: 120 * 1000,
@@ -37,7 +51,11 @@ const environments = {
 			},
 			{
 				command: "cd packages/worker && DATABASE_FILE=../../database/test.db PIPELINES_OPERATOR_IDS= bun run dev",
-				url: "http://localhost:3001/health",
+				url: `${api_origin}/health`,
+				env: {
+					PORT: String(ports.api),
+					API_URL: api_origin,
+				},
 				reuseExistingServer: !process.env.CI,
 				timeout: 120 * 1000,
 				stdout: "pipe" as const,
