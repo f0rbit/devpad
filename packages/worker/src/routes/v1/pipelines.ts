@@ -72,7 +72,7 @@ import {
 	pipelines_deny_wire,
 } from "@devpad/schema/pipelines";
 import { try_catch } from "@f0rbit/corpus";
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, isNull, or } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -239,7 +239,7 @@ const DEPLOY_TARGET_FIELDS = ["deploy_mode", "external_target", "script_name_ove
  * outside any non-null scope. The orchestrator is a single-tenant
  * bearer-token surface, so unscoped list routes must be filtered here.
  */
-const visible_package_ids = async (c: Context<AppContext>): Promise<Set<string>> => {
+const visible_package_ids = async (c: Context<AppContext>, include_archived = false): Promise<Set<string>> => {
 	const db = c.get("db");
 	const user = c.get("user");
 	if (!user) return new Set();
@@ -262,7 +262,9 @@ const visible_package_ids = async (c: Context<AppContext>): Promise<Set<string>>
 	const scope = project_scope_of(c);
 	// inarray-small: `scope` is a scoped key's single project or the check
 	// principal's ≤2-entry allowlist — never larger by construction.
-	const where = scope === null ? owned_where : and(inArray(pipeline_package.project_id, [...scope]), owned_where);
+	const scoped_where =
+		scope === null ? owned_where : and(inArray(pipeline_package.project_id, [...scope]), owned_where);
+	const where = include_archived ? scoped_where : and(scoped_where, isNull(pipeline_package.archived_at));
 	const rows = await db.select({ id: pipeline_package.id }).from(pipeline_package).where(where);
 	return new Set(rows.map((row) => row.id));
 };
@@ -626,6 +628,8 @@ app.post("/grants/:id/deny", requireOperator, async (c) => {
 app.get("/packages", requireAuth, async (c) => {
 	const project_id = c.req.query("project_id");
 	const user = c.get("user");
+	const include_archived = c.req.query("include_archived") === "true";
+	const archived_query: Record<string, string> = include_archived ? { include_archived: "true" } : {};
 	if (project_id && user) {
 		const scope_denial = guard_project_scope(c, project_id);
 		if (scope_denial) return scope_denial;
@@ -637,14 +641,15 @@ app.get("/packages", requireAuth, async (c) => {
 		return forward_to_pipelines(c, {
 			path: ["packages"],
 			method: "GET",
-			query: { project_id },
+			query: { project_id, ...archived_query },
 			value_schema: pipeline_package_list_wire,
 		});
 	}
-	const filter = list_visible_filter(await visible_package_ids(c), "id");
+	const filter = list_visible_filter(await visible_package_ids(c, include_archived), "id");
 	return forward_to_pipelines(c, {
 		path: ["packages"],
 		method: "GET",
+		query: archived_query,
 		filter,
 		value_schema: pipeline_package_list_wire,
 	});
@@ -734,6 +739,25 @@ app.delete("/packages/:id", requireOperator, async (c) => {
 		value_schema: pipelines_deleted_wire,
 	});
 });
+
+/** Archive and unarchive: same ownership and scoped-key rules as DELETE. */
+for (const action of ["archive", "unarchive"] as const) {
+	app.post(`/packages/:id/${action}`, requireOperator, async (c) => {
+		const package_id = c.req.param("id");
+		const denied = await guard_owned_package(c, package_id);
+		if (denied) return denied;
+
+		const human_denial = guard_scoped_key(c);
+		if (human_denial) return human_denial;
+
+		return forward_to_pipelines(c, {
+			path: ["packages", package_id, action],
+			method: "POST",
+			body: {},
+			value_schema: pipeline_package_wire,
+		});
+	});
+}
 
 /* ─── Analysis templates + OIDC trust ───────────────────────────── */
 

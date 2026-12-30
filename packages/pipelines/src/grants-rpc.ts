@@ -15,7 +15,12 @@
  * a structural type without a workspace import.
  */
 
-import { check_grant, type Operators, require_operator_package } from "@devpad/core/services/pipelines";
+import {
+	check_grant,
+	type Operators,
+	require_operator_package,
+	require_unarchived,
+} from "@devpad/core/services/pipelines";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
 
@@ -78,6 +83,13 @@ export class PipelinesGrantsService implements PipelinesGrantsRPC {
 		if (!permitted.ok) {
 			if (permitted.error.kind !== "forbidden") return err({ kind: "store_error", message: permitted.error.kind });
 			return ok({ granted: false, reason: "package is not owned by an operator" });
+		}
+
+		// Grant rows survive archiving (unarchive restores them); they are just inert.
+		const live = await require_unarchived(this.db, caller.package_id);
+		if (!live.ok) {
+			if (live.error.kind !== "conflict") return err({ kind: "store_error", message: live.error.kind });
+			return ok({ granted: false, reason: "package is archived" });
 		}
 
 		const verdict = await check_grant(this.db, caller.package_id, caller.environment, scope);

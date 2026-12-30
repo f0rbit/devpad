@@ -1,4 +1,5 @@
 ---
+import { dispatch_scope, has_dispatch_grant } from "@devpad/core/services/pipelines/dispatch-grant";
 import { StatusBadge } from "@devpad/core/ui";
 import type { PipelinePackage, PipelineRun, RunStatus } from "@devpad/schema";
 import { Banner, Breadcrumb, KeyValue, PageHeader, Section } from "@f0rbit/ui";
@@ -48,7 +49,8 @@ let run_package: PipelinePackage | null = null;
 if (run) {
 	// Authz cross-check: this run's package must belong to this project. Otherwise
 	// 404 (not 403 — don't leak the existence of cross-project run ids).
-	const packages_result = await client.pipelines.packages.list({ project_id: project.id });
+	// Archived packages included: their old run pages keep working.
+	const packages_result = await client.pipelines.packages.list({ project_id: project.id, include_archived: true });
 	if (!packages_result.ok) return rethrow(packages_result.error);
 	run_package = packages_result.value.find((pkg: PipelinePackage) => pkg.id === run.package_id) ?? null;
 	const owns_run = packages_result.value.some((pkg: PipelinePackage) => pkg.id === run.package_id);
@@ -70,6 +72,23 @@ const external_target = pkg && pkg.deploy_mode === "external" ? pkg.external_tar
 const external = external_target && { repo: external_target.repo, workflow: external_target.workflow };
 const repo = external_target?.repo ?? github_repo_from_url(pkg?.repo_url) ?? null;
 const commit_url = run && run.commit_sha && repo ? github_commit_url(repo, run.commit_sha) : null;
+
+// A failed dispatch means the workflow never started, so it outranks "CI never
+// reported back" (including on old runs already marked unconfirmed). A failed
+// read leaves the page as it was; the server enforces both rules itself.
+const dispatches_result = run && external_target ? await client.pipelines.dispatches(run.id) : null;
+const failed_dispatch =
+	run && (run.status === "deploying" || run.status === "unconfirmed") && dispatches_result?.ok
+		? (dispatches_result.value.dispatches.find((d) => d.stage_name === "production" && d.status === "failed") ?? null)
+		: null;
+const has_failed_dispatch = dispatches_result?.ok === true && dispatches_result.value.dispatches.some((d) => d.status === "failed");
+
+// Vault refuses the production dispatch without an approved grant.
+const needs_grant = run !== null && external_target !== null && (run.status === "awaiting_approval" || has_failed_dispatch);
+const grants_result = needs_grant && run ? await client.pipelines.grants.list(run.package_id) : null;
+const grant_missing =
+	external_target !== null && grants_result?.ok === true && !has_dispatch_grant(grants_result.value, external_target);
+const grants_href = `/project/${project_id}/pipeline?tab=grants`;
 
 // Status vocab is a closed enum derived from the schema — a new RunStatus
 // added to RUN_STATUSES makes this Record non-exhaustive and fails the
@@ -194,7 +213,22 @@ const show_stages =
 				</PageHeader>
 
 				{/* The page has no cancel control; the one way out it offers is "roll back" in the "more" menu. */}
-				{run.status === "unconfirmed" && (
+				{grant_missing && external_target && (
+					<Banner tone="warning" title="Dispatch grant not approved" data-testid="run-grant-missing">
+						Production can't be dispatched until <code class="font-mono">{dispatch_scope(external_target)}</code> is approved.
+						<a slot="actions" class="btn btn-primary btn-sm" href={grants_href}>
+							<span class="btn-label">open grants</span>
+						</a>
+					</Banner>
+				)}
+
+				{failed_dispatch && (
+					<Banner tone="error" title="Production dispatch failed" data-testid="run-dispatch-failed">
+						The workflow never started{failed_dispatch.error ? `: ${failed_dispatch.error.replace(/[.\s]+$/, "")}.` : "."} Fix the cause, then re-dispatch below.
+					</Banner>
+				)}
+
+				{run.status === "unconfirmed" && failed_dispatch === null && (
 					<Banner tone="warning" title="CI never reported back" data-testid="run-unconfirmed">
 						Outcome unknown. Check {external_target ? <code class="font-mono">{external_target.repo} · {external_target.workflow}</code> : "the workflow run"}, then wait for CI or roll back from "more".
 						{external_target && (
@@ -214,12 +248,12 @@ const show_stages =
 
 				{/* No "gate" heading: the card's own title already reads "manual gate · …". */}
 				{show_gate && (
-					<StageGate client:load run={run} events={run_events} viewer_id={user.id} external={external} />
+					<StageGate client:load run={run} events={run_events} viewer_id={user.id} external={external} blocked={grant_missing} />
 				)}
 
 				{external_target && (
 					<Section title="dispatches" level={2}>
-						<DispatchStatusPanel client:load run_id={run.id} />
+						<DispatchStatusPanel client:load run_id={run.id} blocked={grant_missing} />
 					</Section>
 				)}
 

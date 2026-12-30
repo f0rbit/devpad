@@ -3,7 +3,8 @@ import { InMemoryCloudflareProvider, InMemoryPulseSummaryProvider } from "@devpa
 import type { VersionBinding } from "@devpad/pipeline-fakes";
 import type { PipelinePackage, User } from "@devpad/schema";
 import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
-import { pipeline_analysis_template, pipeline_package, user } from "@devpad/schema/database/schema";
+import { pipeline_analysis_template, pipeline_grant, pipeline_package, user } from "@devpad/schema/database/schema";
+import { dispatch_scope } from "../../dispatch-grant.js";
 import type { Database } from "@devpad/schema/database/types";
 import { ok, type Result } from "@f0rbit/corpus";
 import { eq } from "drizzle-orm";
@@ -79,8 +80,26 @@ export async function seed_package(
 		protected: false,
 		deleted: false,
 	});
+	const target = overrides.external_target ?? null;
+	if (target !== null) await seed_dispatch_grant(db, id, target);
 	const rows = await db.select().from(pipeline_package).where(eq(pipeline_package.id, id));
 	return rows[0]!;
+}
+
+/** The approved production grant vault needs before an external deploy. */
+export async function seed_dispatch_grant(
+	db: Database,
+	package_id: string,
+	target: { repo: string; workflow: string },
+): Promise<void> {
+	await db.insert(pipeline_grant).values({
+		id: `pipeline-grant_dispatch_${package_id}`,
+		package_id,
+		stage_name: "production",
+		scope: dispatch_scope(target),
+		granted_at: new Date().toISOString(),
+		auto_approved: true,
+	});
 }
 
 /** The owners the core suites seed packages under. */

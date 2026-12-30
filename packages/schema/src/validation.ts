@@ -23,6 +23,8 @@ import {
 	THREAD_STATUSES,
 } from "./database/schema.js";
 
+import { DESCRIPTION_DESCRIBE, SUMMARY_DESCRIBE } from "./summary.js";
+
 export { slugify } from "./slug.js";
 
 export const upsert_project = z.object({
@@ -90,8 +92,8 @@ export const upsert_project_input = upsert_project.extend({
 export const upsert_todo = z.object({
 	id: z.string().optional().nullable(),
 	title: z.string().optional(),
-	summary: z.string().optional().nullable(),
-	description: z.string().optional().nullable(),
+	summary: z.string().optional().nullable().describe(SUMMARY_DESCRIBE),
+	description: z.string().optional().nullable().describe(DESCRIPTION_DESCRIBE),
 	progress: z.union([z.literal("UNSTARTED"), z.literal("IN_PROGRESS"), z.literal("COMPLETED")]).optional(),
 	visibility: z
 		.union([

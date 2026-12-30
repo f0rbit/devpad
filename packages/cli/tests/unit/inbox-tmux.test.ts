@@ -6,7 +6,7 @@
  * spawning a throwaway tmux server when tmux is on PATH.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -124,24 +124,30 @@ describe("the snippet parses in a throwaway tmux server", () => {
 	const tmux = Bun.which("tmux");
 	const parse_test = test.skipIf(tmux === null);
 
-	parse_test("tmux -L <unique> -f <tmpfile> start-server ; kill-server", async () => {
-		const dir = await mkdtemp(path.join(tmpdir(), "devpad-inbox-tmux-parse-"));
-		try {
-			const snippet = tmux_snippet();
-			if (!snippet.ok) return;
-			const file = path.join(dir, "tmux.conf");
-			await writeFile(file, `${snippet.value}\n`);
-			const socket = `devpad-inbox-test-${String(process.pid)}`;
-			const parse = Bun.spawn(["tmux", "-L", socket, "-f", file, "start-server", ";", "kill-server"], {
-				stdout: "pipe",
-				stderr: "pipe",
-			});
-			const code = await parse.exited;
-			const stderr = await new Response(parse.stderr).text();
-			expect(code).toBe(0);
-			expect(stderr).not.toMatch(/error|unknown command|bad/i);
-		} finally {
-			await rm(dir, { recursive: true, force: true });
-		}
+	// The socket lives in our own directory, so removing it leaves nothing in
+	// /tmp/tmux-<uid>. `/tmp` keeps the path under the unix socket length limit.
+	let dir: string | null = null;
+
+	afterAll(async () => {
+		if (dir === null) return;
+		if (tmux !== null) Bun.spawnSync(["tmux", "-S", path.join(dir, "sock"), "kill-server"]);
+		await rm(dir, { recursive: true, force: true });
+	});
+
+	parse_test("tmux -S <tmpsocket> -f <tmpfile> start-server ; kill-server", async () => {
+		dir = await mkdtemp("/tmp/devpad-inbox-tmux-parse-");
+		const snippet = tmux_snippet();
+		if (!snippet.ok) return;
+		const file = path.join(dir, "tmux.conf");
+		await writeFile(file, `${snippet.value}\n`);
+		const socket = path.join(dir, "sock");
+		const parse = Bun.spawn(["tmux", "-S", socket, "-f", file, "start-server", ";", "kill-server"], {
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const code = await parse.exited;
+		const stderr = await new Response(parse.stderr).text();
+		expect(code).toBe(0);
+		expect(stderr).not.toMatch(/error|unknown command|bad/i);
 	});
 });

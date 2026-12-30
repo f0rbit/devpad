@@ -35,7 +35,7 @@ export function register_github_commands(github: Command, get_client: ClientFact
 	github
 		.command("connect")
 		.description(
-			"Connect a GitHub account. Connect needs a browser session (an API key can't prove a human identity), so this prints — and with --open opens — the devpad account page where the connect button starts the GitHub App install flow.",
+			"Connect a GitHub account. Connect needs a browser session (an API key can't prove a human identity), so this prints - and with --open opens - the devpad account page where the connect button starts the GitHub App install flow.",
 		)
 		.option("--open", "Open the account page in the default browser (macOS)")
 		.action(async (options: { open?: boolean }) => {

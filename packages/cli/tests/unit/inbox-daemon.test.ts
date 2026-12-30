@@ -13,7 +13,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { err, ok } from "@f0rbit/corpus";
 import { inbox_state_file, type InboxItem, type InboxListWire } from "@devpad/schema/inbox";
 import { build_machine_config, write_machine_config } from "../../src/inbox/config";
-import { install_services, plist_path_for, uninstall_services } from "../../src/inbox/commands";
+import {
+	build_status,
+	install_services,
+	plist_path_for,
+	stable_exec_path,
+	uninstall_services,
+} from "../../src/inbox/commands";
 import { run_daemon_loop, run_daemon_tick, type DaemonDeps } from "../../src/inbox/daemon";
 import { inbox_config_path, inbox_state_path } from "../../src/inbox/paths";
 import { memory_provider } from "../../src/inbox/provider";
@@ -503,6 +509,135 @@ describe("plist content + service lifecycle", () => {
 		const removed = services.uninstall(daemon_plist([]), "/Library/LaunchAgents/x.plist");
 		expect(removed.ok).toBe(true);
 		expect(commands).toContainEqual(["launchctl", "unload", "/Library/LaunchAgents/x.plist"]);
+	});
+});
+
+const legacy = (name: string): string => `${ENV.HOME}/Library/LaunchAgents/${name}.plist`;
+const entry = () => ({ exec_path: "/usr/bin/bun", entry_path: "/cli/devpad" });
+
+const launchd = (seed: Record<string, string>) => {
+	const commands: string[][] = [];
+	const fs = memory_fs(seed);
+	const services = launchd_service_manager((cmd) => {
+		commands.push(cmd);
+		return { exitCode: 0, stdout: "", stderr: "" };
+	}, fs);
+	return { commands, fs, services };
+};
+
+describe("TMUX_TMPDIR in the plists", () => {
+	const plists = (tmux_tmpdir: string | undefined): string[] => {
+		const { fs, services } = launchd({});
+		const installed = install_services({ env: ENV, fs, services, entry: () => ({ ...entry(), tmux_tmpdir }) });
+		expect(installed.ok).toBe(true);
+		return ([DAEMON_LABEL, DIGEST_LABEL] as const).map((label) => fs.files.get(plist_path_for(label, ENV)) ?? "");
+	};
+
+	test("both carry it when the installing shell sets it", () => {
+		for (const xml of plists("/custom/tmux")) {
+			expect(xml).toContain("<key>TMUX_TMPDIR</key>\n\t\t<string>/custom/tmux</string>");
+		}
+	});
+
+	test("omitted when unset or empty", () => {
+		for (const xml of [...plists(undefined), ...plists("")]) expect(xml).not.toContain("TMUX_TMPDIR");
+	});
+});
+
+describe("legacy plist migration", () => {
+	const ours = (): Record<string, string> => ({
+		[legacy("daemon")]: plist_xml(daemon_plist(["old"])),
+		[legacy("digest")]: plist_xml(digest_plist(["old"])),
+	});
+
+	const foreign = (): Record<string, string> => ({
+		[legacy("daemon")]: plist_xml({ ...daemon_plist(["x"]), label: "com.example.daemon" }),
+		[legacy("digest")]: plist_xml({ ...digest_plist([DIGEST_LABEL]), label: "com.example.digest" }),
+	});
+
+	test("plists are named after the full label", () => {
+		expect(plist_path_for(DAEMON_LABEL, ENV)).toBe(legacy("tools.devpad.inbox.daemon"));
+		expect(plist_path_for(DIGEST_LABEL, ENV)).toBe(legacy("tools.devpad.inbox.digest"));
+	});
+
+	test("install unloads and removes our legacy plists before loading the new ones", () => {
+		const { commands, fs, services } = launchd(ours());
+		expect(install_services({ env: ENV, fs, services, entry }).ok).toBe(true);
+		expect(fs.files.has(legacy("daemon"))).toBe(false);
+		expect(fs.files.has(legacy("digest"))).toBe(false);
+		const verbs = commands.map((cmd) => `${cmd[1] ?? ""} ${cmd[2] ?? ""}`);
+		for (const [name, label] of [
+			["daemon", DAEMON_LABEL],
+			["digest", DIGEST_LABEL],
+		] as const) {
+			const unloaded = verbs.indexOf(`unload ${legacy(name)}`);
+			expect(unloaded).toBeGreaterThanOrEqual(0);
+			expect(unloaded).toBeLessThan(verbs.indexOf(`load ${plist_path_for(label, ENV)}`));
+		}
+	});
+
+	test("uninstall removes our legacy plists", () => {
+		const { fs, services } = launchd(ours());
+		expect(uninstall_services({ env: ENV, fs, services }).ok).toBe(true);
+		expect(fs.files.size).toBe(0);
+	});
+
+	test("foreign daemon.plist / digest.plist are never unloaded or deleted", () => {
+		const { commands, fs, services } = launchd(foreign());
+		expect(install_services({ env: ENV, fs, services, entry }).ok).toBe(true);
+		expect(uninstall_services({ env: ENV, fs, services }).ok).toBe(true);
+		expect([...fs.files.keys()].toSorted()).toEqual([legacy("daemon"), legacy("digest")]);
+		expect(commands.flat()).not.toContain(legacy("daemon"));
+		expect(commands.flat()).not.toContain(legacy("digest"));
+	});
+
+	test("status reports a legacy-only install as installed, and ignores a foreign file", () => {
+		const own = launchd(ours());
+		const status = build_status({ env: ENV, fs: own.fs, services: own.services });
+		expect(status.services.daemon).toEqual({ installed: true, loaded: true, plist_path: legacy("daemon") });
+
+		const other = launchd(foreign());
+		const unrelated = build_status({ env: ENV, fs: other.fs, services: other.services });
+		expect(unrelated.services.daemon.installed).toBe(false);
+		expect(unrelated.services.daemon.plist_path).toBe(plist_path_for(DAEMON_LABEL, ENV));
+	});
+});
+
+describe("stable_exec_path", () => {
+	const pinned = "/m/installs/bun/1.4.0/bin/bun";
+	const latest = "/m/installs/bun/latest/bin/bun";
+
+	test("prefers a PATH symlink to the same binary", () => {
+		const fs = memory_fs({ [pinned]: "" }, { [latest]: pinned });
+		expect(stable_exec_path(pinned, "/m/installs/bun/1.4.0/bin:/m/installs/bun/latest/bin", fs)).toBe(latest);
+	});
+
+	test("falls back when PATH only holds the pinned dir, a shim or another binary", () => {
+		const fs = memory_fs(
+			{ [pinned]: "", "/m/shims/bun": "", "/other/bun": "" },
+			{ "/opt/homebrew/bin/bun": "/other/bun" },
+		);
+		const search = "/m/installs/bun/1.4.0/bin:/m/shims:/opt/homebrew/bin:/missing::relative";
+		expect(stable_exec_path(pinned, search, fs)).toBe(pinned);
+		expect(stable_exec_path(pinned, undefined, fs)).toBe(pinned);
+	});
+
+	test("skips per-shell symlink directories", () => {
+		const shell = "/h/.local/state/fnm_multishells/1_2/bin/bun";
+		const fs = memory_fs({ [pinned]: "" }, { [shell]: pinned });
+		expect(stable_exec_path(pinned, "/h/.local/state/fnm_multishells/1_2/bin", fs)).toBe(pinned);
+	});
+
+	test("the stable path is what lands in ProgramArguments", () => {
+		const fs = memory_fs({ [pinned]: "" }, { [latest]: pinned });
+		const installed = install_services({
+			env: ENV,
+			fs,
+			services: launchd_service_manager(() => ({ exitCode: 0, stdout: "", stderr: "" }), fs),
+			entry: () => ({ exec_path: pinned, entry_path: "/cli/devpad", path: "/m/installs/bun/latest/bin" }),
+		});
+		expect(installed.ok).toBe(true);
+		expect(fs.files.get(plist_path_for(DAEMON_LABEL, ENV))).toContain(`<string>${latest}</string>`);
 	});
 });
 

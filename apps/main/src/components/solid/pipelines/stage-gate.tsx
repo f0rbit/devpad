@@ -22,6 +22,8 @@ type StageGateProps = {
 	events?: PipelineStageEvent[] | null;
 	/** Signed-in user's id — renders as "you" in the decision line when they made the call. */
 	viewer_id?: string | null;
+	/** Approval can't succeed (dispatch grant missing); deny stays available. */
+	blocked?: boolean;
 };
 
 /** Coarse relative time for the decision line (absolute ISO in the title attr). */
@@ -229,7 +231,7 @@ const StageGateContent = (props: StageGateProps) => {
 									</Button>
 									<Button
 										variant="primary"
-										disabled={loading() !== null}
+										disabled={loading() !== null || props.blocked === true}
 										loading={loading() === "approve"}
 										onClick={() => {
 											run_task(submit_decision("approved"), { component: "stage-gate", action: "approve" });

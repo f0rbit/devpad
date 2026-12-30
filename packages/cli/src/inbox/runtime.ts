@@ -34,6 +34,8 @@ export type FsLike = {
 	remove: (path: string) => Result<void, FsError>;
 	exists: (path: string) => boolean;
 	is_dir: (path: string) => boolean;
+	/** Canonical path with every symlink resolved; `not_found` when nothing is there. */
+	realpath: (path: string) => Result<string, FsError>;
 };
 
 const fs_error_of = (error: unknown, path: string): FsError => {
@@ -68,11 +70,13 @@ export const real_fs: FsLike = {
 	},
 	exists: (path) => node_fs.existsSync(path),
 	is_dir: (path) => node_fs.existsSync(path) && node_fs.statSync(path).isDirectory(),
+	realpath: (path) => node_result(path, () => node_fs.realpathSync(path)),
 };
 
 /** In-memory filesystem (test injection): records every mutation it sees. */
 export const memory_fs = (
 	seed: Record<string, string> = {},
+	links: Partial<Record<string, string>> = {},
 ): FsLike & {
 	files: Map<string, string>;
 	renamed: Array<{ from: string; to: string }>;
@@ -109,6 +113,10 @@ export const memory_fs = (
 		},
 		exists: (path) => files.has(path),
 		is_dir: (path) => [...files.keys()].some((key) => key.startsWith(`${path}/`)),
+		realpath: (path) => {
+			const real = links[path] ?? (files.has(path) ? path : undefined);
+			return real === undefined ? err({ kind: "not_found", message: `${path} not found` }) : ok(real);
+		},
 	};
 };
 

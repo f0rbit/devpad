@@ -34,6 +34,7 @@ import {
 	is_terminal_status,
 	parse_external_target,
 	redispatch,
+	latest_dispatch_failed,
 	request_rollback,
 	tick_bake_complete,
 	tick_deploy_timeout,
@@ -211,16 +212,30 @@ export const make_run_handler = (ctx: DoCtx, services: RunDoServices) => {
 		return stored.success ? stored.data : null;
 	};
 
+	const arm_external_timeout = async (timeout_ms: number): Promise<void> => {
+		const fire_at = now() + timeout_ms;
+		await ctx.storage.setAlarm(fire_at);
+		await ctx.storage.put(STORAGE_KEYS.last_alarm_ms, fire_at);
+		await ctx.storage.put(STORAGE_KEYS.alarm_purpose, "external_timeout" satisfies AlarmPurpose);
+	};
+
+	const disarm = async (): Promise<void> => {
+		await ctx.storage.deleteAlarm();
+		await ctx.storage.delete(STORAGE_KEYS.last_alarm_ms);
+		await ctx.storage.delete(STORAGE_KEYS.alarm_purpose);
+	};
+
 	const schedule_alarm_if_needed = async (output: TransitionOutput, plan: ResolvedPlan): Promise<void> => {
 		// External deploy mode (#155): every time a commit-target run
 		// enters `deploying`, re-arm the deploy-timeout alarm. Both the
 		// staging no-op (waiting for CI) and the production dispatch
 		// (waiting for CI) pass through here.
 		if (output.kind === "needs_deploy" && plan.target.kind === "commit" && plan.external_timeout_ms !== null) {
-			const fire_at = now() + plan.external_timeout_ms;
-			await ctx.storage.setAlarm(fire_at);
-			await ctx.storage.put(STORAGE_KEYS.last_alarm_ms, fire_at);
-			await ctx.storage.put(STORAGE_KEYS.alarm_purpose, "external_timeout" satisfies AlarmPurpose);
+			// A failed dispatch has no CI to wait for. A failed read arms
+			// anyway: `tick_deploy_timeout` checks again.
+			const failed = await latest_dispatch_failed(services.deps.db, run_id, output.stage.name);
+			if (failed.ok && failed.value) return disarm();
+			await arm_external_timeout(plan.external_timeout_ms);
 			return;
 		}
 		if (output.kind !== "needs_bake_schedule") return;
@@ -367,6 +382,10 @@ export const make_run_handler = (ctx: DoCtx, services: RunDoServices) => {
 		const parsed = z.object({ actor: z.string().min(1) }).safeParse(body);
 		if (!parsed.success) return json_err(400, { code: "invalid_body", issues: parsed.error.issues });
 		const result = await redispatch(services.deps, run_id, parsed.data.actor);
+		if (result.ok && result.value.claimed) {
+			const plan = await package_plan_for_run();
+			if (plan?.external_timeout_ms != null) await arm_external_timeout(plan.external_timeout_ms);
+		}
 		return result_to_response(result, { route: "redispatch", run_id });
 	};
 

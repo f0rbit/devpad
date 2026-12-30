@@ -5,6 +5,7 @@ import Check from "lucide-solid/icons/check";
 import CircleDashed from "lucide-solid/icons/circle-dashed";
 import CircleDot from "lucide-solid/icons/circle-dot";
 import Clock from "lucide-solid/icons/clock";
+import Flag from "lucide-solid/icons/flag";
 import GitMerge from "lucide-solid/icons/git-merge";
 import GitPullRequest from "lucide-solid/icons/git-pull-request";
 import GitPullRequestClosed from "lucide-solid/icons/git-pull-request-closed";
@@ -42,6 +43,7 @@ const ICONS: Record<StatusIcon, IconComponent> = {
 	archive: Archive,
 	rocket: Rocket,
 	hand: Hand,
+	flag: Flag,
 };
 
 export type StatusBadgeProps<K extends StatusKind> = {

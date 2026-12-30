@@ -68,7 +68,8 @@ export type StatusIcon =
 	| "git-pull-request-draft"
 	| "archive"
 	| "rocket"
-	| "hand";
+	| "hand"
+	| "flag";
 
 /** A chart-token hue that overrides the tone's colour (PR merged = `--chart-6`, owner-approved). */
 export type StatusHue = "chart-6";
@@ -162,6 +163,12 @@ export const TASK_PROGRESS = {
 	COMPLETED: { tone: "success", label: "completed", icon: "check" },
 } as const satisfies Record<TaskProgress, StatusSpec>;
 
+export const TASK_PRIORITY = {
+	HIGH: { tone: "error", label: "high", icon: "flag" },
+	MEDIUM: { tone: "warning", label: "medium", icon: "flag" },
+	LOW: { tone: "neutral", label: "low", icon: "flag" },
+} as const satisfies Record<Task["priority"], StatusSpec>;
+
 export const DUE_STATE = {
 	overdue: { tone: "error", label: "overdue", icon: "clock" },
 	due_soon: { tone: "warning", label: "due soon", icon: "clock" },
@@ -227,6 +234,7 @@ export type StatusKinds = {
 	run: RunStatus;
 	stage_event: StageEventKind;
 	task: TaskProgress;
+	priority: Task["priority"];
 	due: DueState;
 	gate: GateVerdict;
 	dispatch: DispatchStatus;
@@ -243,6 +251,7 @@ export const STATUS_MAPS: { [K in StatusKind]: Record<StatusKinds[K], StatusSpec
 	run: RUN_STATUS,
 	stage_event: STAGE_EVENT,
 	task: TASK_PROGRESS,
+	priority: TASK_PRIORITY,
 	due: DUE_STATE,
 	gate: GATE_VERDICT,
 	dispatch: DISPATCH_STATUS,

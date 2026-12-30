@@ -23,6 +23,7 @@
 		"./utils/crypto": "./src/utils/crypto.ts",
 		"./utils/logger": "./src/utils/logger.ts",
 		"./utils/error-message": "./src/utils/error-message.ts",
+		"./services/pipelines/dispatch-grant": "./src/services/pipelines/dispatch-grant.ts",
 		"./services/blog": "./src/services/blog/index.ts",
 		"./services/docs": "./src/services/docs/index.ts",
 		"./services/hooks": "./src/services/hooks/index.ts",

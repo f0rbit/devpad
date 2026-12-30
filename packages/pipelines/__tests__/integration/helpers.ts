@@ -13,13 +13,19 @@
  */
 
 import { Database as BunSqlite } from "bun:sqlite";
-import type { BundleFetchError, BundlePayload, BundleProvider, RunDeps } from "@devpad/core/services/pipelines";
+import {
+	type BundleFetchError,
+	type BundlePayload,
+	type BundleProvider,
+	dispatch_scope,
+	type RunDeps,
+} from "@devpad/core/services/pipelines";
 import type { Decision, EmitError, PulseEvent, StoreError } from "@devpad/core/services/pipelines/gates";
 import { InMemoryCloudflareProvider, InMemoryDurableObjectNamespace } from "@devpad/pipeline-fakes";
 import { extendTemplate, type PipelineTemplate } from "@devpad/pipeline-templates";
 import type { ApprovalDecision, PipelinePackage, User } from "@devpad/schema";
 import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/bun";
-import { pipeline_oidc_trust, pipeline_package, user } from "@devpad/schema/database/schema";
+import { pipeline_grant, pipeline_oidc_trust, pipeline_package, user } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import type { Result, VersionSetManifest } from "@f0rbit/corpus";
 import { ok } from "@f0rbit/corpus";
@@ -199,6 +205,17 @@ export const seed_package = async (
 		protected: false,
 		deleted: false,
 	});
+	const target = overrides.external_target ?? null;
+	if (target !== null) {
+		await db.insert(pipeline_grant).values({
+			id: `pipeline-grant_dispatch_${id}`,
+			package_id: id,
+			stage_name: "production",
+			scope: dispatch_scope(target),
+			granted_at: now,
+			auto_approved: true,
+		});
+	}
 	const rows = await db.select().from(pipeline_package).where(eq(pipeline_package.id, id));
 	return rows[0];
 };

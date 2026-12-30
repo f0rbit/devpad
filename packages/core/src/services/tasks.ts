@@ -11,7 +11,7 @@ import { SqlCompletionEngine } from "./graph/completion.js";
 import { get_task_row, type GraphConflictError } from "./graph/graph.js";
 import { legacy_goal_id } from "./graph/legacy-goal.js";
 import { type EmitEventInput, write_with_event } from "./graph/outbox.js";
-import { GITHUB_OWNED_TASK_FIELDS } from "@devpad/schema";
+import { GITHUB_OWNED_TASK_FIELDS, summary_violation } from "@devpad/schema";
 import { check_human_kind_change, is_human_only_kind } from "./graph/human-kind.js";
 import { check_owned_fields } from "./graph/ownership.js";
 import { refresh_rollup_chain } from "./graph/rollup.js";
@@ -293,6 +293,9 @@ export async function upsertTask(
 			modified_at: previous.updated_at,
 		});
 	}
+
+	const summary_error = summary_violation(data.summary, previous?.summary);
+	if (summary_error) return err({ kind: "bad_request", message: summary_error });
 
 	// progress→COMPLETED is engine-owned (task A2.2, "single completion
 	// entrypoint") — this write never sets progress/completed_via itself

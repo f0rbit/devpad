@@ -6,7 +6,16 @@ import {
 	getNextProgress,
 	isProgressClickable,
 	is_completion_locked,
+	priority_flag_of,
 } from "./task-status";
+
+describe("priority_flag_of", () => {
+	test("flags every unfinished task and no completed one", () => {
+		expect(priority_flag_of({ priority: "HIGH", progress: "UNSTARTED" })).toBe("HIGH");
+		expect(priority_flag_of({ priority: "LOW", progress: "IN_PROGRESS" })).toBe("LOW");
+		expect(priority_flag_of({ priority: "HIGH", progress: "COMPLETED" })).toBeNull();
+	});
+});
 
 describe("is_completion_locked", () => {
 	test.each([

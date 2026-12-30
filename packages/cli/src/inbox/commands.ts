@@ -28,7 +28,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { err, ok, type Result } from "@f0rbit/corpus";
 import type { ApiClient } from "@devpad/api";
 import {
@@ -65,6 +65,8 @@ import {
 	daemon_plist,
 	digest_plist,
 	launchd_service_manager,
+	type LaunchdPlist,
+	type ServiceError,
 	type ServiceManager,
 } from "./service-manager.js";
 import { register_inbox_glue_commands } from "./tmux.js";
@@ -72,16 +74,36 @@ import { env_from_process, real_fs, real_runner, type DirEnv, type FsLike, type 
 import { compute_counts, item_repo, read_state, remove_item, write_state_atomic } from "./state.js";
 import { resolve_workspace } from "./workspace.js";
 
-export const DAEMON_PLIST_NAME = "tools.devpad.inbox.daemon.plist";
-export const DIGEST_PLIST_NAME = "tools.devpad.inbox.digest.plist";
+type ServiceLabel = typeof DAEMON_LABEL | typeof DIGEST_LABEL;
 
-export const plist_path_for = (label: typeof DAEMON_LABEL | typeof DIGEST_LABEL, env: DirEnv): string =>
-	join(launch_agents_dir(env), `${label.replace("tools.devpad.inbox.", "")}.plist`);
+export const plist_path_for = (label: ServiceLabel, env: DirEnv): string =>
+	join(launch_agents_dir(env), `${label}.plist`);
+
+/**
+ * Earlier releases wrote `daemon.plist` / `digest.plist`. Those names are
+ * generic, so the file is only ours when it declares our Label.
+ */
+const owned_legacy_plist = (label: string, env: DirEnv, fs: FsLike): string | null => {
+	const path = join(launch_agents_dir(env), `${label.replace("tools.devpad.inbox.", "")}.plist`);
+	const text = fs.read_text(path);
+	if (!text.ok) return null;
+	const declared = /<key>Label<\/key>\s*<string>([^<]*)<\/string>/.exec(text.value)?.[1];
+	return declared === label ? path : null;
+};
+
+/** Unloads and deletes our legacy plist, so the same label is free to load from its new path. */
+const retire_legacy = (
+	plist: LaunchdPlist,
+	deps: { env: DirEnv; fs: FsLike; services: ServiceManager },
+): Result<void, ServiceError> => {
+	const path = owned_legacy_plist(plist.label, deps.env, deps.fs);
+	return path === null ? ok(undefined) : deps.services.uninstall(plist, path);
+};
 
 /* ─── shared machine deps (injectable for tests) ──────────────────── */
 
 /** The CLI process running right now — what launchd will be told to execute. */
-export type EntryPoint = { exec_path: string; entry_path: string; path?: string };
+export type EntryPoint = { exec_path: string; entry_path: string; path?: string; tmux_tmpdir?: string };
 
 export type PromptFn = (message: string) => Promise<string>;
 
@@ -110,7 +132,12 @@ export const inbox_deps = (get_client: () => ApiClient): InboxDeps => ({
 		return answer === null ? "" : answer;
 	},
 	machine_id: () => randomUUID(),
-	entry: () => ({ exec_path: process.execPath, entry_path: process.argv[1] ?? "devpad", path: process.env.PATH }),
+	entry: () => ({
+		exec_path: process.execPath,
+		entry_path: process.argv[1] ?? "devpad",
+		path: process.env.PATH,
+		tmux_tmpdir: process.env.TMUX_TMPDIR,
+	}),
 });
 
 /* ─── machine-side actions (shared with the glue) ─────────────────── */
@@ -227,8 +254,16 @@ export const build_status = (deps: { env: DirEnv; fs: FsLike; services: ServiceM
 		config.ok && state.items.length > 0
 			? compute_counts(state.items, { config: config.value, env: deps.env, is_dir: deps.fs.is_dir })
 			: state.counts;
-	const daemon_path = plist_path_for(DAEMON_LABEL, deps.env);
-	const digest_path = plist_path_for(DIGEST_LABEL, deps.env);
+	const service_status = (label: ServiceLabel): InboxStatus["services"]["daemon"] => {
+		const path = plist_path_for(label, deps.env);
+		const current = deps.services.is_installed(path);
+		const legacy = current ? null : owned_legacy_plist(label, deps.env, deps.fs);
+		return {
+			installed: current || legacy !== null,
+			loaded: deps.services.is_loaded(label),
+			plist_path: legacy ?? path,
+		};
+	};
 	return {
 		version: 1,
 		total: counts.total,
@@ -256,16 +291,8 @@ export const build_status = (deps: { env: DirEnv; fs: FsLike; services: ServiceM
 				}
 			: null,
 		services: {
-			daemon: {
-				installed: deps.services.is_installed(daemon_path),
-				loaded: deps.services.is_loaded(DAEMON_LABEL),
-				plist_path: daemon_path,
-			},
-			digest: {
-				installed: deps.services.is_installed(digest_path),
-				loaded: deps.services.is_loaded(DIGEST_LABEL),
-				plist_path: digest_path,
-			},
+			daemon: service_status(DAEMON_LABEL),
+			digest: service_status(DIGEST_LABEL),
 		},
 	};
 };
@@ -327,6 +354,29 @@ const UNSTABLE_ENTRY = /\/(\.bun\/install\/cache|_npx|\.npm\/_npx|tmp|var\/folde
 
 export const is_stable_entry = (entry_path: string): boolean => !UNSTABLE_ENTRY.test(entry_path);
 
+/** Per-shell or temporary directories on PATH: they resolve today and are gone later. */
+const EPHEMERAL_BIN = /\/(fnm_multishells|tmp|var\/folders)\//;
+
+/**
+ * `process.execPath` is version-pinned under mise/Homebrew, so a runtime
+ * upgrade deletes it. Prefer a PATH entry that is a symlinked route to the
+ * same binary (`.../bun/latest/bin/bun`, `/opt/homebrew/bin/bun`).
+ */
+export const stable_exec_path = (exec_path: string, search_path: string | undefined, fs: FsLike): string => {
+	const target = fs.realpath(exec_path);
+	if (!target.ok) return exec_path;
+	const stable = (search_path ?? "")
+		.split(":")
+		.filter((dir) => dir.startsWith("/"))
+		.map((dir) => join(dir, basename(exec_path)))
+		.find((candidate) => {
+			if (EPHEMERAL_BIN.test(candidate)) return false;
+			const real = fs.realpath(candidate);
+			return real.ok && real.value === target.value && candidate !== real.value;
+		});
+	return stable ?? exec_path;
+};
+
 const launchd_path = (captured: string | undefined): string =>
 	[...new Set([...(captured ?? "").split(":"), ...FALLBACK_PATH].filter((part) => part !== ""))].join(":");
 
@@ -342,19 +392,24 @@ export const install_services = (deps: {
 			`${entry.entry_path} is a temporary install (bunx/npx cache) that launchd cannot rely on - install the CLI globally (\`bun add -g @devpad/cli\`) and run \`devpad inbox install\` from that`,
 		);
 	}
-	const environment = { PATH: launchd_path(entry.path) };
-	const arguments_of = (verb: string[]): string[] => [entry.exec_path, entry.entry_path, ...verb];
+	// tmux finds its server socket under TMUX_TMPDIR; without it the daemon talks to another server.
+	const environment = {
+		PATH: launchd_path(entry.path),
+		...(entry.tmux_tmpdir ? { TMUX_TMPDIR: entry.tmux_tmpdir } : {}),
+	};
+	const exec_path = stable_exec_path(entry.exec_path, entry.path, deps.fs);
+	const arguments_of = (verb: string[]): string[] => [exec_path, entry.entry_path, ...verb];
 	const daemon_path = plist_path_for(DAEMON_LABEL, deps.env);
 	const digest_path = plist_path_for(DIGEST_LABEL, deps.env);
-	const daemon = deps.services.install(
-		{ ...daemon_plist(arguments_of(["inbox", "daemon"])), environment },
-		daemon_path,
-	);
+	const next_daemon = { ...daemon_plist(arguments_of(["inbox", "daemon"])), environment };
+	const retired_daemon = retire_legacy(next_daemon, deps);
+	if (!retired_daemon.ok) return err(`legacy daemon plist removal failed: ${retired_daemon.error.message}`);
+	const daemon = deps.services.install(next_daemon, daemon_path);
 	if (!daemon.ok) return err(`daemon service install failed: ${daemon.error.message}`);
-	const digest = deps.services.install(
-		{ ...digest_plist(arguments_of(["inbox", "digest", "--notify"])), environment },
-		digest_path,
-	);
+	const next_digest = { ...digest_plist(arguments_of(["inbox", "digest", "--notify"])), environment };
+	const retired_digest = retire_legacy(next_digest, deps);
+	if (!retired_digest.ok) return err(`legacy digest plist removal failed: ${retired_digest.error.message}`);
+	const digest = deps.services.install(next_digest, digest_path);
 	if (!digest.ok) return err(`digest service install failed: ${digest.error.message}`);
 	return ok({ daemon: daemon_path, digest: digest_path });
 };
@@ -370,6 +425,10 @@ export const uninstall_services = (deps: {
 	if (!daemon.ok) return err(`daemon service uninstall failed: ${daemon.error.message}`);
 	const digest = deps.services.uninstall(digest_plist([]), digest_path);
 	if (!digest.ok) return err(`digest service uninstall failed: ${digest.error.message}`);
+	const legacy_daemon = retire_legacy(daemon_plist([]), deps);
+	if (!legacy_daemon.ok) return err(`legacy daemon plist removal failed: ${legacy_daemon.error.message}`);
+	const legacy_digest = retire_legacy(digest_plist([]), deps);
+	if (!legacy_digest.ok) return err(`legacy digest plist removal failed: ${legacy_digest.error.message}`);
 	return ok(undefined);
 };
 

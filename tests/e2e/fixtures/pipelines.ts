@@ -32,6 +32,7 @@ import { createBunDatabase, migrateBunDatabase } from "@devpad/schema/database/b
 import {
 	pipeline_analysis_template,
 	pipeline_dispatch,
+	pipeline_grant,
 	pipeline_package,
 	pipeline_run,
 	pipeline_stage_event,
@@ -103,6 +104,7 @@ const SESSION_EXPIRES_AT = 4_070_908_800;
  */
 const SEED_AT = Date.now();
 const SEED_NOW = new Date(SEED_AT).toISOString();
+const E2E_DISPATCH_GRANT_ID = "pipeline-grant_e2e-ext-dispatch";
 const RUN_STARTED = new Date(SEED_AT - 2 * 60 * 60 * 1000).toISOString();
 const RUN_FINISHED = new Date(SEED_AT - 2 * 60 * 60 * 1000 + 5 * 60 * 1000).toISOString();
 // The superseded run is the OLDER waiter: created 15 minutes before the run
@@ -254,6 +256,16 @@ export async function seed_pipeline_fixtures(db: DrizzleDatabase): Promise<void>
 		protected: false,
 		deleted: false,
 	} as never);
+
+	// Without the approved dispatch grant the awaiting run can't be approved.
+	await db.insert(pipeline_grant).values({
+		id: E2E_DISPATCH_GRANT_ID,
+		package_id: E2E_PKG_EXTERNAL_ID,
+		stage_name: "production",
+		scope: "github:dispatch:f0rbit/anthropic-search/deploy.yml",
+		granted_at: SEED_NOW,
+		auto_approved: true,
+	});
 
 	await db.insert(pipeline_run).values({
 		id: E2E_RUN_COMPLETED,
@@ -615,6 +627,7 @@ async function delete_fixtures(db: DrizzleDatabase): Promise<void> {
 	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_EXT_SUPERSEDED));
 	await db.delete(pipeline_run).where(eq(pipeline_run.id, E2E_RUN_EXT_UNCONFIRMED));
 	await db.delete(pipeline_analysis_template).where(eq(pipeline_analysis_template.id, E2E_TEMPLATE_ID));
+	await db.delete(pipeline_grant).where(eq(pipeline_grant.id, E2E_DISPATCH_GRANT_ID));
 	await db.delete(pipeline_package).where(eq(pipeline_package.id, E2E_PKG_ID));
 	await db.delete(pipeline_package).where(eq(pipeline_package.id, E2E_PKG_EXTERNAL_ID));
 	await db.delete(project).where(eq(project.id, E2E_PROJECT_NO_PKG));

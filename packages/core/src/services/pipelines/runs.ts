@@ -60,10 +60,12 @@ import {
 	execute_external_dispatch,
 	parse_external_target,
 	redispatch_failed,
+	require_dispatch_grant,
+	latest_dispatch_failed,
 } from "./external-deploy.js";
 import { is_record } from "./is-record.js";
 import { type Operators, require_operator_package } from "./operators.js";
-import { get_package } from "./packages.js";
+import { get_package, require_unarchived } from "./packages.js";
 import { type RollbackError, rollback_run, type VersionSetRef } from "./rollback.js";
 import { parse_run_row } from "./row-parse.js";
 import { is_deployable_script_name, resolve_script_name } from "./script-name.js";
@@ -255,6 +257,8 @@ export const create_run = async (
 				}
 			: base_plan;
 	const shape = plan.stages.some((s) => s.name === "atomic-prod") ? "atomic" : "gradual";
+	const live = await require_unarchived(db, input.package_id);
+	if (!live.ok) return live;
 
 	const now = new Date().toISOString();
 	const row_id = make_id();
@@ -339,6 +343,8 @@ export const create_external_run = async (
 	const kind = input.kind ?? "deploy";
 	const plan = external_plan(input.external_target, input.commit_sha, kind);
 	const shape: "gradual" | "atomic" = "gradual";
+	const live = await require_unarchived(db, input.package_id);
+	if (!live.ok) return live;
 	const now = new Date().toISOString();
 	const row_id = make_id();
 	const upsert: UpsertPipelineRun = {
@@ -626,6 +632,12 @@ export const approve_stage = async (
 		} satisfies ServiceError);
 	}
 
+	// Approving an external run dispatches production. Denying stays possible.
+	if (input.decision === "approved" && run.value.commit_sha !== null) {
+		const ready = await external_dispatch_ready(deps.db, run.value.package_id);
+		if (!ready.ok) return ready;
+	}
+
 	const write = await deps.approvals.write_decision(
 		input.run_id,
 		input.stage_name,
@@ -664,6 +676,14 @@ export const approve_stage = async (
 		},
 		plan,
 	);
+};
+
+const external_dispatch_ready = async (db: Database, package_id: string): Promise<Result<void, ServiceError>> => {
+	const pkg = await get_package(db, package_id);
+	if (!pkg.ok) return pkg;
+	const external_target = parse_external_target(pkg.value.external_target);
+	if (!external_target.ok) return external_target;
+	return require_dispatch_grant(db, package_id, external_target.value);
 };
 
 const gate_deps_from = (deps: RunDeps): GateEvaluatorDeps => ({
@@ -1048,6 +1068,10 @@ export const redispatch = async (
 	if (!pkg.ok) return pkg;
 	const external_target = parse_external_target(pkg.value.external_target);
 	if (!external_target.ok) return external_target;
+	const live = await require_unarchived(deps.db, run.value.package_id);
+	if (!live.ok) return live;
+	const granted = await require_dispatch_grant(deps.db, run.value.package_id, external_target.value);
+	if (!granted.ok) return granted;
 	return redispatch_failed(deps, run.value, external_target.value, actor);
 };
 
@@ -1062,6 +1086,12 @@ export const tick_deploy_timeout = async (
 	plan: ResolvedPlan,
 ): Promise<Result<TransitionOutput, AdvanceError>> => {
 	const before = await get_run(deps.db, run_id);
+	// A workflow that never started is a dispatch failure, not a lost report.
+	if (before.ok && before.value.status === "deploying" && before.value.current_stage !== null) {
+		const failed = await latest_dispatch_failed(deps.db, run_id, before.value.current_stage);
+		if (!failed.ok) return failed;
+		if (failed.value) return ok({ kind: "done" });
+	}
 	const applied = await advance_run(deps, run_id, { kind: "deploy_timeout" }, plan);
 	if (!applied.ok) return applied;
 	const after = await get_run(deps.db, run_id);

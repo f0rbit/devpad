@@ -206,7 +206,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_upsert: define_tool({
 		name: "devpad_tasks_upsert",
 		description:
-			"Create or update a task (set deleted=true to delete). Returns 409 if entity is protected by user - pass force=true to override. If the task's `locked_fields` is non-empty it is mirrored from a GitHub issue: title/description are owned by upstream and every edit (with or without force) returns 409 github_owned — change them on GitHub instead.",
+			"Create or update a task (set deleted=true to delete). Returns 409 if entity is protected by user - pass force=true to override. If the task's `locked_fields` is non-empty it is mirrored from a GitHub issue: title/description are owned by upstream and every edit (with or without force) returns 409 github_owned — change them on GitHub instead. `summary` is one line, max 20 words (400 when longer); use `description` for anything longer.",
 		inputSchema: upsert_todo,
 		execute: async (client, input) => unwrap(await client.tasks.upsert(input)),
 	}),
@@ -569,7 +569,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_tasks_apply: define_tool({
 		name: "devpad_tasks_apply",
 		description:
-			"Batch apply create/update/reparent/link/unlink/claim/complete ops atomically, with $0/$1… temp handles for subtree creation. Replaying the same idempotency_key returns the prior response verbatim. An update op touching `locked_fields` of a GitHub-mirrored task returns 409 github_owned — mirror changes come from the webhook, never edits.",
+			"Batch apply create/update/reparent/link/unlink/claim/complete ops atomically, with $0/$1… temp handles for subtree creation. Replaying the same idempotency_key returns the prior response verbatim. An update op touching `locked_fields` of a GitHub-mirrored task returns 409 github_owned — mirror changes come from the webhook, never edits. A create/update op `summary` is one line, max 20 words (400 when longer); use `description` for anything longer.",
 		inputSchema: apply_request,
 		execute: async (client, input) => unwrap(await client.tasks.apply(input)),
 	}),
@@ -1038,6 +1038,7 @@ export const tools: Record<string, ToolDefinition> = {
 			"List pipeline packages. Optionally filter by linked devpad project_id; unlinked packages have project_id = null.",
 		inputSchema: z.object({
 			project_id: z.string().optional().describe("Filter packages by linked devpad project"),
+			include_archived: z.boolean().optional().describe("Also list archived packages"),
 		}),
 		execute: async (client, input) => unwrap(await client.pipelines.packages.list(input)),
 	}),

@@ -914,6 +914,8 @@ export const pipeline_package = sqliteTable("pipeline_package", {
 	// boundary (raw JSON on the row is untrusted).
 	deploy_mode: text("deploy_mode", { enum: DEPLOY_MODES }).notNull().default("orchestrated"),
 	external_target: text("external_target", { mode: "json" }).$type<ExternalTarget>(),
+	// Archived packages are hidden from lists and inert; history is kept.
+	archived_at: text("archived_at"),
 });
 
 export const pipeline_run = sqliteTable("pipeline_run", {

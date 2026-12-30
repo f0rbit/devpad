@@ -27,7 +27,9 @@ import type { Gate, Stage, TransitionKey } from "@devpad/pipeline-templates";
 import { err, ok, try_catch_async, type Result } from "@f0rbit/corpus";
 import { and, eq } from "drizzle-orm";
 import type { ServiceError } from "../errors.js";
+import { dispatch_scope } from "./dispatch-grant.js";
 import { EXTERNAL_DISPATCH_STAGE } from "./dispatch.js";
+import { check_grant } from "./grants.js";
 import { require_operator_package } from "./operators.js";
 import { record_stage_event_row } from "./stage-events.js";
 import type { AdvanceError, RunDeps } from "./runs.js";
@@ -244,6 +246,46 @@ export const redispatch_failed = async (
 		claim: "already_claimed",
 		actor,
 	});
+};
+
+/**
+ * The precheck for anything that will dispatch production: without the
+ * approved grant vault denies the dispatch, so refuse before an approval
+ * row is written or a dispatch claimed.
+ */
+export const require_dispatch_grant = async (
+	db: Database,
+	package_id: string,
+	target: ExternalTarget,
+): Promise<Result<void, ServiceError>> => {
+	const scope = dispatch_scope(target);
+	const granted = await check_grant(db, package_id, EXTERNAL_DISPATCH_STAGE, scope);
+	if (!granted.ok) return granted;
+	if (granted.value) return ok(undefined);
+	return err({
+		kind: "conflict",
+		resource: "pipeline_grant",
+		id: package_id,
+		reason: "dispatch_grant_missing",
+		message: `no approved ${EXTERNAL_DISPATCH_STAGE} grant for ${scope}; approve it on the pipeline grants tab first`,
+	});
+};
+
+/** True when the stage's dispatch row says the workflow was never started. */
+export const latest_dispatch_failed = async (
+	db: Database,
+	run_id: string,
+	stage_name: string,
+): Promise<Result<boolean, ServiceError>> => {
+	try {
+		const rows = await db
+			.select({ status: pipeline_dispatch.status })
+			.from(pipeline_dispatch)
+			.where(and(eq(pipeline_dispatch.run_id, run_id), eq(pipeline_dispatch.stage_name, stage_name)));
+		return ok(rows.at(0)?.status === "failed");
+	} catch (e) {
+		return err({ kind: "store_error", operation: "read_pipeline_dispatch", message: error_message_with_causes(e) });
+	}
 };
 
 /**

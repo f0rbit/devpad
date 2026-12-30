@@ -130,6 +130,12 @@ export const create_external_package = async (
 	});
 	expect(reply.status).toBe(200);
 	pipelines_ok_envelope(pipeline_package_wire).parse(reply.body);
+	await h.d1
+		.prepare(
+			"INSERT INTO pipeline_grant (id, package_id, stage_name, scope, granted_at, auto_approved) VALUES (?, ?, 'production', 'github:dispatch:acme/widget/deploy.yml', CURRENT_TIMESTAMP, 1)",
+		)
+		.bind(`pipeline-grant_${input.id}`, input.id)
+		.run();
 };
 
 export const start_run = async (h: WorkerdHandle, package_id: string, sha: string = SHA_A): Promise<string> => {
