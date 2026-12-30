@@ -36,7 +36,7 @@ const environments = {
 				stderr: "pipe" as const,
 			},
 			{
-				command: "cd packages/worker && DATABASE_FILE=../../database/test.db bun run dev",
+				command: "cd packages/worker && DATABASE_FILE=../../database/test.db PIPELINES_OPERATOR_IDS= bun run dev",
 				url: "http://localhost:3001/health",
 				reuseExistingServer: !process.env.CI,
 				timeout: 120 * 1000,

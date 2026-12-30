@@ -1061,6 +1061,14 @@ canvas/
 - **Test seams:** `media_oauth` (`ApiOptions`/`BunServerOptions`) injects the in-memory `MediaOAuthProvider`; `github_fetch` (`dev.ts`, wired through `tests/integration/setup.ts`) points the GitHub provider at an in-memory GitHub REST fake. `tests/e2e/fixtures/media-github.ts` + `tests/integration/media-visibility.test.ts` use both; the render crawl asserts SERVER HTML only for `/connections` and `/timeline` (panel rows are fetched client-side in `onMount`).
 - **Media UI review gotcha:** the media pages' auth comes from `X-Auth-User`/`X-Auth-Session-Id` headers on the PAGE request only (the edge sets them; `astro dev` has no edge). For a local screenshot, route those headers onto `document` requests, set `PUBLIC_API_SERVER_URL=http://localhost:3001` for `astro dev`, and warm the dev server once and discard it. A `template2 is not a function` island hydration error appears intermittently in `astro dev` across untouched islands (`ProfileList`, `ProfileSelector`, `ConnectionList`); it is not seen in the built-bundle crawl (SSR only) — treat it as dev-server-only unless it shows on staging.
 
+## Review queue links ("Waiting on you")
+
+- Page links use the project slug (`project.project_id`), never the row `project.id`. Response `project_id` fields stay the row id. Build paths with `project_path` (`core/services/project-path.ts`); `review-links.test.ts` checks every `ReviewItemKind` opens a real page. `getProject` 302s an owner's old `project_…` URL to the slug.
+- Pipeline gates are read from `pipeline_run.status = 'awaiting_approval'`. A `pipeline_approval` row is written only when a gate is decided, so never query it for pending work.
+- `structuredClone` throws on a Solid store/props proxy and takes the island down.
+- A deleted project's pages 404, so every queue and inbox query joins through `live_or_no_project` (`graph/live-project.ts`). Pipeline gates are listed only for operators who own the package or project (who the proxy lets approve). The local e2e worker has no operators, so e2e sees no gate cards; the render crawl and census do.
+- Testing `inbox pick` in a pty: fzf ignores keys until its cursor-position query (`ESC[6n`) is answered.
+
 # Debugging
 
 When running integration tests, logs will get piped to `packages/worker/server.log`, only read the logs if you're looking for errors.

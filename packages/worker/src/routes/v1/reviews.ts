@@ -1,4 +1,4 @@
-import { docs } from "@devpad/core/services";
+import { docs, pipelines } from "@devpad/core/services";
 import { Hono } from "hono";
 import type { AppContext } from "../../bindings.js";
 import { requireAuth } from "../../middleware/auth.js";
@@ -18,7 +18,8 @@ app.get("/pending", requireAuth, async (c) => {
 	const auth_user = c.get("user");
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
 
-	const result = await docs.pending_reviews(db, auth_user.id);
+	const operators = pipelines.parse_operator_ids(c.get("config").pipelines_operator_ids);
+	const result = await docs.pending_reviews(db, auth_user.id, operators);
 	if (!result.ok) return c.json({ error: result.error.kind }, 500);
 	return c.json({ items: filter_to_scope(project_scope_of(c), result.value, (item) => item.project_id) });
 });

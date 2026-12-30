@@ -1,11 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import {
-	pipeline_approval,
-	pipeline_package,
-	pipeline_run,
-	tracker_result,
-	todo_updates,
-} from "@devpad/schema/database/schema";
+import { pipeline_package, pipeline_run, tracker_result, todo_updates } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { type Backend, create_memory_backend } from "@f0rbit/corpus";
 import { create_thread } from "../../threads.js";
@@ -33,7 +27,7 @@ describe("pending_reviews — the human's queue aggregate (task A4.6)", () => {
 	});
 
 	test("empty state is an empty array, not an error", async () => {
-		const result = await pending_reviews(db, owner_id);
+		const result = await pending_reviews(db, owner_id, new Set([owner_id]));
 		expect(result.ok).toBe(true);
 		if (result.ok) expect(result.value).toEqual([]);
 	});
@@ -46,7 +40,7 @@ describe("pending_reviews — the human's queue aggregate (task A4.6)", () => {
 		);
 		if (!requested.ok) throw new Error("request failed");
 
-		const result = await pending_reviews(db, owner_id);
+		const result = await pending_reviews(db, owner_id, new Set([owner_id]));
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		const item = result.value.find((i) => i.kind === "signoff");
@@ -77,7 +71,7 @@ describe("pending_reviews — the human's queue aggregate (task A4.6)", () => {
 		);
 		if (!created.ok) throw new Error("create thread failed");
 
-		const result = await pending_reviews(db, owner_id);
+		const result = await pending_reviews(db, owner_id, new Set([owner_id]));
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		const item = result.value.find((i) => i.kind === "annotation");
@@ -85,39 +79,81 @@ describe("pending_reviews — the human's queue aggregate (task A4.6)", () => {
 		expect(item?.project_id).toBe(project_id);
 	});
 
-	test("aggregates a pending pipeline manual gate", async () => {
-		const now = new Date().toISOString();
-		const package_rows = await db
+	const seed_package = async (overrides: Partial<typeof pipeline_package.$inferInsert> = {}) => {
+		const rows = await db
 			.insert(pipeline_package)
-			.values({ owner_id, name: "test-pkg", project_id })
+			.values({ owner_id, name: "test-pkg", project_id, ...overrides })
 			.returning();
-		const pkg = package_rows[0];
+		return rows[0];
+	};
 
-		const run_rows = await db
+	const seed_run = async (package_id: string, overrides: Partial<typeof pipeline_run.$inferInsert> = {}) => {
+		const rows = await db
 			.insert(pipeline_run)
 			.values({
-				package_id: pkg.id,
-				version_set_id: "vs_test",
+				package_id,
+				commit_sha: "abcdef0123456789abcdef0123456789abcdef01",
 				shape: "atomic",
+				status: "awaiting_approval",
+				current_stage: "staging",
 				resolved_rollout: { type: "atomic" },
-				resolved_gates: {},
+				resolved_gates: { "staging→production": { type: "manual" } },
+				...overrides,
 			})
 			.returning();
-		const run = run_rows[0];
+		return rows[0];
+	};
 
-		const approval_rows = await db
-			.insert(pipeline_approval)
-			.values({ run_id: run.id, stage_name: "staging->atomic-prod", created_at: now, updated_at: now })
-			.returning();
-		const approval = approval_rows[0];
+	const gates_for = async (user_id: string) => {
+		const result = await pending_reviews(db, user_id, new Set([user_id]));
+		if (!result.ok) throw new Error("pending_reviews failed");
+		return result.value.filter((i) => i.kind === "pipeline_gate");
+	};
 
-		const result = await pending_reviews(db, owner_id);
-		expect(result.ok).toBe(true);
-		if (!result.ok) return;
-		const item = result.value.find((i) => i.kind === "pipeline_gate");
-		expect(item).toBeDefined();
-		expect(item?.subject_id).toBe(approval.id);
-		expect(item?.project_id).toBe(project_id);
+	test("a run awaiting approval is a gate item titled by where it is going", async () => {
+		const run = await seed_run((await seed_package()).id);
+
+		const gates = await gates_for(owner_id);
+		expect(gates.map((i) => [i.subject_id, i.title, i.project_id])).toEqual([
+			[run.id, "test-pkg — deploy to production (abcdef0)", project_id],
+		]);
+	});
+
+	test("decided, completed and superseded runs are not gates", async () => {
+		const pkg = await seed_package();
+		for (const status of ["deploying", "completed", "superseded", "cancelled", "failed"] as const)
+			await seed_run(pkg.id, { status });
+
+		expect(await gates_for(owner_id)).toEqual([]);
+	});
+
+	test("an archived package's waiting run is not a gate", async () => {
+		await seed_run((await seed_package({ archived_at: new Date().toISOString() })).id);
+
+		expect(await gates_for(owner_id)).toEqual([]);
+	});
+
+	test("another user's package is not a gate", async () => {
+		const other = await seed_user(db);
+		const other_project = await seed_project(db, other.id);
+		await seed_run((await seed_package({ owner_id: other.id, project_id: other_project.id })).id);
+
+		expect(await gates_for(owner_id)).toEqual([]);
+		expect(await gates_for(other.id)).toHaveLength(1);
+	});
+
+	test("a user who is not a pipeline operator sees no gates, as the proxy would refuse them", async () => {
+		await seed_run((await seed_package()).id);
+
+		const result = await pending_reviews(db, owner_id, new Set(["user_someone_else"]));
+		expect(result.ok && result.value.filter((i) => i.kind === "pipeline_gate")).toEqual([]);
+	});
+
+	test("owning the linked project is enough, as the pipelines proxy decides it", async () => {
+		const other = await seed_user(db);
+		const run = await seed_run((await seed_package({ owner_id: other.id })).id);
+
+		expect((await gates_for(owner_id)).map((i) => i.subject_id)).toEqual([run.id]);
 	});
 
 	test("aggregates a pending scanner diff", async () => {
@@ -129,7 +165,7 @@ describe("pending_reviews — the human's queue aggregate (task A4.6)", () => {
 			.returning();
 		const scan_diff = update_rows[0];
 
-		const result = await pending_reviews(db, owner_id);
+		const result = await pending_reviews(db, owner_id, new Set([owner_id]));
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		const item = result.value.find((i) => i.kind === "scan_diff");
@@ -147,7 +183,7 @@ describe("pending_reviews — the human's queue aggregate (task A4.6)", () => {
 		const tracker_rows = await db.insert(tracker_result).values({ project_id, data: [] }).returning();
 		await db.insert(todo_updates).values({ project_id, new_id: tracker_rows[0].id, data: [], status: "PENDING" });
 
-		const result = await pending_reviews(db, owner_id);
+		const result = await pending_reviews(db, owner_id, new Set([owner_id]));
 		expect(result.ok).toBe(true);
 		if (!result.ok) return;
 		expect(result.value.length).toBeGreaterThanOrEqual(2);
@@ -174,7 +210,7 @@ describe("pending_reviews — the human's queue aggregate (task A4.6)", () => {
 			{ owner_id: other_owner.id, auth_channel: "api" },
 		);
 
-		const result = await pending_reviews(db, owner_id);
+		const result = await pending_reviews(db, owner_id, new Set([owner_id]));
 		expect(result.ok).toBe(true);
 		if (result.ok) expect(result.value).toEqual([]);
 	});

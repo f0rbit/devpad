@@ -47,6 +47,7 @@ type PostFormData = {
 
 type Project = {
 	id: string;
+	project_id: string;
 	name: string;
 	description: string | null;
 	icon_url?: string | null;

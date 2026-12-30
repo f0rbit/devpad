@@ -45,6 +45,8 @@ import type { Database } from "@devpad/schema/database/types";
 import { error_message_with_causes } from "../../utils/error-message.js";
 import { type ServiceError } from "../errors.js";
 import { open_human_task } from "../graph/human-tasks.js";
+import { live_or_no_project } from "../graph/live-project.js";
+import { project_path } from "../project-path.js";
 import { sql, type SQL } from "drizzle-orm";
 
 export const INBOX_STALE_DAYS = 7;
@@ -120,6 +122,7 @@ const unblocked_branch = (user_id: string, now: string, cursor: number | null): 
 	LEFT JOIN project p ON p.id = t.project_id
 	WHERE t.owner_id = ${user_id} AND t.deleted = 0 AND t.progress != 'COMPLETED'
 	  AND (t.start_time IS NULL OR t.start_time <= ${now})
+	  AND ${live_or_no_project("p")}
 	  AND NOT EXISTS (
 	    SELECT 1 FROM task c WHERE c.parent_id = t.id AND c.deleted = 0 AND c.progress != 'COMPLETED'
 	  )
@@ -159,6 +162,7 @@ const mirror_branch = (user_id: string, cursor: number | null): SQL => {
 	LEFT JOIN project p ON p.id = t.project_id
 	JOIN task_issue ti ON ti.task_id = t.id
 	WHERE (${event_bound("ev", cursor)})
+	  AND ${live_or_no_project("p")}
 	  AND (
 	    ((ev.kind = 'task.created' OR ev.kind = 'task.reopened') AND ev.actor = 'github'
 	       AND ti.detached_at IS NULL AND ti.state = 'open' AND t.progress != 'COMPLETED')
@@ -186,6 +190,7 @@ const needs_you_branch = (user_id: string): SQL => sql`
 	FROM task t
 	LEFT JOIN project p ON p.id = t.project_id
 	WHERE ${open_human_task("t", user_id)}
+	  AND ${live_or_no_project("p")}
 	  AND ${not_dismissed(user_id, sql.raw(`'needs_you:' || t.id`))}
 `;
 
@@ -231,6 +236,7 @@ const unreleased_branch = (user_id: string): SQL => sql`
 	JOIN task_issue ti ON ti.task_id = t.id
 	WHERE t.owner_id = ${user_id} AND t.deleted = 0 AND t.progress != 'COMPLETED'
 	  AND ti.detached_at IS NULL AND ti.complete_on = 'released' AND ti.state = 'closed'
+	  AND ${live_or_no_project("p")}
 	  AND ${not_dismissed(user_id, sql.raw(`'unreleased:' || t.id`))}
 `;
 
@@ -254,6 +260,7 @@ const stale_branch = (user_id: string, cutoff: string): SQL => sql`
 	  AND ${sql.raw(STALE_KIND_EXCLUSION)}
 	  AND t.claimed_by IS NULL
 	  AND t.created_at < ${cutoff}
+	  AND ${live_or_no_project("p")}
 	  AND NOT EXISTS (
 	    SELECT 1 FROM task_event ev WHERE ev.subject_id = t.id AND ev.occurred_at >= ${cutoff}
 	  )
@@ -283,8 +290,8 @@ const labels_of = (raw: string | null): string[] => {
 
 const tags_of = (raw: string | null): string[] => (raw === null ? [] : raw.split(UNIT_SEPARATOR));
 
-const task_url_of = (project_id: string | null, task_id: string): string =>
-	project_id === null ? `/todo/${task_id}` : `/project/${project_id}/work?node=${task_id}`;
+const task_url_of = (slug: string | null, task_id: string): string =>
+	slug === null ? `/todo/${task_id}` : project_path(slug, `/work?node=${task_id}`);
 
 const project_ref_of = (row: DeltaRow): { id: string; slug: string; repo: string | null } | null =>
 	row.project_id === null || row.project_slug === null
@@ -294,7 +301,7 @@ const project_ref_of = (row: DeltaRow): { id: string; slug: string; repo: string
 const task_ref_of = (row: DeltaRow): { id: string; title: string; url: string } | null =>
 	row.task_id === null || row.task_title === null
 		? null
-		: { id: row.task_id, title: row.task_title, url: task_url_of(row.project_id, row.task_id) };
+		: { id: row.task_id, title: row.task_title, url: task_url_of(row.project_slug, row.task_id) };
 
 const item_of = (row: DeltaRow): InboxItem | null => {
 	const changed_at = to_iso(row.changed_at);
@@ -457,7 +464,7 @@ export async function digest(db: Database, user_id: string): Promise<Result<Inbo
 			if (row.task_id === null || row.task_title === null) continue;
 			const entry: InboxDigestEntry = {
 				key: row.item_key,
-				task: { id: row.task_id, title: row.task_title, url: task_url_of(row.project_id, row.task_id) },
+				task: { id: row.task_id, title: row.task_title, url: task_url_of(row.project_slug, row.task_id) },
 				project: project_ref_of(row),
 				changed_at: to_iso(row.changed_at),
 			};

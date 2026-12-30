@@ -19,6 +19,7 @@ import { E2E_DENSITY_PROJECT_ID, seed_density_fixtures } from "./density";
 import { E2E_INBOX_MIRROR_PROJECT_ID, seed_github_issue_fixtures } from "./github-issues";
 import { E2E_OUTLINE_PROJECT_ID, seed_outline_fixtures } from "./outline";
 import { E2E_PROJECT_ID, seed_pipeline_fixtures } from "./pipelines";
+import { E2E_SCAN_PROJECT_ID, seed_scan_review_fixtures } from "./scan-review";
 import { seed_waiting_on_you_fixtures } from "./waiting-on-you";
 
 export type SeedStep = { name: string; project_id: string | null; seed: (db: Database) => Promise<void> };
@@ -28,6 +29,7 @@ export const E2E_SEED_STEPS: readonly SeedStep[] = [
 	{ name: "pipelines", project_id: E2E_PROJECT_ID, seed: seed_pipeline_fixtures },
 	{ name: "outline", project_id: E2E_OUTLINE_PROJECT_ID, seed: seed_outline_fixtures },
 	{ name: "waiting-on-you", project_id: null, seed: seed_waiting_on_you_fixtures },
+	{ name: "scan review", project_id: E2E_SCAN_PROJECT_ID, seed: seed_scan_review_fixtures },
 	{ name: "graph-lens density", project_id: E2E_DENSITY_PROJECT_ID, seed: seed_density_fixtures },
 	{ name: "canvas-home synthetic", project_id: E2E_CANVAS_PROJECT_ID, seed: seed_canvas_fixtures },
 	{ name: "canvas-home P3", project_id: E2E_CANVAS_P3_PROJECT_ID, seed: seed_canvas_p3_fixtures },

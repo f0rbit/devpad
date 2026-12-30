@@ -1,11 +1,12 @@
 import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { TaskWithDetails as Task, UpdateAction, UpdateData } from "@devpad/schema";
+import { Banner, Button } from "@f0rbit/ui";
 import ChevronDown from "lucide-solid/icons/chevron-down";
 import ChevronUp from "lucide-solid/icons/chevron-up";
 import Save from "lucide-solid/icons/save";
 import Trash from "lucide-solid/icons/trash";
-import { createSignal, For } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { buildCodeContext, formatCodeLocation } from "@/utils/code-utils";
 import { log } from "@/lib/pulse";
 import { run_task } from "@/lib/run-task";
@@ -34,8 +35,7 @@ export function UpdateDiffList(props: Props) {
 }
 
 function UpdateDiffListContent({ items, tasks, project_id, update_id }: Props) {
-	const deep_copied_items = structuredClone(items);
-	const mapped_items = deep_copied_items.map((item) => {
+	const mapped_items = items.map((item) => {
 		const task = tasks[item.id];
 		return { ...item, task };
 	});
@@ -65,55 +65,38 @@ function UpdateDiffListContent({ items, tasks, project_id, update_id }: Props) {
 		});
 	};
 
-	const saveActions = async () => {
-		const actions = actionsState();
-		// Make the API request here
-		const grouped = Object.entries(actions).reduce<Partial<Record<UpdateAction, string[]>>>((acc, [id, action]) => {
-			const existing = acc[action];
-			if (existing) {
-				existing.push(id);
-			} else {
-				acc[action] = [id];
-			}
-			return acc;
-		}, {});
+	const [busy, setBusy] = createSignal(false);
+	const [error, setError] = createSignal<string | null>(null);
 
-		try {
-			const apiClient = getBrowserClient();
-			const result = await apiClient.projects.scan.update(project_id, {
-				id: update_id,
-				actions: grouped,
-				titles: titles(),
-				approved: true,
-			});
-			if (!result.ok) {
-				log.error("Failed to save actions", undefined, { error: result.error });
-				return;
-			}
-			location.reload();
-		} catch (error) {
-			log.error("Failed to save actions", error);
+	const submit = async (
+		change: { actions: Partial<Record<UpdateAction, string[]>>; titles: Record<string, string> },
+		failure: string,
+	) => {
+		setBusy(true);
+		setError(null);
+		const result = await getBrowserClient().projects.scan.update(project_id, {
+			id: update_id,
+			...change,
+			approved: true,
+		});
+		if (!result.ok) {
+			log.error(failure, undefined, { error: result.error });
+			setError(`${failure}: ${result.error.message}`);
+			setBusy(false);
+			return;
 		}
+		location.reload();
 	};
 
-	const ignoreUpdate = async () => {
-		try {
-			const apiClient = getBrowserClient();
-			const result = await apiClient.projects.scan.update(project_id, {
-				id: update_id,
-				actions: {},
-				titles: {},
-				approved: true,
-			});
-			if (!result.ok) {
-				log.error("Failed to save actions", undefined, { error: result.error });
-				return;
-			}
-			location.reload();
-		} catch (error) {
-			log.error("Failed to save actions", error);
-		}
+	const saveActions = () => {
+		const grouped = Object.entries(actionsState()).reduce<Partial<Record<UpdateAction, string[]>>>(
+			(acc, [id, action]) => ({ ...acc, [action]: [...(acc[action] ?? []), id] }),
+			{},
+		);
+		return submit({ actions: grouped, titles: titles() }, "Couldn't save the actions");
 	};
+
+	const ignoreUpdate = () => submit({ actions: {}, titles: {} }, "Couldn't ignore the update");
 
 	return (
 		<div class="stack stack-lg diff-list">
@@ -147,25 +130,34 @@ function UpdateDiffListContent({ items, tasks, project_id, update_id }: Props) {
 					/>
 				))}
 			<hr />
+			<Show when={error()}>
+				<Banner tone="error" size="compact">
+					{error()}
+				</Banner>
+			</Show>
 			<div class="row diff-actions">
-				<a
-					role="button"
+				<Button
+					variant="secondary"
+					size="sm"
+					data-testid="scan-save"
+					disabled={busy()}
 					onClick={() => {
 						run_task(saveActions(), { component: "update-diff", action: "save" });
 					}}
-					class="row row-sm"
 				>
 					<Save size={16} /> save actions
-				</a>
-				<a
-					role="button"
+				</Button>
+				<Button
+					variant="ghost"
+					size="sm"
+					data-testid="scan-ignore"
+					disabled={busy()}
 					onClick={() => {
 						run_task(ignoreUpdate(), { component: "update-diff", action: "ignore" });
 					}}
-					class="row row-sm"
 				>
 					<Trash size={16} /> ignore updates
-				</a>
+				</Button>
 			</div>
 		</div>
 	);

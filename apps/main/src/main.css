@@ -264,6 +264,17 @@ details.boxed {
 		display: none;
 	}
 
+	.diff-action-radio + label {
+		cursor: pointer;
+		color: var(--fg-subtle);
+	}
+
+	.diff-action-radio:checked + label {
+		color: var(--fg);
+		font-weight: 600;
+		text-decoration: underline;
+	}
+
 	.diff-context-toggle {
 		width: max-content;
 	}
