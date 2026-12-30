@@ -146,4 +146,43 @@ describe("Signoff — human-approval checkpoint (task A4.3)", () => {
 		expect(body.content_hash).not.toBeNull();
 		expect(body.decided_by).toBe(TEST_USER_ID);
 	});
+
+	test("a pending sign-off refuses every completion with 409 until it is decided", async () => {
+		const requested = await t.client.signoffs.request({
+			project_id: project.id,
+			subject_kind: "stage",
+			subject_id: "build",
+			checkpoint: "plan",
+			blocks: [],
+		});
+		if (!requested.ok) throw new Error("request failed");
+		const task_id = requested.value.signoff.task_id;
+		const send = async (method: string, path: string, body: unknown) => {
+			const res = await fetch(`${TEST_BASE_URL}${path}`, {
+				method,
+				headers: { "content-type": "application/json", cookie: user_cookie },
+				body: JSON.stringify(body),
+			});
+			return { status: res.status, body: (await res.json()) as unknown };
+		};
+
+		const refusals = [
+			await send("POST", `/tasks/${task_id}/done`, { base_rev: 0 }),
+			await send("PATCH", "/tasks", { id: task_id, owner_id: TEST_USER_ID, progress: "COMPLETED" }),
+		];
+		for (const refusal of refusals) {
+			expect(refusal.status).toBe(409);
+			expect(refusal.body).toMatchObject({ code: "signoff_required", task_id });
+		}
+		// `apply` always runs on the api channel, which may never complete an approval task.
+		const batched = await send("POST", "/tasks/apply", {
+			idempotency_key: task_id,
+			ops: [{ op: "complete", id: task_id, base_rev: 0 }],
+		});
+		expect(batched.status).toBe(403);
+
+		expect((await decide_as_user(user_cookie, requested.value.signoff.id, { decision: "approved" })).status).toBe(200);
+		const after = await t.client.tasks.find(task_id);
+		expect(after.ok ? after.value?.task.progress : null).toBe("COMPLETED");
+	});
 });

@@ -13,6 +13,7 @@ import { legacy_goal_id } from "./graph/legacy-goal.js";
 import { type EmitEventInput, write_with_event } from "./graph/outbox.js";
 import { GITHUB_OWNED_TASK_FIELDS, HUMAN_ONLY_KINDS, summary_violation } from "@devpad/schema";
 import { check_human_kind_change, is_human_only_kind } from "./graph/human-kind.js";
+import { check_pending_signoff } from "./graph/signoff-guard.js";
 import { check_owned_fields } from "./graph/ownership.js";
 import { refresh_rollup_chain } from "./graph/rollup.js";
 import { issues_for } from "./graph/task-issues.js";
@@ -472,6 +473,11 @@ export async function upsertTask(
 				previous.id,
 				`Task ${previous.id} is a ${previous.kind} task — only a human (auth_channel=user) may complete it`,
 			);
+		}
+
+		if (fresh_complete) {
+			const signoff_check = await check_pending_signoff(db, previous.id);
+			if (!signoff_check.ok) return signoff_check;
 		}
 	}
 

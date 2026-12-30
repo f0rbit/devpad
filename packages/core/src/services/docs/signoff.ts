@@ -264,9 +264,13 @@ export async function decide_checkpoint(
 	if (input.decision === "approved" && record.task_id) {
 		const task_row = await get_task_row(db, record.task_id);
 		if (!task_row) return errors.notFound("task", record.task_id);
-		const engine = new SqlCompletionEngine(db);
-		const complete_result = await engine.complete(record.task_id, "user", task_row.rev);
-		if (!complete_result.ok) return complete_result;
+		// Completed with the signoff still pending means an earlier decide stopped
+		// before recording its decision (D1 has no transaction): just record it.
+		if (task_row.progress !== "COMPLETED") {
+			const engine = new SqlCompletionEngine(db);
+			const complete_result = await engine.complete(record.task_id, "user", task_row.rev, record.id);
+			if (!complete_result.ok) return complete_result;
+		}
 	}
 
 	const updated_rows = await db
@@ -280,8 +284,18 @@ export async function decide_checkpoint(
 			modified_by: "user",
 			updated_at: new Date().toISOString(),
 		})
-		.where(eq(signoff.id, signoff_id))
+		.where(
+			and(
+				eq(signoff.id, signoff_id),
+				sql`${signoff.decision} IS NULL`,
+				// An approval that got there first has already completed the task.
+				input.decision === "approved"
+					? undefined
+					: sql`NOT EXISTS (SELECT 1 FROM task t WHERE t.id = ${record.task_id} AND t.progress = 'COMPLETED')`,
+			),
+		)
 		.returning();
+	if (updated_rows.length === 0) return errors.conflict("signoff", `Signoff ${signoff_id} was already decided`);
 	const updated = updated_rows[0];
 
 	const project_id = record.task_id ? ((await get_task_row(db, record.task_id))?.project_id ?? null) : null;

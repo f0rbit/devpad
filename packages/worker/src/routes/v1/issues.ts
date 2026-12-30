@@ -105,6 +105,8 @@ const file_upstream_error_response = (c: HonoContext, error: FileUpstreamError):
 		// transferred away); 6.4's route-level map owns the final shape.
 		case "repo_removed":
 			return c.json({ error: "repo_removed" }, 409);
+		case "signoff_required":
+			return c.json({ error: error.message, code: error.kind, task_id: error.task_id }, 409);
 		case "api_error":
 		case "auth_expired":
 		case "network_error":

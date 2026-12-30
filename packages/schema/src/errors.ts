@@ -61,6 +61,8 @@ export type RepoRemovedError = BaseError & { kind: "repo_removed" };
 // arrived on an API key. Route maps to HTTP 403, reusing the claim flow's
 // `session_required` wire code.
 export type SessionRequiredError = BaseError & { kind: "session_required" };
+/** The task is completed by deciding its pending signoff, never directly. Route maps to HTTP 409. */
+export type SignoffRequiredError = BaseError & { kind: "signoff_required"; task_id: string };
 
 export type ServiceError =
 	| NotFoundError
@@ -86,7 +88,8 @@ export type ServiceError =
 	| RepoNotInstalledError
 	| TenantMismatchError
 	| RepoRemovedError
-	| SessionRequiredError;
+	| SessionRequiredError
+	| SignoffRequiredError;
 
 export type ProviderError = RateLimitedError | AuthExpiredError | NetworkError | ApiError | ParseError;
 export type CronError = StoreError | NetworkError | AuthExpiredError | EncryptionError;
@@ -159,6 +162,7 @@ export const isRepoNotInstalledError = (e: unknown): e is RepoNotInstalledError 
 export const isTenantMismatchError = (e: unknown): e is TenantMismatchError => hasKind(e, "tenant_mismatch");
 export const isRepoRemovedError = (e: unknown): e is RepoRemovedError => hasKind(e, "repo_removed");
 export const isSessionRequiredError = (e: unknown): e is SessionRequiredError => hasKind(e, "session_required");
+export const isSignoffRequiredError = (e: unknown): e is SignoffRequiredError => hasKind(e, "signoff_required");
 export const isServiceError = (e: unknown): e is ServiceError =>
 	isNotFoundError(e) ||
 	isForbiddenError(e) ||
@@ -183,7 +187,8 @@ export const isServiceError = (e: unknown): e is ServiceError =>
 	isRepoNotInstalledError(e) ||
 	isTenantMismatchError(e) ||
 	isRepoRemovedError(e) ||
-	isSessionRequiredError(e);
+	isSessionRequiredError(e) ||
+	isSignoffRequiredError(e);
 export const isRetryableError = (e: unknown): boolean => isRateLimitedError(e) || isNetworkError(e);
 
 export const notFound = (resource: string, id?: string, ctx?: Record<string, unknown>): Result<never, NotFoundError> =>
@@ -324,7 +329,18 @@ export const sessionRequired = (message?: string, ctx?: Record<string, unknown>)
 		ctx,
 	);
 
+export const signoffRequired = (task_id: string, ctx?: Record<string, unknown>): Result<never, SignoffRequiredError> =>
+	logAndReturn(
+		{
+			kind: "signoff_required",
+			task_id,
+			message: `Task ${task_id} has a pending sign-off: approve or request changes to decide it`,
+		},
+		ctx,
+	);
+
 export const errors = {
+	signoffRequired,
 	notFound,
 	forbidden,
 	validation,
