@@ -362,7 +362,7 @@ export const apply_log = sqliteTable("apply_log", {
 // (task A2.1). Every A1 structural/field mutation pairs its state change
 // with exactly one row here, written atomically via `run_atomic` — see
 // `packages/core/src/services/graph/outbox.ts` for the emission helper and
-// AGENTS.md for the D1-atomicity caveat this inherits from `run_atomic`.
+// the task-graph skill for the D1-atomicity caveat this inherits from `run_atomic`.
 export const TASK_EVENT_KINDS = [
 	"task.created",
 	"task.updated",

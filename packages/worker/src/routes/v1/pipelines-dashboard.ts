@@ -3,7 +3,7 @@
  *
  * Worker proxy route for the pipeline observability dashboard
  * (Phase 2.D.2). Reads from the unified D1 binding (the orchestrator and
- * the main worker share `devpad-unified-db` per AGENTS.md) — no need to
+ * the main worker share `devpad-unified-db` per the pipelines skill) — no need to
  * hop through the orchestrator HTTP API.
  *
  * Surface: `GET /v1/pipelines/dashboard?project_id=...&window_ms=...`

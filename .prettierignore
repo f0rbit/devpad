@@ -12,7 +12,7 @@ database/
 .plans/
 # Golden fixtures are scaffolder OUTPUT snapshots asserted byte-for-byte -- each
 # ships its own oxfmt wiring. Reformatting them from the root would corrupt the
-# fixture comparison. See AGENTS.md lint/format section.
+# fixture comparison. See the lint-setup skill.
 packages/cli/tests/golden/
 # Handlebars template stubs (*.hbs) for `devpad pipelines init` -- reformatting
 # would alter scaffold output fidelity. oxfmt only matches real extensions so

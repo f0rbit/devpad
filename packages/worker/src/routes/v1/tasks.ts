@@ -257,7 +257,7 @@ app.get("/:id/tree", requireAuth, async (c) => {
 	// `graph.get_task_row`, NOT `tasks.getTask`: the latter excludes
 	// kind IN ('milestone','goal') (task A5's fold), which would 404 the
 	// milestone lens's own `tree()` calls. Graph primitives fold milestone/
-	// goal in on purpose (see AGENTS.md's fold notes).
+	// goal in on purpose (see the task-graph skill's fold notes).
 	const root = await graph.get_task_row(db, id);
 	if (!root || root.deleted) return c.json(null, 404);
 	if (root.owner_id !== auth_user.id) return c.json(null, 401);

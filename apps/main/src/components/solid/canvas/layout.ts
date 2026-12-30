@@ -186,7 +186,7 @@ function fit_scale_for(bounds: ContentBounds, viewport: ViewportSize): number {
  *
  * `viewport`, when given, picks `rankdir` by comparing each candidate's
  * `fit_scale_for` against it (ties -> `LR`) — a deliberate deviation from the
- * UX mock's fixed `LR` (see AGENTS.md's Canvas section). Omitted (or a
+ * UX mock's fixed `LR` (see the project-home skill). Omitted (or a
  * degenerate 0x0), or above `ORIENTATION_COMPARE_TASK_CAP` tasks, always
  * yields `LR` (the pre-orientation default) without paying for a second
  * dagre pass. dagre owns positions AND edge routing for whichever direction

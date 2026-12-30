@@ -156,6 +156,7 @@ run_e2e() {
 step "Checking the lockfile is current" bun install --frozen-lockfile
 step "Checking gate prerequisites" check_prerequisites
 # Seconds each, so a formatting slip fails before the slow suites.
+step "Checking AGENTS.md size" bun scripts/check-agents-size.ts
 step "Checking formatting, shell scripts and workflows" check_formatting
 step "Checking lint manifest drift" bunx f0rbit-lint check
 step "Running repo-wide typecheck" bun run typecheck

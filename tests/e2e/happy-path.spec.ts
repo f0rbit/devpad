@@ -19,7 +19,7 @@ const inject_test_user = async (context: BrowserContext) => {
 	await context.addCookies([{ name: "auth_session", value: E2E_SESSION_ID, domain: "localhost", path: "/" }]);
 };
 
-/** The first click on a `client:load` island can land before hydration (AGENTS.md): click, check, click once more. */
+/** The first click on a `client:load` island can land before hydration (testing-harness skill): click, check, click once more. */
 const click_until = async (target: ReturnType<Page["locator"]>, check: () => Promise<void>) => {
 	await target.click();
 	const settled = await check().then(

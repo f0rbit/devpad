@@ -108,7 +108,7 @@ ENVIRONMENT = "preview"
 API_URL = "https://staging.devpad.tools"
 FRONTEND_URL = "https://staging.devpad.tools"
 # Staging reads production pulse (read-only): pulse is a platform singleton
-# (see AGENTS.md "Platform services are deployed ONCE"), so preview points at
+# (see the cloudflare-deploy skill, "deployed ONCE"), so preview points at
 # the same PULSE_API_BASE + DEVPAD_PROJECT_ID as production and PULSE_INTERNAL_KEY
 # is set on preview to authenticate the read-only proxy. Preview does NOT get
 # PULSE_DEVPAD_INGEST_KEY, so it can never write events into production pulse —

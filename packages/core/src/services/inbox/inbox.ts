@@ -4,7 +4,7 @@
  * devpad-inbox (AD-11, task 3.1) — the per-user inbox: what changed for ME.
  * Everything is computed from CURRENT state, filtered to subjects whose
  * `task_event` id is above the caller's cursor, restricted to the user's
- * own tasks via an owned-set SUBQUERY (never a literal id list — AGENTS.md
+ * own tasks via an owned-set SUBQUERY (never a literal id list — database skill
  * D1 rule). Dismissals live server-side in `inbox_dismissal`, keyed by the
  * stable `<kind>:<subject id>` item key.
  *
@@ -271,7 +271,7 @@ const stale_branch = (user_id: string, cutoff: string): SQL => sql`
 
 // SQLite's `CURRENT_TIMESTAMP` writes `YYYY-MM-DD HH:MM:SS` (UTC) while the
 // service layer stamps ISO — normalise before consumers see `changed_at`
-// (AGENTS.md timestamp-format gotcha: `' '` sorts below `'T'`).
+// (task-graph skill, timestamp-format gotcha: `' '` sorts below `'T'`).
 const to_iso = (raw: string): string =>
 	/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw) ? `${raw.replace(" ", "T")}Z` : raw;
 

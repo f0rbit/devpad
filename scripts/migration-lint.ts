@@ -1,7 +1,7 @@
 /**
  * Deterministic linter for the D1 migration set under
  * `packages/schema/src/database/drizzle`, enforcing the invariants
- * documented in AGENTS.md ("Drizzle-kit + manual migrations"):
+ * documented in the `database` skill ("Drizzle-kit + manual migrations"):
  *
  * - journal/file pairing (tag <-> filename, idx <-> numeric prefix, contiguous idx)
  * - journal `when` strictly increasing by idx (drizzle skips non-newer entries)
@@ -326,7 +326,7 @@ export const check_pragma_foreign_keys = (files: SqlFile[]): Violation[] =>
 					rule: "pragma_foreign_keys",
 					severity: "error",
 					file: file.name,
-					message: `line ${String(st.line)}: PRAGMA foreign_keys=OFF is silently ignored by D1 — use the park-children rebuild pattern documented in AGENTS.md instead`,
+					message: `line ${String(st.line)}: PRAGMA foreign_keys=OFF is silently ignored by D1 — use the park-children rebuild pattern documented in the database skill instead`,
 				}),
 			),
 	);
@@ -388,7 +388,7 @@ export const check_rebuild_parking = (files: SqlFile[]): Violation[] => {
 					rule: "rebuild_fk_parking",
 					severity: "warn",
 					file: file.name,
-					message: `rebuilds \`${rebuild.table}\` (DROP TABLE + rename) while \`${child}\` still carries a FOREIGN KEY referencing it and is neither dropped nor parked (CREATE TABLE \`__tmp_${child}\` AS SELECT * FROM \`${child}\` first) — see the park-children pattern in AGENTS.md. Best-effort heuristic: a child created by a later migration did not reference the table at rebuild time and may be a false positive.`,
+					message: `rebuilds \`${rebuild.table}\` (DROP TABLE + rename) while \`${child}\` still carries a FOREIGN KEY referencing it and is neither dropped nor parked (CREATE TABLE \`__tmp_${child}\` AS SELECT * FROM \`${child}\` first) — see the park-children pattern in the database skill. Best-effort heuristic: a child created by a later migration did not reference the table at rebuild time and may be a false positive.`,
 				});
 			}
 		}
