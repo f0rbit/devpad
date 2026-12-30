@@ -1,0 +1,1 @@
+ALTER TABLE `pipeline_package` ADD `archived_at` text;

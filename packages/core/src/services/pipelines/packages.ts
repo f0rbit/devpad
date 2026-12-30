@@ -8,8 +8,11 @@
  *
  * Surface:
  *
- * - `list_packages` — list all packages, optionally filtered by
- *   `project_id`.
+ * - `list_packages` — list packages, optionally filtered by
+ *   `project_id`. Archived packages only with `include_archived`.
+ * - `set_package_archived` — archive (refused while runs are in flight)
+ *   or unarchive. `get_package` still returns archived packages so their
+ *   run history stays readable; `require_unarchived` makes them inert.
  * - `get_package` — read one package by id, returns `not_found` when
  *   missing.
  * - `create_package` — insert a new row. Guards against duplicate id and
@@ -22,15 +25,88 @@
  */
 
 import type { ExternalTarget, InsertPipelinePackage, PipelinePackage } from "@devpad/schema";
-import { pipeline_package, pipeline_run, project } from "@devpad/schema/database/schema";
+import { pipeline_package, pipeline_run, project, RUN_STATUSES } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { err, ok, type Result } from "@f0rbit/corpus";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, notExists } from "drizzle-orm";
+import { error_message_with_causes } from "../../utils/error-message.js";
 import type { ServiceError } from "../errors.js";
 import { parse_package_row } from "./row-parse.js";
+import { RUN_IN_FLIGHT } from "./run-status.js";
 
 export type ListPackagesFilter = {
 	project_id?: string;
+	include_archived?: boolean;
+};
+
+const IN_FLIGHT_STATUSES = RUN_STATUSES.filter((status) => RUN_IN_FLIGHT[status]);
+
+const in_flight_runs_of = (db: Database, package_id: string) =>
+	db
+		.select({ id: pipeline_run.id })
+		.from(pipeline_run)
+		// inarray-small: the fixed run-status enum.
+		.where(and(eq(pipeline_run.package_id, package_id), inArray(pipeline_run.status, IN_FLIGHT_STATUSES)));
+
+/**
+ * Refuses an archived package with a `package_archived` conflict. A
+ * missing row passes: existence is the caller's concern.
+ */
+export const require_unarchived = async (db: Database, package_id: string): Promise<Result<void, ServiceError>> => {
+	try {
+		const rows = await db
+			.select({ archived_at: pipeline_package.archived_at })
+			.from(pipeline_package)
+			.where(eq(pipeline_package.id, package_id));
+		if ((rows.at(0)?.archived_at ?? null) === null) return ok(undefined);
+		return err({
+			kind: "conflict",
+			resource: "pipeline_package",
+			id: package_id,
+			reason: "package_archived",
+			message: `pipeline_package "${package_id}" is archived; unarchive it first`,
+		});
+	} catch (e) {
+		return err({ kind: "db_error", message: error_message_with_causes(e) });
+	}
+};
+
+/**
+ * Archive or unarchive. Idempotent (a second archive keeps the original
+ * timestamp). Archiving is ONE guarded UPDATE, so a run cannot slip in
+ * between the in-flight check and the write.
+ */
+export const set_package_archived = async (
+	db: Database,
+	package_id: string,
+	archived: boolean,
+	now: string,
+): Promise<Result<PipelinePackage, ServiceError>> => {
+	try {
+		const this_package = eq(pipeline_package.id, package_id);
+		await db
+			.update(pipeline_package)
+			.set({ archived_at: archived ? now : null, updated_at: now, modified_by: "api" })
+			.where(
+				archived
+					? and(this_package, isNull(pipeline_package.archived_at), notExists(in_flight_runs_of(db, package_id)))
+					: this_package,
+			);
+		const current = await get_package(db, package_id);
+		if (!current.ok || !archived || current.value.archived_at !== null) return current;
+
+		const running = await in_flight_runs_of(db, package_id);
+		return err({
+			kind: "conflict",
+			resource: "pipeline_package",
+			id: package_id,
+			reason: "active_runs",
+			count: running.length,
+			message: `pipeline_package "${package_id}" has ${String(running.length)} run(s) in flight; finish or cancel them first`,
+		});
+	} catch (e) {
+		return err({ kind: "db_error", message: error_message_with_causes(e) });
+	}
 };
 
 /**
@@ -44,6 +120,7 @@ export const list_packages = async (
 	try {
 		const conditions = [];
 		if (filter.project_id !== undefined) conditions.push(eq(pipeline_package.project_id, filter.project_id));
+		if (filter.include_archived !== true) conditions.push(isNull(pipeline_package.archived_at));
 
 		const base = db.select().from(pipeline_package);
 		const where =

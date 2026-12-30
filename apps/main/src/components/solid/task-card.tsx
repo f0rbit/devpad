@@ -1,6 +1,6 @@
 import { AiProvenance, due_state_of, StatusBadge } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
-import type { Project, Task, TaskWithDetails, UpsertTag } from "@devpad/schema";
+import { clip_summary, type Project, type Task, type TaskWithDetails, type UpsertTag } from "@devpad/schema";
 import { Tooltip } from "@f0rbit/ui";
 import Circle from "lucide-solid/icons/circle";
 import CircleCheck from "lucide-solid/icons/circle-check";
@@ -20,6 +20,7 @@ import {
 	getProgressIconType,
 	isProgressClickable,
 	is_completion_locked,
+	priority_flag_of,
 } from "@/utils/task-status";
 
 type Props = {
@@ -109,7 +110,11 @@ export const TaskCard = (props: Props) => {
 					</a>
 				</span>
 			</div>
-			{task.summary && <p class="task-summary">{task.summary}</p>}
+			{task.summary && (
+				<p class="task-summary" title={task.summary}>
+					{clip_summary(task.summary)}
+				</p>
+			)}
 			<div class="stack stack-sm task-card-meta">
 				{tag_list.length > 0 && (
 					<span class="row row-sm">
@@ -124,6 +129,7 @@ export const TaskCard = (props: Props) => {
 							<Link size={14} />
 						</span>
 					)}
+					<PriorityFlag task={task} />
 					<DueDate date={task.end_time} />
 					{task.goal_id && <GoalInfo goal_id={task.goal_id} />}
 					{project_name && props.draw_project && (
@@ -139,6 +145,12 @@ export const TaskCard = (props: Props) => {
 		</div>
 	);
 };
+
+const PriorityFlag = (props: { task: TaskWithDetails["task"] }) => (
+	<Show when={priority_flag_of(props.task)}>
+		{(priority) => <StatusBadge kind="priority" value={priority()} size="sm" icon data-testid="task-priority" />}
+	</Show>
+);
 
 /** Due chip from the shared due map: error when overdue, warning when due soon, neutral later; nothing without a date. */
 const DueDate = (props: { date: string | null }) => {

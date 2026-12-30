@@ -18,7 +18,11 @@ import {
 	type PipelinesSupersedeStaleWire,
 	pipelines_supersede_stale_wire,
 	pipelines_wire_envelope,
+	pipeline_package_wire,
+	pipeline_package_list_wire,
+	type PipelinePackageWire,
 } from "@devpad/schema/pipelines";
+import { approval_error_message } from "../pipelines-approval";
 import {
 	derive_template_vars,
 	render_template as render_pkg_template,
@@ -159,15 +163,7 @@ const action_approve =
 			decision: "approved",
 			reason: options.reason,
 		});
-		if (!result.ok) {
-			if (result.error.message === "human_approval_required") {
-				return fail_with(
-					spinner,
-					"approvals must be made from the devpad web UI while signed in — the CLI/API-key channel cannot approve",
-				);
-			}
-			return fail_with(spinner, result.error.message);
-		}
+		if (!result.ok) return fail_with(spinner, approval_error_message(result.error));
 		spinner.succeed(`approved ${run_id} @ ${stage}`);
 	};
 
@@ -211,15 +207,7 @@ const action_grants_approve =
 		const spinner = make_spinner(`Approving grant ${grant_id}...`).start();
 		const client = client_factory();
 		const result = await client.pipelines.grants.approve(grant_id);
-		if (!result.ok) {
-			if (result.error.message === "human_approval_required") {
-				return fail_with(
-					spinner,
-					"approvals must be made from the devpad web UI while signed in — the CLI/API-key channel cannot approve",
-				);
-			}
-			return fail_with(spinner, result.error.message);
-		}
+		if (!result.ok) return fail_with(spinner, approval_error_message(result.error));
 		spinner.succeed(`approved grant ${grant_id}`);
 	};
 
@@ -229,15 +217,7 @@ const action_grants_deny =
 		const spinner = make_spinner(`Denying grant ${grant_id}...`).start();
 		const client = client_factory();
 		const result = await client.pipelines.grants.deny(grant_id, options.reason);
-		if (!result.ok) {
-			if (result.error.message === "human_approval_required") {
-				return fail_with(
-					spinner,
-					"approvals must be made from the devpad web UI while signed in — the CLI/API-key channel cannot approve",
-				);
-			}
-			return fail_with(spinner, result.error.message);
-		}
+		if (!result.ok) return fail_with(spinner, approval_error_message(result.error));
 		spinner.succeed(`denied grant ${grant_id}`);
 	};
 
@@ -1324,28 +1304,84 @@ export const action_runs_supersede_stale = async (options: RunsSupersedeStaleOpt
 // user supplies the human-readable slug instead of memorising the
 // internal id.
 
-export type PackagesListOptions = {
-	project?: string;
+type PackagesDirectOptions = {
+	orchestratorUrl?: string;
+	token?: string;
 };
+
+export type PackagesListOptions = PackagesDirectOptions & {
+	project?: string;
+	all?: boolean;
+};
+
+const PACKAGE_ENVELOPE = pipelines_wire_envelope(pipeline_package_wire);
+const PACKAGE_LIST_ENVELOPE = pipelines_wire_envelope(pipeline_package_list_wire);
+
+const print_packages = (packages: PipelinePackageWire[]): void => {
+	for (const p of packages) {
+		const project_label = p.project_id ?? chalk.dim("(unlinked)");
+		const repo_label = p.repo_url ?? chalk.dim("(no repo)");
+		const archived = p.archived_at === null ? "" : chalk.yellow("  (archived)");
+		console.log(`  ${chalk.bold(p.id)}  ${chalk.cyan(p.name)}  ${project_label}  ${repo_label}${archived}`);
+	}
+};
+
+/**
+ * Archive / unarchive. With orchestrator env (or flags) it goes direct,
+ * as `runs supersede-stale` does: packages to archive often have no project.
+ */
+export const action_packages_set_archived =
+	(client_factory: ClientFactory, action: "archive" | "unarchive") =>
+	async (id: string, options: PackagesDirectOptions): Promise<void> => {
+		const spinner = make_spinner(`${action} ${id}...`).start();
+		const http = resolve_tidy_http(options, tidy_env());
+		if (http.ok) {
+			const posted = await fetch_envelope<PipelinePackageWire>(
+				http.value,
+				"POST",
+				`/packages/${encodeURIComponent(id)}/${action}`,
+				PACKAGE_ENVELOPE,
+				"{}",
+			);
+			if (!posted.ok) return fail_with(spinner, `${action} failed: ${posted.error}`);
+			spinner.succeed(`${action}d ${id}`);
+			return;
+		}
+		const result = await client_factory().pipelines.packages[action](id);
+		if (!result.ok) return fail_with(spinner, result.error.message);
+		spinner.succeed(`${action}d ${id}`);
+	};
 
 export const action_packages_list =
 	(client_factory: ClientFactory) =>
 	async (options: PackagesListOptions): Promise<void> => {
 		const spinner = make_spinner("Listing pipeline packages...").start();
+		// A project slug needs the devpad API to resolve, so only unfiltered lists go direct.
+		const http = resolve_tidy_http(options, tidy_env());
+		if (http.ok && options.project === undefined) {
+			const fetched = await fetch_envelope<PipelinePackageWire[]>(
+				http.value,
+				"GET",
+				`/packages${options.all ? "?include_archived=true" : ""}`,
+				PACKAGE_LIST_ENVELOPE,
+			);
+			if (!fetched.ok) return fail_with(spinner, `list failed: ${fetched.error}`);
+			spinner.succeed(`${String(fetched.value.length)} package(s)`);
+			print_packages(fetched.value);
+			return;
+		}
 		const client = client_factory();
 		const filter =
 			options.project !== undefined ? { project_id: await resolve_project_id(client, options.project) } : undefined;
 		if (filter !== undefined && filter.project_id === null)
 			return fail_with(spinner, `project "${String(options.project)}" not found`);
 
-		const result = await client.pipelines.packages.list(filter as { project_id?: string } | undefined);
+		const project_id = filter?.project_id ?? undefined;
+		const query = { ...(project_id && { project_id }), ...(options.all && { include_archived: true }) };
+		const result = await client.pipelines.packages.list(Object.keys(query).length === 0 ? undefined : query);
 		if (!result.ok) return fail_with(spinner, result.error.message);
 		spinner.succeed(`${String(result.value.length)} package(s)`);
-		for (const p of result.value) {
-			const project_label = p.project_id ?? chalk.dim("(unlinked)");
-			const repo_label = p.repo_url ?? chalk.dim("(no repo)");
-			console.log(`  ${chalk.bold(p.id)}  ${chalk.cyan(p.name)}  ${project_label}  ${repo_label}`);
-		}
+		print_packages(result.value);
 	};
 
 export const action_packages_get =
@@ -2165,7 +2201,23 @@ export const register_pipelines_commands = (
 		.command("list")
 		.description("List pipeline packages")
 		.option("--project <id-or-slug>", "Filter by linked devpad project (accepts project_id or internal id)")
+		.option("--all", "Include archived packages")
+		.option("--orchestrator-url <url>", "Orchestrator base URL (default $DEVPAD_PIPELINES_URL)")
+		.option("--token <token>", "Orchestrator admin token (default $DEVPAD_PIPELINES_TOKEN)")
 		.action(action_packages_list(client_factory));
+
+	for (const action of ["archive", "unarchive"] as const) {
+		packages
+			.command(`${action} <id>`)
+			.description(
+				action === "archive"
+					? "Hide a package and make it inert, keeping its history. Refused while runs are in flight."
+					: "Restore an archived package.",
+			)
+			.option("--orchestrator-url <url>", "Orchestrator base URL (default $DEVPAD_PIPELINES_URL)")
+			.option("--token <token>", "Orchestrator admin token (default $DEVPAD_PIPELINES_TOKEN)")
+			.action(action_packages_set_archived(client_factory, action));
+	}
 
 	packages.command("get <id>").description("Get a pipeline package by id").action(action_packages_get(client_factory));
 

@@ -539,6 +539,39 @@ describe("Pipelines proxy (issue #156)", () => {
 		}
 	});
 
+	test("archive forwards on an owned package and 404s on someone else's", async () => {
+		resetPipelinesUpstreamCalls();
+		const owned = await t.client.pipelines.packages.archive(OWNED_PACKAGE_ID);
+		expect(owned.ok).toBe(true);
+		const other = await t.client.pipelines.packages.unarchive(OTHER_PACKAGE_ID);
+		expect(other.ok).toBe(false);
+		expect(upstream_calls_for("/archive").length).toBe(1);
+		expect(upstream_calls_for("/unarchive").length).toBe(0);
+	});
+
+	test("unscoped run list omits an archived package; its run stays readable", async () => {
+		const set_archived = async (archived_at: string | null) => {
+			const { db, close } = open_test_db();
+			await db.update(pipeline_package).set({ archived_at }).where(eq(pipeline_package.id, OWNED_PACKAGE_ID));
+			close();
+		};
+		setPipelinesStubResponder(({ pathname }) =>
+			pathname === "/runs" ? pipelinesStubJson([{ ...pipelines_stub_run(), package_id: OWNED_PACKAGE_ID }]) : null,
+		);
+		const headers = { cookie: user_cookie };
+		try {
+			await set_archived(new Date().toISOString());
+			const list = await fetch(`${TEST_BASE_URL}/runs`, { headers });
+			const listed: unknown = await list.json();
+			expect(listed).toEqual([]);
+			const detail = await fetch(`${TEST_BASE_URL}/runs/${owned_run_id}`, { headers });
+			expect(detail.status).toBe(200);
+		} finally {
+			await set_archived(null);
+			setPipelinesStubResponder(null);
+		}
+	});
+
 	test("dashboard assembled body satisfies pipelines_dashboard_wire (pulse leniency intact)", async () => {
 		const res = await fetch(`${TEST_BASE_URL}/pipelines/dashboard?project_id=${DASHBOARD_PROJECT_ID}`, {
 			headers: { "content-type": "application/json", cookie: user_cookie },

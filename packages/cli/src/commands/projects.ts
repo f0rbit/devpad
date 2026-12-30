@@ -14,6 +14,9 @@ export type ProjectsCreateOptions = {
 	json?: boolean;
 	quiet?: boolean;
 	id?: string;
+	projectId?: string;
+	repoUrl?: string;
+	spec?: string;
 };
 
 // Visibility maps from the mutually-exclusive `--private` / `--public` flags
@@ -25,7 +28,9 @@ export const build_projects_create_input = (options: ProjectsCreateOptions): Ups
 	name: options.name,
 	description: options.description,
 	visibility: options.public === true ? "PUBLIC" : options.private === true ? "PRIVATE" : undefined,
-	project_id: options.id,
+	project_id: options.projectId ?? options.id,
+	repo_url: options.repoUrl,
+	specification: options.spec,
 });
 
 export const validate_projects_create_options = (

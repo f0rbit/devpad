@@ -30,6 +30,11 @@ export const VISIBILITY_OPTIONS = [
 	{ value: "DELETED", label: "deleted" },
 ] as const;
 
+/** The priority to flag on a task card; finished work carries none. */
+export function priority_flag_of(task: { priority: Priority; progress: Progress }): Priority | null {
+	return task.progress === "COMPLETED" ? null : task.priority;
+}
+
 /**
  * A task is completion-locked when it is mirrored from a GitHub issue
  * (`locked_fields` non-empty, server-decided): github owns `done` (AD-7),

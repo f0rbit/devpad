@@ -30,7 +30,9 @@ import {
 	type RowProjection,
 	github_branch_row,
 } from "./table";
-import { resolve_owner_id, task_status_to_progress } from "./task-progress";
+import { resolve_owner_id } from "./task-progress";
+import { build_goal_create_input, build_milestone_create_input, build_task_create_input } from "./create-inputs";
+import { SUMMARY_MAX_WORDS, summary_violation } from "@devpad/schema";
 import { parse_task_response } from "./task-response";
 import { type TaskUpdateOptions, build_task_update_input } from "./task-update";
 import { cli_version } from "./version";
@@ -143,6 +145,9 @@ projects
 	.option("--private", "Make project private (the default visibility)", false)
 	.option("--public", "Make project public", false)
 	.option("--id <id>", "Project slug (defaults to the slugified name)")
+	.option("--project-id <id>", "Same as --id")
+	.option("--repo-url <url>", "Repository URL")
+	.option("--spec <text>", "Project specification")
 	.option("--json", "Print the full created project as JSON (only JSON on stdout)", false)
 	.option("--quiet", "Print only the created project's id", false)
 	.action(async (options) => {
@@ -246,12 +251,16 @@ tasks
 	.description("Create a new task")
 	.requiredOption("-t, --title <title>", "Task title")
 	.requiredOption("-p, --project <id>", "Project ID")
-	.option("-s, --summary <summary>", "Task summary")
+	.option("-s, --summary <summary>", `One-line summary (max ${String(SUMMARY_MAX_WORDS)} words)`)
+	.option("-d, --description <text>", "Full task description")
 	.option("--priority <priority>", "Task priority (low|medium|high)", "medium")
 	.option("--status <status>", "Task status (todo|in_progress|done)", "todo")
 	.option("--json", "Print the full created task as JSON (only JSON on stdout)", false)
 	.option("--quiet", "Print only the created task's id", false)
 	.action(async (options) => {
+		const summary_error = summary_violation(options.summary);
+		if (summary_error) handleError(new Error(summary_error));
+
 		const spinner = createSpinner("Creating task...").start();
 		try {
 			const mode = created_output_mode(options);
@@ -262,14 +271,7 @@ tasks
 
 			const client = getApiClient();
 			const owner_id = await resolve_owner_id(client);
-			const result = await tool.execute(client, {
-				title: options.title,
-				project_id: options.project,
-				summary: options.summary,
-				priority: options.priority.toUpperCase(),
-				progress: task_status_to_progress(options.status) ?? "UNSTARTED",
-				owner_id,
-			});
+			const result = await tool.execute(client, build_task_create_input(options, owner_id));
 			const { task } = parse_task_response(result);
 			spinner.succeed(`Task "${task.title}" created`);
 			print_created(mode.value, { id: task.id, object: result });
@@ -281,15 +283,21 @@ tasks
 
 tasks
 	.command("update <id>")
-	.description("Update a task (partial — only provided flags change)")
+	.description("Update a task (partial - only provided flags change)")
 	.option("--status <status>", "Task status (todo|in_progress|done)")
 	.option("-t, --title <title>", "Task title")
-	.option("-s, --summary <summary>", "Task summary")
+	.option("-s, --summary <summary>", `One-line summary (max ${String(SUMMARY_MAX_WORDS)} words)`)
+	.option("-d, --description <text>", "Full task description")
 	.option("--priority <priority>", "Task priority (low|medium|high)")
 	.action(async (id, options: TaskUpdateOptions) => {
+		const summary_error = summary_violation(options.summary);
+		if (summary_error) handleError(new Error(summary_error));
+
 		const input = build_task_update_input(id, options);
 		if (!input) {
-			handleError(new Error("No fields to update — pass at least one of --status, --title, --summary, --priority"));
+			handleError(
+				new Error("No fields to update - pass at least one of --status, --title, --summary, --description, --priority"),
+			);
 			return;
 		}
 
@@ -460,13 +468,7 @@ milestones
 			if (!tool) throw new Error("Tool not found");
 
 			const client = getApiClient();
-			const result = await tool.execute(client, {
-				name: options.name,
-				project_id: options.project,
-				description: options.description,
-				target_time: options.targetTime,
-				target_version: options.targetVersion,
-			});
+			const result = await tool.execute(client, build_milestone_create_input(options));
 			if (!is_named_entity(result)) throw new Error("Unexpected response from tool");
 			spinner.succeed(`Milestone "${result.name}" created`);
 			print_created(mode.value, { id: result.id, object: result });
@@ -518,12 +520,7 @@ goals
 			if (!tool) throw new Error("Tool not found");
 
 			const client = getApiClient();
-			const result = await tool.execute(client, {
-				name: options.name,
-				milestone_id: options.milestone,
-				description: options.description,
-				target_time: options.targetTime,
-			});
+			const result = await tool.execute(client, build_goal_create_input(options));
 			if (!is_named_entity(result)) throw new Error("Unexpected response from tool");
 			spinner.succeed(`Goal "${result.name}" created`);
 			print_created(mode.value, { id: result.id, object: result });
@@ -607,7 +604,7 @@ keysCmd
 	.description("Create a new API key")
 	.option("-n, --name <name>", "Key name")
 	.option("-s, --scope <scope>", "Key scope (devpad|blog|media|pulse|all)", "devpad")
-	.option("-p, --project <id>", "Scope this key to a single project (least privilege — omit for an all-projects key)")
+	.option("-p, --project <id>", "Scope this key to a single project (least privilege - omit for an all-projects key)")
 	.option("-f, --format <format>", "Output format (json|table)", "json")
 	.option("--json", "Print the full created key response as JSON (only JSON on stdout)", false)
 	.option("--quiet", "Print only the created key's id", false)
@@ -624,7 +621,7 @@ keysCmd
 				project_id: options.project,
 			});
 			if (!result.ok) throw new Error(result.error.message);
-			spinner.succeed("API key created — save the raw key now, it won't be shown again");
+			spinner.succeed("API key created - save the raw key now, it won't be shown again");
 			if (mode.value === "quiet") {
 				print_created("quiet", { id: result.value.key.key.id, object: result.value });
 				return;

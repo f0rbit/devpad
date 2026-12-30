@@ -23,7 +23,7 @@ export function register_signoff_commands(program: Command, get_client: ClientFa
 
 	signoffs
 		.command("request")
-		.description("Request a signoff checkpoint — creates a pending approval node")
+		.description("Request a signoff checkpoint - creates a pending approval node")
 		.requiredOption("-p, --project <id>", "Project ID")
 		.requiredOption("-k, --kind <kind>", "doc_version | stage | pipeline_gate")
 		.requiredOption("-s, --subject <id>", "Subject ID (document ID, stage name, or pipeline gate ID)")
@@ -60,7 +60,7 @@ export function register_signoff_commands(program: Command, get_client: ClientFa
 
 	signoffs
 		.command("decide <id> <decision>")
-		.description("Decide a signoff checkpoint (approved | changes_requested) — human-only")
+		.description("Decide a signoff checkpoint (approved | changes_requested) - human-only")
 		.option("-r, --reason <reason>", "Reason for the decision")
 		.action(async (id: string, decision: string, options: { reason?: string }) => {
 			const spinner = make_spinner("Recording decision...").start();

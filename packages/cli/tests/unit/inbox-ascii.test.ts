@@ -13,9 +13,18 @@ const SRC = join(import.meta.dir, "../../src");
 const NON_ASCII = /[^\t\r -~]/;
 const COMMENT_LINE = /^\s*(\/\/|\/\*|\*)/;
 
-const files = [join(SRC, "login.ts"), ...readdirSync(join(SRC, "inbox")).map((name) => join(SRC, "inbox", name))];
+const files = [
+	join(SRC, "index.ts"),
+	join(SRC, "create-inputs.ts"),
+	join(SRC, "task-update.ts"),
+	join(SRC, "login.ts"),
+	...readdirSync(SRC)
+		.filter((name) => name.endsWith("-commands.ts"))
+		.map((name) => join(SRC, name)),
+	...readdirSync(join(SRC, "inbox")).map((name) => join(SRC, "inbox", name)),
+];
 
-describe("published inbox runtime strings are ASCII-only", () => {
+describe("published CLI runtime strings are ASCII-only", () => {
 	test.each(files)("%s", (file) => {
 		const offending = readFileSync(file, "utf8")
 			.split("\n")

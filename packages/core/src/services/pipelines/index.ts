@@ -39,6 +39,8 @@ export {
 	execute_external_dispatch,
 	parse_external_target,
 	redispatch_failed,
+	require_dispatch_grant,
+	latest_dispatch_failed,
 } from "./external-deploy.js";
 export {
 	type EventDeps,
@@ -100,9 +102,12 @@ export {
 	get_package,
 	type ListPackagesFilter,
 	list_packages,
+	require_unarchived,
+	set_package_archived,
 	type UpdatePackageInput,
 	update_package,
 } from "./packages.js";
+export { dispatch_scope, has_dispatch_grant } from "./dispatch-grant.js";
 export {
 	find_rollback_target,
 	type RollbackError,

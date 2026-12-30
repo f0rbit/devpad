@@ -2077,9 +2077,13 @@ export class ApiClient {
 			 * List packages, optionally filtered by linked devpad project.
 			 * Packages with `project_id = null` are not yet linked.
 			 */
-			list: (filter?: { project_id?: string }): Promise<ApiResult<PipelinePackageWire[]>> => {
+			list: (filter?: {
+				project_id?: string;
+				include_archived?: boolean;
+			}): Promise<ApiResult<PipelinePackageWire[]>> => {
 				const query: Record<string, string> = {};
 				if (filter?.project_id !== undefined) query.project_id = filter.project_id;
+				if (filter?.include_archived) query.include_archived = "true";
 				return wrap(async () => {
 					const raw = await this.clients.pipelines.get<unknown>(
 						"/packages",
@@ -2140,6 +2144,24 @@ export class ApiClient {
 			delete: (package_id: string): Promise<ApiResult<{ deleted: true }>> =>
 				wrap(async () =>
 					pipelines_deleted_wire.parse(await this.clients.pipelines.delete<unknown>(url_path`/packages/${package_id}`)),
+				),
+
+			/**
+			 * Hide a package and make it inert, keeping its history. Refused
+			 * (409) while it has runs in flight.
+			 */
+			archive: (package_id: string): Promise<ApiResult<PipelinePackageWire>> =>
+				wrap(async () =>
+					pipeline_package_wire.parse(
+						await this.clients.pipelines.post<unknown>(url_path`/packages/${package_id}/archive`, { body: {} }),
+					),
+				),
+
+			unarchive: (package_id: string): Promise<ApiResult<PipelinePackageWire>> =>
+				wrap(async () =>
+					pipeline_package_wire.parse(
+						await this.clients.pipelines.post<unknown>(url_path`/packages/${package_id}/unarchive`, { body: {} }),
+					),
 				),
 		},
 

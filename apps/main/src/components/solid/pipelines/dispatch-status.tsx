@@ -27,6 +27,8 @@ import { short_sha } from "@/utils/pipeline-external";
 
 type DispatchStatusPanelProps = {
 	run_id: string;
+	/** Re-dispatch can't succeed (dispatch grant missing). */
+	blocked?: boolean;
 };
 
 export default function DispatchStatusPanel(props: DispatchStatusPanelProps) {
@@ -120,7 +122,7 @@ const DispatchStatusPanelContent = (props: DispatchStatusPanelProps) => {
 						size="sm"
 						variant="secondary"
 						loading={redispatching()}
-						disabled={redispatching()}
+						disabled={redispatching() || props.blocked === true}
 						data-testid="dispatch-redispatch"
 						onClick={() => {
 							run_task(redispatch(), { component: "dispatch-status", action: "redispatch" });

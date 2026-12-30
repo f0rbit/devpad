@@ -115,7 +115,7 @@ export function register_graph_commands(program: Command, tasks: Command, get_cl
 
 	tasks
 		.command("apply <request_json>")
-		.description("Batch apply graph ops atomically — pass a JSON string: {idempotency_key, ops: [...]}")
+		.description("Batch apply graph ops atomically - pass a JSON string: {idempotency_key, ops: [...]}")
 		.action(async (request_json: string) => {
 			const spinner = make_spinner("Applying batch...").start();
 			const tool = getTool("devpad_tasks_apply");
@@ -134,7 +134,7 @@ export function register_graph_commands(program: Command, tasks: Command, get_cl
 		.description(
 			"Advance a task's SDLC stage (ideate|plan|build|review|deploy|live). Gated hops 409 naming the missing checkpoint unless --override.",
 		)
-		.option("--override", "Bypass the gate — always succeeds but is audited")
+		.option("--override", "Bypass the gate - always succeeds but is audited")
 		.option("-r, --reason <reason>", "Reason for the override")
 		.action(async (id: string, to: string, options: { override?: boolean; reason?: string }) => {
 			const spinner = make_spinner("Advancing stage...").start();

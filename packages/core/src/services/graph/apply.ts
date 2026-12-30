@@ -10,7 +10,7 @@ import { legacy_goal_id } from "./legacy-goal.js";
 import { SqlCompletionEngine } from "./completion.js";
 import { add_link, claim, type GraphError, get_task_row, remove_link, set_parent } from "./graph.js";
 import { type EmitEventInput, write_with_event } from "./outbox.js";
-import { GITHUB_OWNED_TASK_FIELDS, HUMAN_ONLY_KINDS } from "@devpad/schema";
+import { GITHUB_OWNED_TASK_FIELDS, HUMAN_ONLY_KINDS, summary_violation } from "@devpad/schema";
 import { check_owned_fields } from "./ownership.js";
 import { check_human_kind_change } from "./human-kind.js";
 import { refresh_rollup_chain } from "./rollup.js";
@@ -225,6 +225,21 @@ async function execute_op(
 }
 
 /**
+ * The summary word limit, checked for the whole batch before any op runs:
+ * D1 has no rollback, so a mid-batch refusal would leave earlier ops written.
+ */
+async function check_summaries(db: Database, ops: ApplyOp[]): Promise<Result<void, ApplyOpFailedError>> {
+	for (const [op_index, op] of ops.entries()) {
+		if (op.op !== "create" && op.op !== "update") continue;
+		if (summary_violation(op.data.summary) === null) continue;
+		const current = op.op === "update" ? await get_task_row(db, op.id) : null;
+		const message = summary_violation(op.data.summary, current?.summary);
+		if (message) return err({ kind: "apply_op_failed", op_index, error: { kind: "bad_request", message } });
+	}
+	return ok(undefined);
+}
+
+/**
  * Batch apply (task A1.4). `ops` are executed in order, atomically — any op
  * failure aborts the whole batch (including previously-applied ops in this
  * same call). `$0`/`$1`… temp handles let a `create` op earlier in the batch
@@ -244,6 +259,9 @@ export async function apply(
 	if (existing.length > 0) {
 		return ok(apply_log_response.parse(JSON.parse(existing[0].response)));
 	}
+
+	const summaries = await check_summaries(db, input.ops);
+	if (!summaries.ok) return summaries;
 
 	const handles = new Map<string, string>();
 	input.ops.forEach((op, i) => {

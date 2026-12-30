@@ -2,7 +2,17 @@ import IslandBoundary from "@/components/solid/pipelines/island-boundary";
 import { AiProvenance, EditorShell, type EditorField } from "@devpad/core/ui";
 import { getBrowserClient } from "@devpad/core/ui/client";
 import type { ApiResultError } from "@devpad/api";
-import type { HistoryAction, Project, TagWithTypedColor, TaskWithDetails, UpsertTag } from "@devpad/schema";
+import {
+	type HistoryAction,
+	type Project,
+	SUMMARY_MAX_WORDS,
+	summary_over_limit,
+	summary_violation,
+	summary_word_count,
+	type TagWithTypedColor,
+	type TaskWithDetails,
+	type UpsertTag,
+} from "@devpad/schema";
 import { Banner, Button, CodeBlock, Collapsible, Input, Section, SegmentedControl, Select, Textarea } from "@f0rbit/ui";
 import ExternalLink from "lucide-solid/icons/external-link";
 import Lock from "lucide-solid/icons/lock";
@@ -93,7 +103,20 @@ const TaskEditorContent = ({
 	const completed_mirror = () => completion_locked() && state.progress === "COMPLETED";
 	const detached = () => issue()?.detached === true;
 
+	const summary_over = () => summary_over_limit(state.summary ?? "");
+	const summary_hint = () => {
+		const count = `${String(summary_word_count(state.summary ?? ""))}/${String(SUMMARY_MAX_WORDS)} words`;
+		return summary_over() ? `${count}. move the detail to description.` : count;
+	};
+
 	const saveTask = async () => {
+		const summary_error = summary_violation(state.summary, task?.task.summary);
+		if (summary_error) {
+			setError(summary_error);
+			setRequestState("error");
+			return;
+		}
+
 		setRequestState("saving");
 		setError(null);
 
@@ -314,14 +337,25 @@ const TaskEditorContent = ({
 			id: "summary",
 			wide: true,
 			control: (
-				<Input
-					id="summary"
-					placeholder="one line on what this is"
-					value={state.summary ?? ""}
-					onInput={(e) => {
-						setState({ summary: e.currentTarget.value });
-					}}
-				/>
+				<div class="stack stack-sm">
+					<Input
+						id="summary"
+						placeholder="one line on what this is"
+						value={state.summary ?? ""}
+						error={summary_over()}
+						aria-describedby="summary-words"
+						onInput={(e) => {
+							setState({ summary: e.currentTarget.value });
+						}}
+					/>
+					<span
+						id="summary-words"
+						classList={{ "text-xs": true, "text-faint": !summary_over(), "form-error": summary_over() }}
+						data-testid="summary-words"
+					>
+						{summary_hint()}
+					</span>
+				</div>
 			),
 		},
 		{

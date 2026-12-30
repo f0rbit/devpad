@@ -103,7 +103,7 @@ function resolve_package_name(package_dir: string): string {
 export function register_interface_commands(program: Command, get_client: ClientFactory): void {
 	const iface = program
 		.command("interface")
-		.description("Interface report — additive/breaking classification (task A4.4)");
+		.description("Interface report - additive/breaking classification (task A4.4)");
 
 	iface
 		.command("push")
@@ -149,7 +149,7 @@ export function register_interface_commands(program: Command, get_client: Client
 
 	iface
 		.command("check")
-		.description("Regenerate declarations locally and hash-compare against the approved base — exits 1 on drift")
+		.description("Regenerate declarations locally and hash-compare against the approved base - exits 1 on drift")
 		.requiredOption("--package <dir>", "Package directory")
 		.requiredOption("-p, --project <id>", "Project ID")
 		.option("-t, --task <id>", "Task the interface doc is attached to")

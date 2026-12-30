@@ -44,7 +44,7 @@ export function register_plans_commands(program: Command, get_client: ClientFact
 			) => {
 				const spinner = make_spinner("Pushing document...").start();
 				if (!is_document_kind(options.kind)) {
-					return fail_with(spinner, `Invalid --kind '${options.kind}' — expected plan | design | interface`);
+					return fail_with(spinner, `Invalid --kind '${options.kind}' - expected plan | design | interface`);
 				}
 				let html: string;
 				try {
@@ -71,7 +71,7 @@ export function register_plans_commands(program: Command, get_client: ClientFact
 	plans
 		.command("pull <document_id>")
 		.description("Pull a document's content at a specific version (default: head)")
-		.option("-v, --version <version>", "Corpus version — defaults to head")
+		.option("-v, --version <version>", "Corpus version - defaults to head")
 		.option("--annotated", "Include the decoded annotation threads (open + orphaned) alongside the content")
 		.action(async (document_id: string, options: { version?: string; annotated?: boolean }) => {
 			const spinner = make_spinner("Pulling document...").start();

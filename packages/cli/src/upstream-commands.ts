@@ -154,7 +154,7 @@ const warning_lines = (warnings: readonly string[]): string[] =>
 		(warning) =>
 			`warning: ${warning}${
 				warning === "no_releases_seen"
-					? " — no GitHub release seen for this repo since mirroring began; complete_on 'released' may never complete"
+					? " - no GitHub release seen for this repo since mirroring began; complete_on 'released' may never complete"
 					: ""
 			}`,
 	);
@@ -178,13 +178,13 @@ export const outcome_lines = (outcome: UpstreamOutcome): string[] => {
 			lines.push(...warning_lines(response.warnings));
 			if (response.kind === "filed_unlinked") {
 				lines.push(
-					"  the issue exists but the devpad mirror/link step did not finish — re-run the same command; the retry is idempotent",
+					"  the issue exists but the devpad mirror/link step did not finish - re-run the same command; the retry is idempotent",
 				);
 			}
 			return lines;
 		}
 		case "duplicates": {
-			const lines = ["duplicate upstream work found — nothing was filed:"];
+			const lines = ["duplicate upstream work found - nothing was filed:"];
 			for (const candidate of outcome.candidates) {
 				lines.push(
 					`  ${candidate.issue.repo}#${String(candidate.issue.number)}  ${candidate.title}  (task ${candidate.task_id}, score ${candidate.score.toFixed(2)})`,

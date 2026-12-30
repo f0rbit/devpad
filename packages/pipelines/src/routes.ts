@@ -28,6 +28,9 @@ import {
 	type Operators,
 	require_operator_package,
 	create_external_run,
+	require_dispatch_grant,
+	require_unarchived,
+	set_package_archived,
 	create_run,
 	exchange_oidc_for_session,
 	external_plan,
@@ -977,6 +980,9 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 			return wire_err({ code: "no_previous_version_set", run_id, version_set_id: source_target.version_set_id }, 400);
 		}
 
+		const live = await require_unarchived(deps.db, source.package_id);
+		if (!live.ok) return wire_err(live.error);
+
 		// In-flight source runs get cancelled first so we don't have two
 		// runs trying to mutate the same script. Terminal-state sources are
 		// left alone — the new rollback run carries the audit trail.
@@ -1117,7 +1123,10 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		const identity = auth_result.identity;
 
 		const project_id = c.req.query("project_id");
-		const result = await list_packages(deps.db, project_id !== undefined ? { project_id } : {});
+		const result = await list_packages(deps.db, {
+			include_archived: c.req.query("include_archived") === "true",
+			...(project_id !== undefined ? { project_id } : {}),
+		});
 		if (!result.ok) return wire_err(result.error);
 		const visible = result.value.filter((pkg) => session_package_check(identity, pkg.id) === null);
 		return json_ok(visible.map(wire_package));
@@ -1189,6 +1198,23 @@ export const make_routes = <Env extends object = object>(deps_factory: (env: Env
 		if (!result.ok) return wire_err(result.error);
 		return json_ok({ deleted: true });
 	});
+
+	// Archive keeps history and hides the package; auth matches DELETE.
+	for (const action of ["archive", "unarchive"] as const) {
+		app.post(`/packages/:id/${action}`, async (c) => {
+			const deps = c.get("deps");
+			const auth_result = await apply_auth(deps, c.req.raw);
+			if (auth_result instanceof Response) return auth_result;
+
+			const package_id = c.req.param("id");
+			const deny = session_scope_check(auth_result.identity, "packages:write", package_id);
+			if (deny !== null) return deny;
+
+			const result = await set_package_archived(deps.db, package_id, action === "archive", new Date().toISOString());
+			if (!result.ok) return wire_err(result.error);
+			return json_ok(wire_package(result.value));
+		});
+	}
 
 	// ─── POST /packages/:id/supersede-stale (admin-only ops verb) ────
 	//
@@ -1937,6 +1963,15 @@ const apply_external_rollback = async (deps: RoutesDeps, source: PipelineRun, ac
 		return wire_err({ code: "no_previous_commit", run_id: source.id, package_id: source.package_id }, 400);
 	}
 
+	// Refuse before the source is cancelled: a rollback that cannot
+	// dispatch must leave the source run untouched.
+	const live = await require_unarchived(deps.db, source.package_id);
+	if (!live.ok) return wire_err(live.error);
+	const target = await parse_external_target_from_package(deps.db, source.package_id);
+	if (!target.ok) return wire_err(target.error, target.error.kind === "not_found" ? 404 : 400);
+	const granted = await require_dispatch_grant(deps.db, source.package_id, target.value);
+	if (!granted.ok) return wire_err(granted.error);
+
 	if (!is_terminal_status(source.status)) {
 		const source_plan = await reconstruct_plan_for_run(deps, source);
 		if (source_plan !== null) {
@@ -1948,15 +1983,10 @@ const apply_external_rollback = async (deps: RoutesDeps, source: PipelineRun, ac
 		}
 	}
 
-	const external_target = await parse_external_target_from_package(deps.db, source.package_id);
-	if (!external_target.ok) {
-		return wire_err(external_target.error, external_target.error.kind === "not_found" ? 404 : 400);
-	}
-
 	const created = await create_external_run(deps.db, {
 		package_id: source.package_id,
 		commit_sha: previous_commit,
-		external_target: external_target.value,
+		external_target: target.value,
 		kind: "rollback",
 	});
 	if (!created.ok) return wire_err(created.error);

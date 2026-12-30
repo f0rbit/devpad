@@ -121,6 +121,7 @@ export const pipeline_package_wire = z.object({
 	project_id: z.string().nullable(),
 	deploy_mode,
 	external_target: external_target.nullable(),
+	archived_at: z.string().nullable().default(null),
 });
 
 export const pipeline_run_list_wire = z.array(pipeline_run_wire);
