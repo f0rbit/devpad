@@ -10,7 +10,7 @@
  */
 
 import { z } from "zod";
-import { inbox_item, inbox_list_wire } from "./wire.js";
+import { inbox_item, inbox_item_review, inbox_list_wire, type InboxEntry } from "./wire.js";
 
 export const INBOX_STATE_VERSION = 1;
 
@@ -79,6 +79,9 @@ export const inbox_state_file = z.object({
 	// The last `GET /inbox` answer, exactly as served (items in the wire
 	// shape, dismissal keys untouched).
 	items: z.array(inbox_item),
+	// Kept apart from `items` so an older reader (a still-running plugin)
+	// strips the key instead of rejecting the whole file.
+	reviews: z.array(inbox_item_review).default([]),
 	cursor: inbox_list_wire.shape.cursor,
 	counts: inbox_state_counts,
 	// ISO timestamps of the last successful poll and, when the last poll
@@ -95,3 +98,8 @@ export const inbox_state_file = z.object({
 	notify: inbox_notify_state.default({ windows: {} }),
 });
 export type InboxStateFile = z.infer<typeof inbox_state_file>;
+
+export const inbox_entries = (state: Pick<InboxStateFile, "items" | "reviews">): InboxEntry[] => [
+	...state.reviews,
+	...state.items,
+];

@@ -9,8 +9,10 @@
  * temp dirs.
  */
 
+import { spawn } from "node:child_process";
 import * as node_fs from "node:fs";
 import { err, format_error, ok, try_catch, type Result } from "@f0rbit/corpus";
+import { log_diag } from "../printer.js";
 
 /* ─── directory environment ───────────────────────────────────────── */
 
@@ -138,4 +140,23 @@ export const real_runner: Runner = (cmd) => {
 		stdout: spawned.value.stdout.toString(),
 		stderr: spawned.value.stderr.toString(),
 	};
+};
+
+/** Starts a process in its own session and does not wait, so it outlives a closing tmux popup. */
+export const real_launcher: Runner = (cmd) => {
+	const [file, ...args] = cmd;
+	const spawned = try_catch(
+		() => {
+			const child = spawn(file, args, { detached: true, stdio: "ignore" });
+			child.once("error", (error) => {
+				log_diag(`${file}: ${format_error(error)}`);
+			});
+			child.unref();
+			return child.pid;
+		},
+		(error: unknown) => format_error(error),
+	);
+	if (!spawned.ok) return { exitCode: 127, stdout: "", stderr: spawned.error };
+	if (spawned.value === undefined) return { exitCode: 127, stdout: "", stderr: `cannot start ${file}` };
+	return { exitCode: 0, stdout: "", stderr: "" };
 };

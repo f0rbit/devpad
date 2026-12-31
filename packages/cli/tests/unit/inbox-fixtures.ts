@@ -9,6 +9,7 @@ import type { ApiResult, ApiResultError } from "@devpad/api";
 import type {
 	InboxDigestWire,
 	InboxItemNeedsYou,
+	InboxItemReview,
 	InboxItemUnblocked,
 	InboxItemUnmappedRepo,
 	InboxListWire,
@@ -43,6 +44,19 @@ export const unmapped_repo_item = (overrides: Partial<InboxItemUnmappedRepo> = {
 	changed_at: CHANGED_AT,
 	repo: "acme/strays",
 	open_count: 3,
+	...overrides,
+});
+
+export const review_item = (overrides: Partial<InboxItemReview> = {}): InboxItemReview => ({
+	kind: "review",
+	review: "pipeline_gate",
+	key: "review:pipeline_gate:run_1:staging",
+	title: "groundwork: deploy to production (31cde94)",
+	project: { id: "project_widgets", slug: "widgets", repo: "acme/widgets" },
+	task: null,
+	path: "/project/widgets/pipeline/runs/run_1",
+	autonomy: "notify",
+	changed_at: CHANGED_AT,
 	...overrides,
 });
 

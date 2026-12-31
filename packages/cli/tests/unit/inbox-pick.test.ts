@@ -48,6 +48,7 @@ const item = (kind: InboxItemKind, overrides: Record<string, unknown> = {}): Inb
 const state_file = (items: InboxItem[]): InboxStateFile => ({
 	version: 1,
 	items,
+	reviews: [],
 	cursor: 41,
 	counts: {
 		total: items.length,
@@ -229,16 +230,25 @@ const lines_of = (items: InboxItem[]): string[] =>
 	items.map((entry) => format_inbox_item(entry, { ascii: true, now: NOW }));
 
 describe("prompt_fzf (--expect output contract)", () => {
+	test("two identical lines pick the one selected, not the first", async () => {
+		const same = ["twin", "twin"];
+		expect(await prompt_fzf(same, fake_process("\n2\ttwin\n"))).toEqual(ok({ action: "open", index: 2 }));
+	});
+
 	const items = [item("unblocked"), item("needs_you", { key: "needs_you:task_2" })];
 	const lines = lines_of(items);
 
 	test("plain enter opens the selection", async () => {
-		expect(await prompt_fzf(lines, fake_process(`\n${lines[1]}\n`))).toEqual(ok({ action: "open", index: 2 }));
+		expect(await prompt_fzf(lines, fake_process(`\n2\t${lines[1]}\n`))).toEqual(ok({ action: "open", index: 2 }));
 	});
 
 	test("ctrl-a accepts, ctrl-d dismisses", async () => {
-		expect(await prompt_fzf(lines, fake_process(`ctrl-a\n${lines[0]}\n`))).toEqual(ok({ action: "accept", index: 1 }));
-		expect(await prompt_fzf(lines, fake_process(`ctrl-d\n${lines[0]}\n`))).toEqual(ok({ action: "dismiss", index: 1 }));
+		expect(await prompt_fzf(lines, fake_process(`ctrl-a\n1\t${lines[0]}\n`))).toEqual(
+			ok({ action: "accept", index: 1 }),
+		);
+		expect(await prompt_fzf(lines, fake_process(`ctrl-d\n1\t${lines[0]}\n`))).toEqual(
+			ok({ action: "dismiss", index: 1 }),
+		);
 	});
 
 	test("esc (exit 130) and empty output quit", async () => {
@@ -280,7 +290,7 @@ describe("run_pick against fake deps", () => {
 					return ok(undefined);
 				},
 				// the selection line is computed exactly the way run_pick renders it
-				process: fake_process(`\n${format_inbox_item(items[1])}\n`),
+				process: fake_process(`\n2\t${format_inbox_item(items[1])}\n`),
 			};
 			const picked = await run_pick(deps);
 			expect(picked.ok).toBe(true);
@@ -369,7 +379,7 @@ describe("run_pick keeping the popup open", () => {
 				tty: true,
 				steps: [{ key: null, then: () => writeFile(world.file, JSON.stringify(state_file([only]))) }],
 			});
-			const picked = await run_pick(world.deps(fake_process(`ctrl-a\n${only_line()}\n`, 0, terminal)));
+			const picked = await run_pick(world.deps(fake_process(`ctrl-a\n1\t${only_line()}\n`, 0, terminal)));
 			expect(picked).toEqual(ok(undefined));
 			expect(world.calls).toEqual([`accept:${only.key}`]);
 			expect(terminal.open_screens).toBe(0);
@@ -379,7 +389,9 @@ describe("run_pick keeping the popup open", () => {
 	test("dismissing the last item returns to the empty screen", async () => {
 		const terminal = memory_terminal({ tty: true });
 		await with_state(state_file([only]), async (world) => {
-			expect(await run_pick(world.deps(fake_process(`ctrl-d\n${only_line()}\n`, 0, terminal)))).toEqual(ok(undefined));
+			expect(await run_pick(world.deps(fake_process(`ctrl-d\n1\t${only_line()}\n`, 0, terminal)))).toEqual(
+				ok(undefined),
+			);
 			expect(world.calls).toEqual([`dismiss:${only.key}`]);
 		});
 		expect(terminal.output.join("")).toContain("inbox empty");
@@ -398,7 +410,7 @@ describe("run_pick keeping the popup open", () => {
 	test("a failure waits for any key and still returns the error", async () => {
 		const terminal = memory_terminal({ tty: true, steps: [{ key: "x" }] });
 		await with_state(state_file([only]), async (world) => {
-			const picked = await run_pick(world.deps(fake_process(`\n${only_line()}\n`, 0, terminal)));
+			const picked = await run_pick(world.deps(fake_process(`\n1\t${only_line()}\n`, 0, terminal)));
 			expect(picked.ok).toBe(false);
 		});
 		expect(terminal.waits).toEqual([null]);

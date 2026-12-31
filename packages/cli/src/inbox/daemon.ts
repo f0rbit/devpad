@@ -23,18 +23,21 @@
 
 import { err, ok, type Result } from "@f0rbit/corpus";
 import type { ApiResult } from "@devpad/api";
-import type {
-	InboxDigestWire,
-	InboxItem,
-	InboxListWire,
-	InboxMachineConfig,
-	InboxNotifyState,
-	InboxNotifyWindow,
-	InboxStateFile,
+import {
+	inbox_entries,
+	printable,
+	type InboxDigestWire,
+	type InboxEntry,
+	type InboxListWire,
+	type InboxMachineConfig,
+	type InboxNotifyState,
+	type InboxNotifyWindow,
+	type InboxReviewKind,
+	type InboxStateFile,
 } from "@devpad/schema/inbox";
 import type { DirEnv, FsLike } from "./runtime.js";
 import { read_state, backfill_digest, merge_list, write_state_atomic, type StateContext } from "./state.js";
-import { item_repo } from "./state.js";
+import { is_needs_you, item_repo } from "./state.js";
 import { session_name_for, resolve_workspace } from "./workspace.js";
 import { run_auto_tick, type AutoDeps } from "./auto.js";
 import type { MachineProvider } from "./provider.js";
@@ -86,7 +89,15 @@ export type TickError = { kind: "auth"; message: string } | { kind: "io"; messag
 
 const tick_error = (kind: TickError["kind"], message: string): TickError => ({ kind, message });
 
-const KIND_TITLES: Record<InboxItem["kind"], string> = {
+const REVIEW_TITLES: Partial<Record<string, string>> = {
+	pipeline_gate: "deploy approval",
+	signoff: "sign-off",
+	annotation: "blocking comment",
+	scan_diff: "scan review",
+} satisfies Record<InboxReviewKind, string>;
+
+const KIND_TITLES: Record<InboxEntry["kind"], string> = {
+	review: "waiting on you",
 	unblocked: "unblocked",
 	issue_opened: "issue opened",
 	issue_reopened: "issue reopened",
@@ -95,12 +106,17 @@ const KIND_TITLES: Record<InboxItem["kind"], string> = {
 	unmapped_repo: "unmapped repo",
 };
 
-export const notify_texts = (item: InboxItem): { title: string; body: string } => {
+const subject_of = (item: InboxEntry): string => {
+	if (item.kind === "unmapped_repo") return `${item.repo} has ${String(item.open_count)} open issues`;
+	return printable(item.kind === "review" ? item.title : item.task.title);
+};
+
+export const notify_texts = (item: InboxEntry): { title: string; body: string } => {
 	const repo = item_repo(item);
-	const subject =
-		item.kind === "unmapped_repo" ? `${item.repo} has ${String(item.open_count)} open issues` : item.task.title;
+	const kind = (item.kind === "review" ? REVIEW_TITLES[item.review] : undefined) ?? KIND_TITLES[item.kind];
+	const subject = subject_of(item);
 	return {
-		title: `devpad: ${KIND_TITLES[item.kind]}`,
+		title: `devpad: ${kind}`,
 		body: repo === null ? subject : `${subject} (${repo})`,
 	};
 };
@@ -132,7 +148,7 @@ export type NotifyOutcome = {
  */
 export const apply_notify_cap = (
 	keys: readonly string[],
-	items: readonly InboxItem[],
+	items: readonly InboxEntry[],
 	notify: InboxNotifyState | undefined,
 	cap: number,
 	now_ms: number,
@@ -146,8 +162,8 @@ export const apply_notify_cap = (
 		if (sent.length > 0 || summarized_at !== null) windows[repo] = { sent, summarized_at };
 	}
 
-	const by_repo = new Map<string, InboxItem[]>();
-	const repo_less: InboxItem[] = [];
+	const by_repo = new Map<string, InboxEntry[]>();
+	const repo_less: InboxEntry[] = [];
 	for (const key of keys) {
 		const item = items.find((candidate) => candidate.key === key);
 		if (item === undefined) continue;
@@ -161,7 +177,7 @@ export const apply_notify_cap = (
 	let notified = 0;
 	let suppressed = 0;
 	let coalesced = 0;
-	const emit = (item: InboxItem): void => {
+	const emit = (item: InboxEntry): void => {
 		notifications.push(notify_texts(item));
 		notified += 1;
 	};
@@ -173,7 +189,7 @@ export const apply_notify_cap = (
 		const window = windows[repo] ?? { sent: [], summarized_at: null };
 		let sent = [...window.sent];
 		let summarized_at = window.summarized_at;
-		const held_back: InboxItem[] = [];
+		const held_back: InboxEntry[] = [];
 		for (const item of repo_items) {
 			if (sent.length < cap) {
 				emit(item);
@@ -198,23 +214,33 @@ export const apply_notify_cap = (
 	return { notifications, notified, suppressed, coalesced, notify: { windows } };
 };
 
-/** Workspaces with live tmux sessions get their aggregate option values. */
+/**
+ * Workspaces with live tmux sessions get their aggregate option values. A
+ * workspace that had items last tick and has none now is reset to zero.
+ */
 const mark_tmux_sessions = (
-	items: readonly InboxItem[],
+	items: readonly InboxEntry[],
+	previous: readonly InboxEntry[],
 	config: InboxMachineConfig,
 	env: DirEnv,
 	provider: MachineProvider,
 ): number => {
 	const per_workspace = new Map<string, { total: number; needs_you: number }>();
-	for (const item of items) {
+	const workspace_of = (item: InboxEntry): string | null => {
 		const repo = item_repo(item);
-		if (repo === null) continue;
-		const resolved = resolve_workspace(repo, config, env, provider.is_dir);
-		if (resolved === null) continue;
-		const bucket = per_workspace.get(resolved.workspace) ?? { total: 0, needs_you: 0 };
+		return repo === null ? null : (resolve_workspace(repo, config, env, provider.is_dir)?.workspace ?? null);
+	};
+	for (const item of previous) {
+		const workspace = workspace_of(item);
+		if (workspace !== null) per_workspace.set(workspace, { total: 0, needs_you: 0 });
+	}
+	for (const item of items) {
+		const workspace = workspace_of(item);
+		if (workspace === null) continue;
+		const bucket = per_workspace.get(workspace) ?? { total: 0, needs_you: 0 };
 		bucket.total += 1;
-		if (item.kind === "needs_you") bucket.needs_you += 1;
-		per_workspace.set(resolved.workspace, bucket);
+		if (is_needs_you(item)) bucket.needs_you += 1;
+		per_workspace.set(workspace, bucket);
 	}
 	let marked = 0;
 	for (const [workspace, counts] of per_workspace) {
@@ -273,7 +299,8 @@ export const run_daemon_tick = async (
 	}
 
 	const new_keys = baseline ? [] : added_keys;
-	const tmux_marked = mark_tmux_sessions(items, deps.config, deps.env, deps.provider);
+	const entries = inbox_entries({ ...merged.state, items });
+	const tmux_marked = mark_tmux_sessions(entries, inbox_entries(state), deps.config, deps.env, deps.provider);
 
 	let notified = 0;
 	let suppressed = 0;
@@ -282,7 +309,7 @@ export const run_daemon_tick = async (
 	if (new_keys.length > 0) {
 		const capped = apply_notify_cap(
 			new_keys,
-			items,
+			entries,
 			merged.state.notify,
 			deps.config.notify.per_repo_hourly,
 			deps.provider.now_ms(),
@@ -296,7 +323,7 @@ export const run_daemon_tick = async (
 		// Still prune expired windows so the state file cannot grow stale.
 		notify_state = apply_notify_cap(
 			[],
-			items,
+			entries,
 			merged.state.notify,
 			deps.config.notify.per_repo_hourly,
 			deps.provider.now_ms(),
@@ -327,7 +354,7 @@ export const run_daemon_tick = async (
 	if (!written.ok) return err(tick_error("io", written.error));
 
 	return ok({
-		total: items.length,
+		total: entries.length,
 		new_keys,
 		notified,
 		suppressed,

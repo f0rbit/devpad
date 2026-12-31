@@ -9,7 +9,7 @@
  */
 
 import { try_catch_async, type Result } from "@f0rbit/corpus";
-import type { InboxItem } from "@devpad/schema/inbox";
+import type { InboxEntry } from "@devpad/schema/inbox";
 
 /** A terminal held in raw mode, one key press at a time. */
 export type InboxScreen = {
@@ -42,8 +42,8 @@ export type InboxGlueProcess = {
 export type InboxGlueDeps = {
 	/** Absolute path of the daemon's state file (task 3.2's helper). */
 	state_file_path: () => Promise<Result<string, string>>;
-	/** Open an item's workspace (machine config `open_command`). */
-	open: (item: InboxItem) => Promise<Result<void, string>>;
+	/** Open an item: its workspace (machine config `open_command`), or a review's web page. */
+	open: (item: InboxEntry) => Promise<Result<void, string>>;
 	/** `devpad inbox accept <key>` — the network ack. */
 	accept: (key: string) => Promise<Result<void, string>>;
 	/** `devpad inbox dismiss <key>` — the network ack. */

@@ -7,10 +7,11 @@
  *
  * Merge semantics: a `reset: true` page REPLACES the item list wholesale
  * (the server answered from the full current set); a delta page upserts by
- * the stable item `key`. Delta pages cannot detect server-side removals
- * (dismissed or aged-out items simply stop being emitted), so stale items
- * clear on the next reset or when dismissed locally — bounded drift, by
- * design, never re-notify (de-dupe is the key set).
+ * the stable item `key`. Current-state kinds (needs-you, unmapped repos and
+ * `reviews`) are listed in full on every page, so one missing from a page is
+ * resolved and removed. The delta-gated kinds cannot be told apart from
+ * "unchanged", so they clear on the next reset or a local dismiss. Never
+ * re-notify (de-dupe is the key set).
  *
  * Every write is atomic: temp file + rename.
  */
@@ -19,7 +20,9 @@ import { randomUUID } from "node:crypto";
 import { err, format_error, ok, try_catch, type Result } from "@f0rbit/corpus";
 import {
 	INBOX_STATE_VERSION,
+	inbox_entries,
 	inbox_state_file,
+	type InboxEntry,
 	type InboxItem,
 	type InboxListWire,
 	type InboxStateCounts,
@@ -37,6 +40,7 @@ const dirname_of = (path: string): string => {
 export const empty_state = (): InboxStateFile => ({
 	version: INBOX_STATE_VERSION,
 	items: [],
+	reviews: [],
 	cursor: null,
 	counts: { total: 0, needs_you: 0, by_repo: {}, by_workspace: {} },
 	last_poll: null,
@@ -64,15 +68,17 @@ export const read_state = (path: string, fs: FsLike): InboxStateFile => {
 };
 
 /** `owner/name` attribution for the counts map (unmapped repos carry their own). */
-export const item_repo = (item: InboxItem): string | null =>
+export const item_repo = (item: InboxEntry): string | null =>
 	item.kind === "unmapped_repo" ? item.repo : (item.project?.repo ?? null);
 
 export type CountContext = { config: WorkspaceConfig; env: DirEnv; is_dir: (path: string) => boolean };
 
-export const compute_counts = (items: readonly InboxItem[], context: CountContext): InboxStateCounts => {
+export const is_needs_you = (item: InboxEntry): boolean => item.kind === "needs_you" || item.kind === "review";
+
+export const compute_counts = (items: readonly InboxEntry[], context: CountContext): InboxStateCounts => {
 	const counts: InboxStateCounts = { total: items.length, needs_you: 0, by_repo: {}, by_workspace: {} };
 	for (const item of items) {
-		if (item.kind === "needs_you") counts.needs_you += 1;
+		if (is_needs_you(item)) counts.needs_you += 1;
 		const repo = item_repo(item);
 		if (repo !== null) counts.by_repo[repo] = (counts.by_repo[repo] ?? 0) + 1;
 		const workspace = resolve_workspace(repo ?? "", context.config, context.env, context.is_dir);
@@ -96,9 +102,13 @@ export const upsert_items = (
 	return { items: [...by_key.values()], added_keys };
 };
 
+/** Listed in full on every page, so a missing one has been resolved. */
+const CURRENT_STATE_KINDS: ReadonlySet<InboxItem["kind"]> = new Set(["needs_you", "unmapped_repo"]);
+
 /**
  * Apply one `GET /inbox` page to the state. `now_iso` stamps the successful
- * poll and clears any previous `last_error`.
+ * poll and clears any previous `last_error`. A server without reviews sends
+ * no `reviews`, which reads as none.
  */
 export const merge_list = (
 	state: InboxStateFile,
@@ -106,19 +116,31 @@ export const merge_list = (
 	context: StateContext,
 	now_iso: string,
 ): { state: InboxStateFile; added_keys: string[] } => {
-	const base_items = page.reset ? [] : state.items;
+	const reviews = page.reviews ?? [];
+	const listed = new Set(page.items.map((item) => item.key));
+	const base_items = page.reset
+		? []
+		: state.items.filter((item) => !CURRENT_STATE_KINDS.has(item.kind) || listed.has(item.key));
 	const merged = upsert_items(base_items, page.items);
+	// An item cached before its sign-off was listed would otherwise show twice.
+	const approvals = new Set(reviews.flatMap((review) => (review.task === null ? [] : [review.task.id])));
+	const items = merged.items.filter(
+		(item) => (item.kind !== "unblocked" && item.kind !== "needs_you") || !approvals.has(item.task.id),
+	);
+	const known = new Set(state.reviews.map((review) => review.key));
+	const new_reviews = reviews.filter((review) => !known.has(review.key)).map((review) => review.key);
 	return {
 		state: {
 			...state,
 			version: INBOX_STATE_VERSION,
-			items: merged.items,
+			items,
+			reviews,
 			cursor: page.cursor,
-			counts: compute_counts(merged.items, context),
+			counts: compute_counts(inbox_entries({ items, reviews }), context),
 			last_poll: now_iso,
 			last_error: null,
 		},
-		added_keys: page.reset ? [] : merged.added_keys,
+		added_keys: [...new_reviews, ...(page.reset ? [] : merged.added_keys)],
 	};
 };
 
@@ -134,14 +156,19 @@ export const backfill_digest = (
 ): { state: InboxStateFile; added_keys: string[] } => {
 	const merged = upsert_items(state.items, digest_unblocked);
 	return {
-		state: { ...state, items: merged.items, counts: compute_counts(merged.items, context) },
+		state: {
+			...state,
+			items: merged.items,
+			counts: compute_counts(inbox_entries({ ...state, items: merged.items }), context),
+		},
 		added_keys: merged.added_keys,
 	};
 };
 
 export const remove_item = (state: InboxStateFile, key: string, context: StateContext): InboxStateFile => {
 	const items = state.items.filter((item) => item.key !== key);
-	return { ...state, items, counts: compute_counts(items, context) };
+	const reviews = state.reviews.filter((review) => review.key !== key);
+	return { ...state, items, reviews, counts: compute_counts(inbox_entries({ items, reviews }), context) };
 };
 
 export const write_state_atomic = (path: string, state: InboxStateFile, fs: FsLike): Result<void, string> => {

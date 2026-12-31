@@ -56,6 +56,16 @@ Plan: `.plans/devpad-inbox.html`. Code: `packages/core/src/services/github/*`, `
 - **The check principal's dev/test allowlist is the project NAMED `devpad`, and TWO live rows make it ambiguous (the principal is denied outright).** The inbox suite seeds one only when none exists (so an isolated run can resolve it) and deletes exactly that row in `afterAll`; leaving it behind 401s every later check-principal suite in a full run.
 - Item keys are `<kind>:<subject id>` (`unblocked:<task_id>`, `issue_opened:<task_id>`, `needs_you:<task_id>`, `shipped:<task_id>`, `unmapped_repo:<repo_id>`, plus digest-only `unreleased:`/`stale:`). Dismiss is permissive on key shape (min 1 char) — the key only ever ADDS a hiding row, so a bogus key costs nothing.
 
+**Waiting on you (`reviews`)**
+
+- **Never add a kind to `inbox_item`.** Installed CLIs parse it strictly, so one unknown kind fails the whole poll. New shapes go in their own field, sent only with `?include=<name>`. The state file keeps them apart from `items` for the same reason (a running plugin is older than the daemon).
+- The queue's rules live only in `waiting_reviews` (`docs/reviews.ts`); the inbox maps its rows and never re-queries them. With reviews `inbox()` is at most 6 statements and `digest()` 5.
+- `reviews`, `needs_you` and `unmapped_repo` are full on every page: the CLI removes the ones missing. A new current-state kind belongs in `CURRENT_STATE_KINDS` (`inbox/state.ts`).
+- A gate's key carries the stage (`review:pipeline_gate:<run>:<stage>`), so dismissing one wait does not hide the next.
+- The terminal only opens a review's page (same-origin, argv, no shell). Auto mode reads `items` only.
+- Two items can render the same picker line (two runs of one package), so fzf lines carry a hidden index (`--with-nth=2..`). Never match a selection back by its text.
+- `xdg-open` can run as long as the browser, so it goes through `real_launcher` (detached); only macOS `open` is waited for.
+
 **CLI machine side (task 3.2, AD-15)**
 
 - **Run the CLI unit tests from `packages/cli`, not the repo root** (`workdir` + `bun test tests/unit`). `bun test packages/cli/tests/unit` from the ROOT loads the root `bunfig.toml`, whose preload boots the whole integration server (`tests/integration/setup.ts`, on this checkout's test ports) — a stray server there makes every file fail, and the suite is irrelevant to the CLI units anyway.

@@ -18,8 +18,9 @@ import {
 	fence_untrusted,
 	inbox_machine_config,
 	inbox_state_file,
+	printable,
+	type InboxEntry,
 	type InboxItem,
-	type InboxItemKind,
 	type InboxMachineConfig,
 	type InboxStateFile,
 } from "@devpad/schema/inbox";
@@ -94,10 +95,11 @@ export const resolve_workspace = (
 /* ─── item helpers ────────────────────────────────────────────────── */
 
 /** `owner/name` attribution (unmapped repos carry their own). */
-export const item_repo = (item: InboxItem): string | null =>
+export const item_repo = (item: InboxEntry): string | null =>
 	item.kind === "unmapped_repo" ? item.repo : (item.project?.repo ?? null);
 
-const KIND_PHRASE: Record<InboxItemKind, string> = {
+const KIND_PHRASE: Record<InboxEntry["kind"], string> = {
+	review: "waiting on you",
 	unblocked: "unblocked",
 	issue_opened: "issue opened",
 	issue_reopened: "issue reopened",
@@ -107,21 +109,24 @@ const KIND_PHRASE: Record<InboxItemKind, string> = {
 };
 
 /** Short identity for toasts and pick lists: `owner/repo#N` when known. */
-export const item_label = (item: InboxItem): string => {
+export const item_label = (item: InboxEntry): string => {
+	if (item.kind === "review") return printable(item.title);
 	if (item.kind === "unmapped_repo") return `${item.repo} (${String(item.open_count)} open)`;
 	if ("issue" in item) return `${item.issue.repo}#${String(item.issue.number)}`;
 	return item.project?.repo ?? item.project?.slug ?? item.key;
 };
 
 /** One dialog line: label · kind · task title. */
-export const item_line = (item: InboxItem): string => {
+export const item_line = (item: InboxEntry): string => {
+	if (item.kind === "review") return `${item_label(item)} · ${KIND_PHRASE.review}`;
 	const task = item.task?.title ?? null;
 	const label = item.kind === "unmapped_repo" ? `${item.repo} · ${String(item.open_count)} open` : item_label(item);
-	return task === null ? `${label} · ${KIND_PHRASE[item.kind]}` : `${label} · ${KIND_PHRASE[item.kind]} · ${task}`;
+	const line = `${label} · ${KIND_PHRASE[item.kind]}`;
+	return task === null ? line : `${line} · ${printable(task)}`;
 };
 
-export const toast_message = (item: InboxItem): string =>
-	`${item_label(item)} ${KIND_PHRASE[item.kind]} — /inbox to start`;
+export const toast_message = (item: InboxEntry): string =>
+	`${item_label(item)} ${KIND_PHRASE[item.kind]} — /inbox to ${item.kind === "review" ? "open" : "start"}`;
 
 /* ─── directory / worktree matching ───────────────────────────────── */
 
@@ -159,7 +164,7 @@ export const matches_directory = (directory: string, workspace: string, common_d
 /* ─── dedupe + message ids ────────────────────────────────────────── */
 
 /** Keys in `items` that are not yet in `seen`. */
-export const new_keys = (items: readonly InboxItem[], seen: ReadonlySet<string>): string[] =>
+export const new_keys = (items: readonly InboxEntry[], seen: ReadonlySet<string>): string[] =>
 	items.map((item) => item.key).filter((key) => !seen.has(key));
 
 /**

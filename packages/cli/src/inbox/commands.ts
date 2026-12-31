@@ -34,7 +34,9 @@ import type { ApiClient } from "@devpad/api";
 import {
 	INBOX_OPEN_COMMAND_DEFAULT,
 	INBOX_OPEN_DETACHED_COMMAND_DEFAULT,
-	type InboxItem,
+	inbox_entries,
+	printable,
+	type InboxEntry,
 	type InboxMachineConfig,
 } from "@devpad/schema/inbox";
 import type { Command } from "commander";
@@ -56,6 +58,7 @@ import {
 	type InboxApi,
 } from "./daemon.js";
 import { log_diag } from "../printer.js";
+import { open_page } from "./open.js";
 import { inbox_config_path, inbox_state_path, launch_agents_dir } from "./paths.js";
 import { machine_provider, type MachineProvider } from "./provider.js";
 import { render_command } from "./quoting.js";
@@ -70,7 +73,15 @@ import {
 	type ServiceManager,
 } from "./service-manager.js";
 import { register_inbox_glue_commands } from "./tmux.js";
-import { env_from_process, real_fs, real_runner, type DirEnv, type FsLike, type Runner } from "./runtime.js";
+import {
+	env_from_process,
+	real_fs,
+	real_launcher,
+	real_runner,
+	type DirEnv,
+	type FsLike,
+	type Runner,
+} from "./runtime.js";
 import { compute_counts, item_repo, read_state, remove_item, write_state_atomic } from "./state.js";
 import { resolve_workspace } from "./workspace.js";
 
@@ -120,11 +131,22 @@ export type InboxDeps = {
 	machine_id: () => string;
 	/** The CLI entrypoint running right now — launchd ProgramArguments. */
 	entry: () => EntryPoint;
+	/** The configured API base URL; review pages open on its origin. */
+	base_url: string;
+	platform: string;
+	launcher: Runner;
 };
 
-export const inbox_deps = (get_client: () => ApiClient, try_client: () => Result<ApiClient, string>): InboxDeps => ({
+export const inbox_deps = (
+	get_client: () => ApiClient,
+	try_client: () => Result<ApiClient, string>,
+	base_url: string,
+): InboxDeps => ({
 	get_client,
 	try_client,
+	base_url,
+	platform: process.platform,
+	launcher: real_launcher,
 	env: env_from_process(),
 	fs: real_fs,
 	runner: real_runner,
@@ -145,10 +167,18 @@ export const inbox_deps = (get_client: () => ApiClient, try_client: () => Result
 
 /* ─── machine-side actions (shared with the glue) ─────────────────── */
 
-const open_item = (
-	item: InboxItem,
-	deps: { config: InboxMachineConfig; env: DirEnv; runner: Runner; is_dir: (path: string) => boolean },
-): Result<void, string> => {
+type OpenDeps = {
+	config: InboxMachineConfig;
+	env: DirEnv;
+	runner: Runner;
+	is_dir: (path: string) => boolean;
+	base_url: string;
+	platform: string;
+	launcher: Runner;
+};
+
+const open_item = (item: InboxEntry, deps: OpenDeps): Result<void, string> => {
+	if (item.kind === "review") return open_page(item.path, deps);
 	const repo = item.kind === "unmapped_repo" ? item.repo : (item.project?.repo ?? null);
 	if (repo === null) return err(`item ${item.key} has no repo to resolve a workspace from`);
 	const resolved = resolve_workspace(repo, deps.config, deps.env, deps.is_dir);
@@ -164,12 +194,9 @@ const open_item = (
 	return ok(undefined);
 };
 
-export const open_key = (
-	key: string,
-	deps: { config: InboxMachineConfig; env: DirEnv; fs: FsLike; runner: Runner; is_dir: (path: string) => boolean },
-): Result<void, string> => {
+export const open_key = (key: string, deps: OpenDeps & { fs: FsLike }): Result<void, string> => {
 	const state = read_state(inbox_state_path(deps.env), deps.fs);
-	const item = state.items.find((candidate) => candidate.key === key);
+	const item = inbox_entries(state).find((candidate) => candidate.key === key);
 	if (item === undefined) return err(`no inbox item ${key} in the state file - run \`devpad inbox list\``);
 	return open_item(item, deps);
 };
@@ -196,7 +223,7 @@ export const dismiss_key = async (
 /** One `items` entry — the sketchybar widget's popup row (repo#number). */
 export type InboxStatusItem = {
 	key: string;
-	kind: InboxItem["kind"];
+	kind: InboxEntry["kind"];
 	title: string | null;
 	repo: string | null;
 	number?: number;
@@ -228,7 +255,7 @@ export type InboxStatus = {
 	};
 };
 
-const by_project_of = (items: readonly InboxItem[]): Record<string, number> => {
+const by_project_of = (items: readonly InboxEntry[]): Record<string, number> => {
 	const by_project: Record<string, number> = {};
 	for (const item of items) {
 		const slug = item.project?.slug;
@@ -238,10 +265,15 @@ const by_project_of = (items: readonly InboxItem[]): Record<string, number> => {
 	return by_project;
 };
 
-const status_item_of = (item: InboxItem): InboxStatusItem => ({
+const title_of = (item: InboxEntry): string | null => {
+	const title = item.kind === "review" ? item.title : item.task?.title;
+	return title === undefined ? null : printable(title);
+};
+
+const status_item_of = (item: InboxEntry): InboxStatusItem => ({
 	key: item.key,
 	kind: item.kind,
-	title: item.task?.title ?? null,
+	title: title_of(item),
 	repo: item_repo(item),
 	...(item.kind === "issue_opened" || item.kind === "issue_reopened" || item.kind === "shipped"
 		? { number: item.issue.number }
@@ -253,9 +285,10 @@ export const build_status = (deps: { env: DirEnv; fs: FsLike; services: ServiceM
 	const state_path = inbox_state_path(deps.env);
 	const config = read_machine_config(config_path, deps.fs);
 	const state = read_state(state_path, deps.fs);
+	const entries = inbox_entries(state);
 	const counts =
-		config.ok && state.items.length > 0
-			? compute_counts(state.items, { config: config.value, env: deps.env, is_dir: deps.fs.is_dir })
+		config.ok && entries.length > 0
+			? compute_counts(entries, { config: config.value, env: deps.env, is_dir: deps.fs.is_dir })
 			: state.counts;
 	const service_status = (label: ServiceLabel): InboxStatus["services"]["daemon"] => {
 		const path = plist_path_for(label, deps.env);
@@ -271,8 +304,8 @@ export const build_status = (deps: { env: DirEnv; fs: FsLike; services: ServiceM
 		version: 1,
 		total: counts.total,
 		needs_you: counts.needs_you,
-		by_project: by_project_of(state.items),
-		items: state.items.map(status_item_of),
+		by_project: by_project_of(entries),
+		items: entries.map(status_item_of),
 		machine: config.ok
 			? {
 					id: config.value.machine_id,
@@ -541,6 +574,9 @@ const run_install = async (
 	return 0;
 };
 
+const task_line = (entry: { task: { title: string }; project: { slug: string } | null }): string =>
+	`  ${printable(entry.task.title)} | ${entry.project?.slug ?? "-"}`;
+
 /* ─── command registration ────────────────────────────────────────── */
 
 export function register_inbox_commands(inbox_cmd: Command, deps: InboxDeps): void {
@@ -568,24 +604,29 @@ export function register_inbox_commands(inbox_cmd: Command, deps: InboxDeps): vo
 		},
 	});
 
+	const open_deps = (config: InboxMachineConfig): OpenDeps & { fs: FsLike } => ({
+		config,
+		env: deps.env,
+		fs: deps.fs,
+		runner: deps.runner,
+		is_dir: deps.fs.is_dir,
+		base_url: deps.base_url,
+		platform: deps.platform,
+		launcher: deps.launcher,
+	});
+
 	// Task 3.3's published glue — tmux snippet + picker — on the same group.
 	const glue_deps: InboxGlueDeps = {
 		state_file_path: async () => ok(inbox_state_path(deps.env)),
 		open: async (item) => {
 			const config = config_of();
 			if (!config.ok) return err(config.error);
-			return open_item(item, { config: config.value, env: deps.env, runner: deps.runner, is_dir: deps.fs.is_dir });
+			return open_item(item, open_deps(config.value));
 		},
 		accept: async (key) => {
 			const config = config_of();
 			if (!config.ok) return err(config.error);
-			return open_key(key, {
-				config: config.value,
-				env: deps.env,
-				fs: deps.fs,
-				runner: deps.runner,
-				is_dir: deps.fs.is_dir,
-			});
+			return open_key(key, open_deps(config.value));
 		},
 		dismiss: async (key) => {
 			const config = config_of();
@@ -694,33 +735,27 @@ export function register_inbox_commands(inbox_cmd: Command, deps: InboxDeps): vo
 				write_stdout(JSON.stringify(state.items, null, 2));
 				return;
 			}
-			if (state.items.length === 0) {
+			const entries = inbox_entries(state);
+			if (entries.length === 0) {
 				write_stdout("inbox empty (last poll: " + (state.last_poll ?? "never") + ")");
 				return;
 			}
-			for (const item of state.items) {
-				const repo = item.kind === "unmapped_repo" ? item.repo : (item.project?.repo ?? "-");
-				const subject = item.task?.title ?? repo;
-				write_stdout(`${item.key}\t${item.kind}\t${repo}\t${subject}\t${item.changed_at}`);
+			for (const item of entries) {
+				const repo = item_repo(item) ?? "-";
+				write_stdout(`${item.key}\t${item.kind}\t${repo}\t${title_of(item) ?? repo}\t${item.changed_at}`);
 			}
 		});
 
 	inbox_cmd
 		.command("accept <key>")
-		.description("open the item's workspace with the configured open command (no network)")
+		.description("open the item's workspace, or a review's web page (no network)")
 		.action(async (key: string) => {
 			const config = config_of();
 			if (!config.ok) {
 				log_diag(`inbox: ${config.error}`);
 				process.exit(1);
 			}
-			const opened = open_key(key, {
-				config: config.value,
-				env: deps.env,
-				fs: deps.fs,
-				runner: deps.runner,
-				is_dir: deps.fs.is_dir,
-			});
+			const opened = open_key(key, open_deps(config.value));
 			if (!opened.ok) {
 				log_diag(`inbox: ${opened.error}`);
 				process.exit(1);
@@ -762,21 +797,24 @@ export function register_inbox_commands(inbox_cmd: Command, deps: InboxDeps): vo
 				process.exit(1);
 			}
 			const value = digest.value;
+			const reviews = value.reviews ?? [];
+			write_stdout(`waiting on you (${String(reviews.length)})`);
+			for (const item of reviews) write_stdout(`  ${printable(item.title)}`);
 			write_stdout(`unblocked (${String(value.unblocked.length)})`);
-			for (const item of value.unblocked) write_stdout(`  ${item.task.title} | ${item.project?.slug ?? "-"}`);
+			for (const item of value.unblocked) write_stdout(task_line(item));
 			write_stdout(`needs you (${String(value.needs_you.length)})`);
-			for (const item of value.needs_you) write_stdout(`  ${item.task.title} | ${item.project?.slug ?? "-"}`);
+			for (const item of value.needs_you) write_stdout(task_line(item));
 			write_stdout(`unreleased (${String(value.unreleased.length)})`);
-			for (const entry of value.unreleased) write_stdout(`  ${entry.task.title} | ${entry.project?.slug ?? "-"}`);
+			for (const entry of value.unreleased) write_stdout(task_line(entry));
 			write_stdout(`stale (${String(value.stale.length)})`);
-			for (const entry of value.stale) write_stdout(`  ${entry.task.title} | ${entry.project?.slug ?? "-"}`);
+			for (const entry of value.stale) write_stdout(task_line(entry));
 			write_stdout(`unmapped repos (${String(value.unmapped_repos.length)})`);
 			for (const item of value.unmapped_repos) write_stdout(`  ${item.repo} (${String(item.open_count)} open)`);
 			if (flags.notify === true) {
 				const provider = deps.provider();
 				provider.notify(
 					"devpad digest",
-					`${String(value.unblocked.length)} unblocked, ${String(value.needs_you.length)} needs you, ${String(value.unreleased.length)} unreleased, ${String(value.stale.length)} stale`,
+					`${String(value.unblocked.length)} unblocked, ${String(value.needs_you.length + reviews.length)} needs you, ${String(value.unreleased.length)} unreleased, ${String(value.stale.length)} stale`,
 				);
 			}
 		});
