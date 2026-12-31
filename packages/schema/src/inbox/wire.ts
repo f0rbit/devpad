@@ -239,6 +239,32 @@ export const inbox_item = z.discriminatedUnion("kind", [
 export type InboxItem = z.infer<typeof inbox_item>;
 export type InboxItemKind = InboxItem["kind"];
 
+/* ─── waiting on you ──────────────────────────────────────────────── */
+
+export const INBOX_REVIEW_KINDS = ["pipeline_gate", "signoff", "annotation", "scan_diff"] as const;
+export type InboxReviewKind = (typeof INBOX_REVIEW_KINDS)[number];
+
+// A review-queue entry. NOT a member of `inbox_item`: installed clients parse
+// that union strictly, so these travel in their own `reviews` field, only to
+// clients that send `?include=reviews`. `review` stays an open string so a
+// future sub-kind does not fail an older client's whole poll. `task` is the
+// approval task of a sign-off, `path` a server-relative web page.
+export const inbox_item_review = z.object({
+	kind: z.literal("review"),
+	review: z.string().min(1),
+	key: z.string().min(1),
+	title: z.string().min(1),
+	project: inbox_project_ref.nullable(),
+	task: inbox_task_ref.nullable(),
+	path: z.string().min(1),
+	autonomy: inbox_autonomy,
+	changed_at: z.string().min(1),
+});
+export type InboxItemReview = z.infer<typeof inbox_item_review>;
+
+/** Everything a local consumer lists. */
+export type InboxEntry = InboxItem | InboxItemReview;
+
 /* ─── `GET /inbox` wire ───────────────────────────────────────────── */
 
 // `cursor` is the task_event high-water id the caller has already seen
@@ -250,6 +276,8 @@ export const inbox_list_wire = z.object({
 	items: z.array(inbox_item),
 	cursor: z.number().int().nonnegative().nullable(),
 	reset: z.boolean(),
+	// The full current set on every page; absent without `?include=reviews`.
+	reviews: z.array(inbox_item_review).optional(),
 });
 export type InboxListWire = z.infer<typeof inbox_list_wire>;
 
@@ -289,5 +317,6 @@ export const inbox_digest_wire = z.object({
 	// claim (task 3.1's digest spec).
 	stale: z.array(inbox_digest_entry),
 	unmapped_repos: z.array(inbox_item_unmapped_repo),
+	reviews: z.array(inbox_item_review).optional(),
 });
 export type InboxDigestWire = z.infer<typeof inbox_digest_wire>;

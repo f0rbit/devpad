@@ -8,6 +8,10 @@
  * occur inside the quoted text itself.
  */
 
+/** Untrusted text made safe for one terminal line: no control or bidi-override characters. */
+export const printable = (text: string): string =>
+	text.replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]+/gu, " ");
+
 /**
  * Fenced quote for untrusted text. Four backticks outrank the three
  * backticks that could appear in the quote itself; a run of four or more

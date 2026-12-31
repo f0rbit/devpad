@@ -40,8 +40,12 @@ import { cli_version } from "./version";
 
 // Helper to get API client — key from the SecretStore (Keychain) first,
 // then the DEVPAD_API_KEY env fallback (task 3.2).
+function api_base_url(): string {
+	return process.env.DEVPAD_BASE_URL || "https://devpad.tools/api/v1";
+}
+
 function try_api_client(): Result<ApiClient, string> {
-	const base_url = process.env.DEVPAD_BASE_URL || "https://devpad.tools/api/v1";
+	const base_url = api_base_url();
 	const apiKey = resolve_api_key(base_url);
 
 	if (!apiKey) return err(NO_API_KEY);
@@ -732,7 +736,7 @@ register_login_commands(program);
 const inbox = program.command("inbox").description("Machine-side inbox: daemon, picker, digest");
 register_inbox_commands(
 	inbox,
-	inbox_deps(() => getApiClient(), try_api_client),
+	inbox_deps(() => getApiClient(), try_api_client, api_base_url()),
 );
 
 // Pipelines subcommand group — `init` is fully local (no API key);

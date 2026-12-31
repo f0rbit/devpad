@@ -128,6 +128,7 @@ const config_with = (
 const state_with = (items: InboxStateFile["items"], overrides: Partial<InboxStateFile> = {}): InboxStateFile => ({
 	version: INBOX_STATE_VERSION,
 	items,
+	reviews: [],
 	cursor: 1,
 	counts: { total: items.length, needs_you: 0, by_repo: {}, by_workspace: {} },
 	last_poll: NOW_ISO,

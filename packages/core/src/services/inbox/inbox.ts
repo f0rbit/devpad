@@ -8,12 +8,15 @@
  * D1 rule). Dismissals live server-side in `inbox_dismissal`, keyed by the
  * stable `<kind>:<subject id>` item key.
  *
- * Statement budget (plan: at most 4 per call — proven by
- * `__tests__/inbox.test.ts`): `inbox()` runs exactly TWO statements — one
- * UNION ALL over four branch SELECTs (unblocked, mirrored-issue events,
- * needs-you, unmapped repos) and one `MIN/MAX` read of `task_event` for
- * the retained-minimum reset check and the response's high-water cursor.
- * `digest()` runs ONE statement; `dismiss()` one idempotent INSERT.
+ * Statement budget (proven by `__tests__/inbox.test.ts`): `inbox()` runs
+ * exactly TWO statements — one UNION ALL over the branch SELECTs
+ * (unblocked, mirrored-issue events, needs-you, unmapped repos) and one
+ * `MIN/MAX` read of `task_event` for the retained-minimum reset check and
+ * the response's high-water cursor. `digest()` runs ONE statement;
+ * `dismiss()` one idempotent INSERT. Asking for reviews adds the review
+ * queue's own queries (four, three for a non-operator): at most six for
+ * `inbox()` and five for `digest()`. That is above the plan's four on
+ * purpose, so the queue's visibility rules exist once, in `docs/reviews`.
  * No `inArray` anywhere, so nothing is chunked and the count is constant
  * regardless of data size.
  *
@@ -36,6 +39,7 @@ import {
 	resolve_autonomy,
 	type InboxDigestEntry,
 	type InboxItem,
+	type InboxItemReview,
 	type InboxItemUnblocked,
 	type InboxItemUnmappedRepo,
 } from "@devpad/schema/inbox";
@@ -43,6 +47,8 @@ import { issue_labels } from "@devpad/schema/validation";
 import { inbox_dismissal } from "@devpad/schema/database/schema";
 import type { Database } from "@devpad/schema/database/types";
 import { error_message_with_causes } from "../../utils/error-message.js";
+import { waiting_reviews, type Waiting } from "../docs/reviews.js";
+import type { Operators } from "../pipelines/operators.js";
 import { type ServiceError } from "../errors.js";
 import { open_human_task } from "../graph/human-tasks.js";
 import { live_or_no_project } from "../graph/live-project.js";
@@ -73,7 +79,10 @@ type DeltaRow = {
 	changed_at: string;
 };
 
-export type InboxList = { items: InboxItem[]; cursor: number | null; reset: boolean };
+export type InboxList = { items: InboxItem[]; cursor: number | null; reset: boolean; reviews?: InboxItemReview[] };
+
+/** `review_operators` asks for the review queue too; it decides who sees deploy approvals. */
+export type InboxOptions = { review_operators?: Operators };
 
 type NeedsYouItem = Extract<InboxItem, { kind: "needs_you" }>;
 
@@ -83,6 +92,7 @@ export type InboxDigest = {
 	unreleased: InboxDigestEntry[];
 	stale: InboxDigestEntry[];
 	unmapped_repos: InboxItemUnmappedRepo[];
+	reviews?: InboxItemReview[];
 };
 
 /* ─── shared SQL fragments ─────────────────────────────────────────── */
@@ -267,6 +277,64 @@ const stale_branch = (user_id: string, cutoff: string): SQL => sql`
 	  AND ${not_dismissed(user_id, sql.raw(`'stale:' || t.id`))}
 `;
 
+/** Dismissed review keys, read in the same statement; reviews themselves come from the review queue. */
+const dismissed_reviews_branch = (user_id: string): SQL => sql`
+	SELECT 'dismissed_review', d.item_key, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, ''
+	FROM inbox_dismissal d
+	WHERE d.user_id = ${user_id} AND d.item_key >= 'review:' AND d.item_key < 'review;'
+`;
+
+// D1 refuses a compound SELECT of more than five terms and the digest already has five, so they are nested.
+const with_dismissed = (query: SQL, user_id: string, options: InboxOptions): SQL =>
+	options.review_operators === undefined
+		? query
+		: sql`SELECT * FROM (${query}) UNION ALL ${dismissed_reviews_branch(user_id)}`;
+
+/* ─── reviews ──────────────────────────────────────────────────────── */
+
+const review_key = ({ item, subject }: Waiting): string => `review:${item.kind}:${subject}`;
+
+const review_of = (entry: Waiting): InboxItemReview => ({
+	kind: "review",
+	review: entry.item.kind,
+	key: review_key(entry),
+	title: entry.label,
+	project: entry.project,
+	task: entry.task,
+	path: entry.item.path,
+	autonomy: "notify",
+	changed_at: to_iso(entry.item.created_at),
+});
+
+type Reviews = {
+	/** Undefined when not asked for, so the response keeps its old shape. */
+	reviews?: InboxItemReview[];
+	/** Drops the task twin of a sign-off's approval task, dismissed or not. */
+	listed_once: (item: InboxItem) => boolean;
+};
+
+const reviews_for = async (
+	db: Database,
+	user_id: string,
+	rows: readonly DeltaRow[],
+	options: InboxOptions,
+): Promise<Reviews> => {
+	if (options.review_operators === undefined) return { listed_once: () => true };
+	const waiting = await waiting_reviews(db, user_id, options.review_operators);
+	const dismissed = new Set(rows.filter((row) => row.item_kind === "dismissed_review").map((row) => row.item_key));
+	const approvals = new Set(waiting.flatMap((entry) => (entry.task === null ? [] : [entry.task.id])));
+	return {
+		reviews: waiting
+			.filter((entry) => !dismissed.has(review_key(entry)))
+			.map(review_of)
+			.toSorted(by_changed_desc),
+		listed_once: (item) => (item.kind !== "unblocked" && item.kind !== "needs_you") || !approvals.has(item.task.id),
+	};
+};
+
+const reviews_field = ({ reviews }: Reviews): { reviews?: InboxItemReview[] } =>
+	reviews === undefined ? {} : { reviews };
+
 /* ─── helpers ──────────────────────────────────────────────────────── */
 
 // SQLite's `CURRENT_TIMESTAMP` writes `YYYY-MM-DD HH:MM:SS` (UTC) while the
@@ -374,6 +442,7 @@ export async function inbox(
 	db: Database,
 	user_id: string,
 	cursor?: number | null,
+	options: InboxOptions = {},
 ): Promise<Result<InboxList, ServiceError>> {
 	const given = cursor ?? null;
 	if (given !== null && (!Number.isInteger(given) || given < 0)) {
@@ -391,7 +460,7 @@ export async function inbox(
 	const bounds = await db.all<{ min_event_id: number | null; max_event_id: number | null }>(
 		sql`SELECT MIN(id) AS min_event_id, MAX(id) AS max_event_id FROM task_event`,
 	);
-	const rows = await db.all<DeltaRow>(sql`
+	const branches = sql`
 		${unblocked_branch(user_id, now, given)}
 		UNION ALL
 		${mirror_branch(user_id, given)}
@@ -399,7 +468,9 @@ export async function inbox(
 		${needs_you_branch(user_id)}
 		UNION ALL
 		${unmapped_branch(user_id)}
-	`);
+	`;
+	const rows = await db.all<DeltaRow>(with_dismissed(branches, user_id, options));
+	const reviews = await reviews_for(db, user_id, rows, options);
 	const bounds_row = bounds.length === 0 ? null : bounds[0];
 	const min_event_id = bounds_row?.min_event_id ?? null;
 	const max_event_id = bounds_row?.max_event_id ?? null;
@@ -409,9 +480,11 @@ export async function inbox(
 	// number — the cursor only ever moves forward.
 	const next_cursor = reset ? max_event_id : Math.max(max_event_id, given);
 
-	const items = dedupe(rows.map(item_of).filter((item): item is InboxItem => item !== null));
+	const items = dedupe(rows.map(item_of).filter((item): item is InboxItem => item !== null)).filter(
+		reviews.listed_once,
+	);
 	items.sort(by_changed_desc);
-	return ok({ items, cursor: next_cursor, reset });
+	return ok({ items, cursor: next_cursor, reset, ...reviews_field(reviews) });
 }
 
 /**
@@ -442,11 +515,15 @@ export async function dismiss(
  * repos — one statement, dismissed keys excluded, unmapped repos listed and
  * never created.
  */
-export async function digest(db: Database, user_id: string): Promise<Result<InboxDigest, ServiceError>> {
+export async function digest(
+	db: Database,
+	user_id: string,
+	options: InboxOptions = {},
+): Promise<Result<InboxDigest, ServiceError>> {
 	const now = new Date().toISOString();
 	const cutoff = sqlite_utc_cutoff(INBOX_STALE_DAYS);
 
-	const rows = await db.all<DeltaRow>(sql`
+	const branches = sql`
 		${unblocked_branch(user_id, now, null)}
 		UNION ALL
 		${needs_you_branch(user_id)}
@@ -456,9 +533,18 @@ export async function digest(db: Database, user_id: string): Promise<Result<Inbo
 		${stale_branch(user_id, cutoff)}
 		UNION ALL
 		${unmapped_branch(user_id)}
-	`);
+	`;
+	const rows = await db.all<DeltaRow>(with_dismissed(branches, user_id, options));
+	const reviews = await reviews_for(db, user_id, rows, options);
 
-	const groups: InboxDigest = { unblocked: [], needs_you: [], unreleased: [], stale: [], unmapped_repos: [] };
+	const groups: InboxDigest = {
+		unblocked: [],
+		needs_you: [],
+		unreleased: [],
+		stale: [],
+		unmapped_repos: [],
+		...reviews_field(reviews),
+	};
 	for (const row of rows) {
 		if (row.item_kind === "unreleased" || row.item_kind === "stale") {
 			if (row.task_id === null || row.task_title === null) continue;
@@ -473,7 +559,7 @@ export async function digest(db: Database, user_id: string): Promise<Result<Inbo
 			continue;
 		}
 		const item = item_of(row);
-		if (item === null) continue;
+		if (item === null || !reviews.listed_once(item)) continue;
 		if (item.kind === "unblocked") groups.unblocked.push(item);
 		else if (item.kind === "needs_you") groups.needs_you.push(item);
 		else if (item.kind === "unmapped_repo") groups.unmapped_repos.push(item);

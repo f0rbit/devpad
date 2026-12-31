@@ -46,6 +46,9 @@ The widget parses `devpad inbox status --json` as:
 }
 ```
 
+`needs_you` includes everything waiting on you (`kind: "review"` items: deploy
+approvals, sign-offs, blocking comments, scan reviews), which may have no `repo`.
+
 This is the published `devpad inbox status --json` contract (more keys —
 `version`, `machine`, `counts`, `services`, … — are present and ignored). The
 count logic only needs `total` and `needs_you`; the popup needs `items`.

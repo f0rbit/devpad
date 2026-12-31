@@ -1254,12 +1254,9 @@ export class ApiClient {
 		 */
 		list: (cursor?: number | null): Promise<ApiResult<InboxListWire>> =>
 			wrap(async () => {
-				if (cursor === null || cursor === undefined) {
-					return inbox_list_wire.parse(await this.clients.inbox.get<unknown>("/inbox"));
-				}
-				return inbox_list_wire.parse(
-					await this.clients.inbox.get<unknown>("/inbox", { query: { cursor: String(cursor) } }),
-				);
+				const query: Record<string, string> = { include: "reviews" };
+				if (cursor !== null && cursor !== undefined) query.cursor = String(cursor);
+				return inbox_list_wire.parse(await this.clients.inbox.get<unknown>("/inbox", { query }));
 			}),
 
 		/**
@@ -1271,9 +1268,13 @@ export class ApiClient {
 				inbox_dismissed_wire.parse(await this.clients.inbox.post<unknown>("/inbox/dismiss", { body: { key } })),
 			),
 
-		/** The digest groups: unblocked, needs_you, unreleased, stale, unmapped_repos. */
+		/** The digest groups: unblocked, needs_you, unreleased, stale, unmapped_repos, reviews. */
 		digest: (): Promise<ApiResult<InboxDigestWire>> =>
-			wrap(async () => inbox_digest_wire.parse(await this.clients.inbox.get<unknown>("/inbox/digest"))),
+			wrap(async () =>
+				inbox_digest_wire.parse(
+					await this.clients.inbox.get<unknown>("/inbox/digest", { query: { include: "reviews" } }),
+				),
+			),
 	};
 
 	public readonly blog = {

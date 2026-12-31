@@ -14,7 +14,7 @@
 import { readFile } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { err, ok, try_catch, try_catch_async, type Result } from "@f0rbit/corpus";
-import { inbox_state_file, type InboxItem, type InboxItemKind, type InboxStateFile } from "@devpad/schema/inbox";
+import { inbox_entries, inbox_state_file, printable, type InboxEntry, type InboxStateFile } from "@devpad/schema/inbox";
 import { log_diag } from "../printer.js";
 import { POLL_INTERVAL_MS } from "./daemon.js";
 import {
@@ -34,7 +34,8 @@ const cp = (code_point: number): string => String.fromCodePoint(code_point);
 const DOT = cp(0xb7);
 const DASH = cp(0x2014);
 
-const KIND_GLYPHS: Record<InboxItemKind, string> = {
+const KIND_GLYPHS: Record<InboxEntry["kind"], string> = {
+	review: cp(0x25c6),
 	unblocked: cp(0x25b6),
 	issue_opened: cp(0x2295),
 	issue_reopened: cp(0x21bb),
@@ -43,7 +44,8 @@ const KIND_GLYPHS: Record<InboxItemKind, string> = {
 	unmapped_repo: "?",
 };
 
-const KIND_GLYPHS_ASCII: Record<InboxItemKind, string> = {
+const KIND_GLYPHS_ASCII: Record<InboxEntry["kind"], string> = {
+	review: "*",
 	unblocked: ">",
 	issue_opened: "+",
 	issue_reopened: "~",
@@ -52,7 +54,7 @@ const KIND_GLYPHS_ASCII: Record<InboxItemKind, string> = {
 	unmapped_repo: "?",
 };
 
-export const kind_glyph = (kind: InboxItemKind, ascii: boolean): string =>
+export const kind_glyph = (kind: InboxEntry["kind"], ascii: boolean): string =>
 	(ascii ? KIND_GLYPHS_ASCII : KIND_GLYPHS)[kind];
 
 /** Relative age of `changed_at` against `now` (ms epoch): `45s`, `3m`, `2h`, `9d`, `?`. */
@@ -70,17 +72,21 @@ export const format_age = (changed_at: string, now: number): string => {
 
 export type FormatItemOptions = { ascii?: boolean; now?: number };
 
-/** One picker line: `<glyph> <repo>#<n>|repo <title> · <project> · <age>`. */
-export const format_inbox_item = (item: InboxItem, options: FormatItemOptions = {}): string => {
+const picker_line = (item: InboxEntry, options: FormatItemOptions): string => {
 	const glyph = kind_glyph(item.kind, options.ascii ?? false);
 	const age = format_age(item.changed_at, options.now ?? Date.now());
 	if (item.kind === "unmapped_repo") {
 		return `${glyph} ${item.repo} (${String(item.open_count)} open) ${DOT} unmapped ${DOT} ${age}`;
 	}
-	const task = item.task;
+	if (item.kind === "review") return `${glyph} ${item.title} ${DOT} ${age}`;
+	const title = item.task.title;
 	const repo_part = "issue" in item ? `${item.issue.repo}#${String(item.issue.number)}` : (item.project?.repo ?? DASH);
-	return `${glyph} ${repo_part} ${task.title} ${DOT} ${item.project?.slug ?? DASH} ${DOT} ${age}`;
+	return `${glyph} ${repo_part} ${title} ${DOT} ${item.project?.slug ?? DASH} ${DOT} ${age}`;
 };
+
+/** One picker line: `<glyph> <repo>#<n>|repo <title> · <project> · <age>`; a review's title names its project. */
+export const format_inbox_item = (item: InboxEntry, options: FormatItemOptions = {}): string =>
+	printable(picker_line(item, options));
 
 /** Unicode glyphs unless every locale variable declines UTF-8 (safe default). */
 export const should_use_ascii = (env: Record<string, string | undefined> = process.env): boolean => {
@@ -165,8 +171,11 @@ export const prompt_fzf = async (
 			"inbox> ",
 			"--header",
 			"enter=open  ctrl-a=accept  ctrl-d=dismiss",
+			// two items can read the same, so each line carries its index, hidden from view
+			"--delimiter=\t",
+			"--with-nth=2..",
 		],
-		{ stdin: `${lines.join("\n")}\n` },
+		{ stdin: lines.map((line, i) => `${String(i + 1)}\t${line}\n`).join("") },
 	);
 	if (!run.ok) return err(run.error);
 	if (run.value.code === 130) return ok(null);
@@ -177,8 +186,9 @@ export const prompt_fzf = async (
 	const parts = trimmed === "" ? [] : trimmed.split("\n");
 	const selection = parts.length === 0 ? null : parts[parts.length - 1];
 	if (selection === null) return ok(null);
-	const index = lines.indexOf(selection) + 1;
-	if (index < 1) return err("fzf returned a line that is not in the list");
+	const index = Number(selection.slice(0, selection.indexOf("\t")));
+	if (!Number.isInteger(index) || index < 1 || index > lines.length)
+		return err("fzf returned a line that is not in the list");
 	const key = parts.length >= 2 ? parts[parts.length - 2] : "";
 	if (key === "ctrl-a") return ok({ action: "accept", index });
 	if (key === "ctrl-d") return ok({ action: "dismiss", index });
@@ -202,15 +212,16 @@ const prompt_numbered = async (lines: string[]): Promise<Result<PickChoice | nul
 	return parse_pick_choice(answer.ok ? answer.value : "", lines.length);
 };
 
-const describe_item = (item: InboxItem): string => {
+const describe_item = (item: InboxEntry): string => {
 	if (item.kind === "unmapped_repo") return `${item.repo} (${String(item.open_count)} open)`;
+	if (item.kind === "review") return printable(item.title);
 	return "issue" in item ? `${item.issue.repo}#${String(item.issue.number)}` : item.key;
 };
 
 const apply_choice = async (
 	deps: InboxGlueDeps,
 	choice: PickChoice,
-	item: InboxItem,
+	item: InboxEntry,
 ): Promise<Result<void, string>> => {
 	if (choice.action === "open") {
 		const opened = await deps.open(item);
@@ -220,7 +231,9 @@ const apply_choice = async (
 	}
 	const acked = choice.action === "accept" ? await deps.accept(item.key) : await deps.dismiss(item.key);
 	if (!acked.ok) return err(`${choice.action} ${item.key} failed: ${acked.error}`);
-	write_stdout(`${choice.action}ed ${describe_item(item)}`);
+	// accepting a review only opens its page: nothing is decided from the terminal
+	const done = choice.action === "accept" && item.kind === "review" ? "opened" : `${choice.action}ed`;
+	write_stdout(`${done} ${describe_item(item)}`);
 	return ok(undefined);
 };
 
@@ -251,7 +264,8 @@ const empty_screen = (state: InboxStateFile, now: number): string =>
 		"",
 		...poll_lines(state, now),
 		"",
-		"Unblocked tasks, GitHub issues and tasks that need you show up here.",
+		"Unblocked tasks, GitHub issues and anything waiting on you show up here:",
+		"tasks, deploy approvals, sign-offs, blocking comments and scan reviews.",
 		"",
 		"q to close",
 	].join("\n");
@@ -278,7 +292,7 @@ const watch_empty = async (
 ): Promise<Result<InboxStateFile | null, string>> => {
 	const state = await load_state(deps);
 	if (!state.ok) return state;
-	if (state.value.items.length > 0) {
+	if (inbox_entries(state.value).length > 0) {
 		screen.write(CLEAR);
 		return state;
 	}
@@ -295,7 +309,7 @@ const next_state = async (
 	terminal: InboxTerminal,
 ): Promise<Result<InboxStateFile | null, string>> => {
 	const state = await load_state(deps);
-	if (!state.ok || state.value.items.length > 0) return state;
+	if (!state.ok || inbox_entries(state.value).length > 0) return state;
 	if (!terminal.interactive()) {
 		write_stdout("inbox empty");
 		return ok(null);
@@ -318,7 +332,8 @@ const pick_from_list = async (deps: InboxGlueDeps, proc: InboxGlueProcess): Prom
 	const state = await next_state(deps, proc.terminal);
 	if (!state.ok) return err(state.error);
 	if (state.value === null) return ok(undefined);
-	const { items, last_error } = state.value;
+	const { last_error } = state.value;
+	const items = inbox_entries(state.value);
 	if (last_error !== null) {
 		log_diag(`last poll failed - ${last_error}`);
 	}

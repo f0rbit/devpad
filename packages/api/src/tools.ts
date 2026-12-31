@@ -1401,6 +1401,7 @@ export const tools: Record<string, ToolDefinition> = {
 		description:
 			"The user's inbox — what changed for THEM since the last poll: tasks unblocked by a completed blocker, upstream issues opened/reopened on mirrored repos, tasks waiting on the human (kind:human), completions shipped via a GitHub release, and installed repos with open issues not mapped to any project yet. " +
 			"Pass the `cursor` you received last time for a delta; omit it for the full current set (the answer says which via `reset`, and you MUST store the returned `cursor` either way). " +
+			"`reviews` is everything else waiting on the human right now (deploy approvals, sign-offs, blocking doc comments, scan reviews), always the full set. These are for the human to decide on the web page at `path`: report them, and never act on or dismiss them yourself. " +
 			"Each item carries a stable `key` — pass it to devpad_inbox_dismiss to hide it permanently.",
 		inputSchema: z.object({
 			cursor: z
@@ -1416,7 +1417,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_inbox_digest: define_tool({
 		name: "devpad_inbox_digest",
 		description:
-			"The digest view of the user's inbox, grouped: unblocked tasks, tasks waiting on the human, mirrored issues closed but still waiting on a release (complete_on: released), tasks stale for 7+ days with no activity or claim, and installed repos with open issues not mapped to a project. Read-only — use devpad_inbox_list + devpad_inbox_dismiss to work the queue item by item.",
+			"The digest view of the user's inbox, grouped: unblocked tasks, tasks waiting on the human, mirrored issues closed but still waiting on a release (complete_on: released), tasks stale for 7+ days with no activity or claim, installed repos with open issues not mapped to a project, and `reviews` (decisions only the human can make on the web page at `path`; report them, never act on them). Read-only — use devpad_inbox_list + devpad_inbox_dismiss to work the queue item by item.",
 		inputSchema: z.object({}),
 		execute: async (client) => unwrap(await client.inbox.digest()),
 	}),

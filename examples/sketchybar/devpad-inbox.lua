@@ -5,7 +5,9 @@
 --
 --   {
 --     total      = <int>,   -- all open inbox items
---     needs_you  = <int>,   -- items waiting on a human decision
+--     needs_you  = <int>,   -- items waiting on a human: tasks, deploy approvals,
+--                           -- sign-offs, blocking comments and scan reviews
+--                           -- (kind "review"; repo may be absent)
 --     by_project = { slug = <int>, ... },
 --     items = {
 --       { key = "...", kind = "...", title = "...", repo = "owner/name", number = <int> },
@@ -70,7 +72,7 @@ local function apply_popup(items)
 
   for i, item in ipairs(items) do
     if i > MAX_POPUP_ROWS then break end
-    local ref = item.repo or "—"
+    local ref = item.repo or (item.kind == "review" and "waiting" or "—")
     if item.number then ref = ref .. "#" .. item.number end
     local row = sbar.add("item", inbox.name .. ".popup." .. i, {
       position = "popup." .. inbox.name,

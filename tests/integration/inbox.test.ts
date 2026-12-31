@@ -9,6 +9,8 @@ import {
 	task_event,
 	task_issue,
 	task_link,
+	todo_updates,
+	tracker_result,
 	user,
 } from "@devpad/schema/database/schema";
 import { inbox_digest_wire, inbox_dismissed_wire, inbox_list_wire } from "@devpad/schema/inbox";
@@ -601,6 +603,55 @@ describe("devpad-inbox inbox/dismiss/digest endpoints (task 3.1)", () => {
 		expect(keys_of(digest.stale)).not.toContain(`stale:${young}`);
 	});
 
+	test("reviews are sent only with ?include=reviews; without it the body keeps its old shape", async () => {
+		const scan_id = await with_test_db(async (db) => {
+			const tracked = await db
+				.insert(tracker_result)
+				.values({ project_id: PROJECT_A, data: [] })
+				.returning({ id: tracker_result.id });
+			const rows = await db
+				.insert(todo_updates)
+				.values({ project_id: PROJECT_A, new_id: tracked[0].id, data: [] })
+				.returning({ id: todo_updates.id });
+			return rows[0].id;
+		});
+		const key = `review:scan_diff:${String(scan_id)}`;
+		const get = async (path: string, token: string): Promise<Record<string, unknown>> =>
+			json_of(await fetch(`${TEST_BASE_URL}${path}`, { headers: bearer_auth(token) }));
+
+		const plain = await get("/inbox", api_key_a);
+		expect(Object.keys(plain).toSorted()).toEqual(["cursor", "items", "reset"]);
+		expect(keys_of(plain.items)).not.toContain(key);
+		const plain_digest = await get("/inbox/digest", api_key_a);
+		expect(Object.keys(plain_digest).toSorted()).toEqual([
+			"needs_you",
+			"stale",
+			"unblocked",
+			"unmapped_repos",
+			"unreleased",
+		]);
+
+		const page = await get("/inbox?include=reviews", api_key_a);
+		expect(inbox_list_wire.safeParse(page).success).toBe(true);
+		expect(keys_of(page.reviews)).toContain(key);
+		const groups = await get("/inbox/digest?include=reviews", api_key_a);
+		expect(inbox_digest_wire.safeParse(groups).success).toBe(true);
+		expect(keys_of(groups.reviews)).toContain(key);
+		expect(keys_of((await get("/inbox?include=reviews", scoped_key_a)).reviews)).toContain(key);
+		expect(keys_of((await get("/inbox?include=reviews", api_key_b)).reviews)).not.toContain(key);
+
+		// a project-scoped key sees neither another project's review nor one with no project, on both endpoints
+		for (const path of ["/inbox?include=reviews", "/inbox/digest?include=reviews"]) {
+			const reviews = (await get(path, scoped_key_a)).reviews as Array<{ project: { id: string } | null }>;
+			expect(reviews.filter((review) => review.project?.id !== PROJECT_A)).toEqual([]);
+		}
+
+		await with_test_db(async (db) => {
+			await db.delete(todo_updates).where(sql`id = ${scan_id}`);
+		});
+		expect(keys_of((await get("/inbox?include=reviews", api_key_a)).reviews)).not.toContain(key);
+	});
+
 	test("negative auth: unauthenticated is 401 everywhere; the check principal is denied (personal reads)", async () => {
 		const anonymous_list = await get_inbox({});
 		expect(anonymous_list.status).toBe(401);
@@ -616,6 +667,10 @@ describe("devpad-inbox inbox/dismiss/digest endpoints (task 3.1)", () => {
 		expect(check_digest.status).toBe(403);
 		const check_dismiss = await post_dismiss(check_auth(check_token), "unblocked:whatever");
 		expect(check_dismiss.status).toBe(403);
+		for (const path of ["/inbox?include=reviews", "/inbox/digest?include=reviews"]) {
+			const denied = await fetch(`${TEST_BASE_URL}${path}`, { headers: check_auth(check_token) });
+			expect(denied.status).toBe(403);
+		}
 
 		// A bad cursor is a 400, not a 500.
 		const bad_cursor = await get_inbox(bearer_auth(api_key_a), -5);

@@ -16,7 +16,13 @@
 import * as node_fs from "node:fs";
 import { resolve } from "node:path";
 import { err, ok, try_catch, try_catch_async, type Result } from "@f0rbit/corpus";
-import type { InboxItem, InboxMachineConfig, InboxStateFile } from "@devpad/schema/inbox";
+import {
+	inbox_entries,
+	type InboxEntry,
+	type InboxItem,
+	type InboxMachineConfig,
+	type InboxStateFile,
+} from "@devpad/schema/inbox";
 import type { Plugin } from "@opencode/plugin/tui";
 import { inbox_config_path, inbox_state_path } from "../inbox/paths";
 import { env_from_process, type DirEnv } from "../inbox/runtime";
@@ -149,19 +155,19 @@ const plugin: Plugin.Definition = {
 			return value;
 		};
 
-		const workspace_for = (item: InboxItem, config: InboxMachineConfig | null): string | null => {
+		const workspace_for = (item: InboxEntry, config: InboxMachineConfig | null): string | null => {
 			const repo = item_repo(item);
 			if (repo === null || config === null) return null;
 			return resolve_workspace(repo, config, env, is_dir);
 		};
 
 		/** Items of `state` whose repo resolves to this directory or one of its worktrees. */
-		const matching_items = (state: InboxStateFile, directory: string): InboxItem[] => {
+		const matching_items = (state: InboxStateFile, directory: string): InboxEntry[] => {
 			const config = load_config();
 			const common_dir = common_dir_of(directory);
 			const by_repo = new Map<string, string | null>();
-			const matched: InboxItem[] = [];
-			for (const item of state.items) {
+			const matched: InboxEntry[] = [];
+			for (const item of inbox_entries(state)) {
 				const repo = item_repo(item);
 				if (repo === null) continue;
 				let workspace = by_repo.get(repo);
@@ -261,7 +267,26 @@ const plugin: Plugin.Definition = {
 			await deliver_pending();
 		};
 
-		const accept = async (item: InboxItem): Promise<void> => {
+		/** A review is decided on its page: open it, never prompt an agent with it. */
+		const open_review = async (item: InboxEntry): Promise<void> => {
+			const opened = await run_cli(["inbox", "accept", item.key]);
+			if (opened.ok) {
+				mark_seen(item.key);
+				return;
+			}
+			report(`open ${item.key} failed`, opened.error);
+			context.ui.toast.show({
+				title: "devpad inbox",
+				message: "could not open the page — check the devpad CLI",
+				variant: "error",
+			});
+		};
+
+		const accept = async (item: InboxEntry): Promise<void> => {
+			if (item.kind === "review") {
+				await open_review(item);
+				return;
+			}
 			if (item.kind === "unmapped_repo") {
 				mark_seen(item.key);
 				context.ui.toast.show({
@@ -290,7 +315,7 @@ const plugin: Plugin.Definition = {
 			if (await deliver(item, session_id)) mark_seen(item.key);
 		};
 
-		const dismiss = async (item: InboxItem): Promise<void> => {
+		const dismiss = async (item: InboxEntry): Promise<void> => {
 			const acked = await run_cli(["inbox", "dismiss", item.key]);
 			if (acked.ok) {
 				mark_seen(item.key);
@@ -309,7 +334,7 @@ const plugin: Plugin.Definition = {
 			});
 		};
 
-		const act_for = (items: readonly InboxItem[], key: string, action: "accept" | "dismiss"): void => {
+		const act_for = (items: readonly InboxEntry[], key: string, action: "accept" | "dismiss"): void => {
 			context.ui.dialog.clear();
 			const chosen = items.find((entry) => entry.key === key);
 			if (chosen === undefined) return;
@@ -330,7 +355,8 @@ const plugin: Plugin.Definition = {
 			if (items.length === 0) {
 				await context.ui.dialog.alert({
 					title: "devpad inbox",
-					message: "Nothing for this directory. Unblocked tasks, GitHub issues and tasks that need you show up here.",
+					message:
+						"Nothing for this directory. Unblocked tasks, GitHub issues and anything waiting on you show up here.",
 				});
 				return;
 			}
@@ -339,7 +365,7 @@ const plugin: Plugin.Definition = {
 				options: items.map((item) => ({
 					title: item_line(item),
 					value: item.key,
-					description: item.task?.url ?? undefined,
+					description: item.kind === "review" ? item.path : (item.task?.url ?? undefined),
 				})),
 				actions: [
 					{
