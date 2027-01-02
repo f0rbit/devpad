@@ -23,7 +23,9 @@ devpad federates with `@f0rbit/pulse` (analytics + observability, separate Cloud
 
 - `packages/worker/src/routes/v1/pulse.ts` is a server-to-server forwarder. It holds `pulse_internal_key` (config-injected) and forwards to `pulse_api_base` after rewriting `/v1/pulse/<rest>` → `/<rest>`.
 - Ownership enforcement is per-route via `doesUserOwnProject` from `packages/core/src/services/projects.ts`. Pulse trusts whatever devpad forwards — the boundary is here, not upstream.
-- 60s edge cache on `GET /summary | /errors | /logs | /latency`. None on `/events` or `/admin/*`.
+- API keys need scope `devpad`, `pulse` or `all` on every proxy route (`devpad` is the default type the MCP tools use).
+- Cache headers are always private: `private, max-age=60` on `GET /summary | /errors | /latency`, `private, no-store` on everything else.
+- `GET /api/auth/session` returns `project_id` for a project-scoped key, which pulse needs to recognise one.
 - Pulse-unreachable (fetch failure or network 502) maps to 503 with `{ error: "pulse_unreachable" }`. Treat 503 as "pulse not deployed yet," not as an error in dashboard pages.
 
 ### ApiClient — `client.pulse.*`

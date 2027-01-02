@@ -6,10 +6,22 @@ import { z } from "zod";
 import type { AppContext } from "../../bindings.js";
 import { upstream_url } from "../../lib/upstream-url.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
+import {
+	is_project_scope_denied,
+	PULSE_KEY_SCOPES,
+	project_scope_of,
+	require_key_scope,
+} from "../../middleware/scope-guard.js";
 import { contentful_status } from "../../utils/response.js";
 
 const app = new Hono<AppContext>();
+
+app.use("*", async (c, next) => {
+	await next();
+	if (c.res.headers.get("Cache-Control")?.startsWith("private")) return;
+	c.header("Cache-Control", "private, no-store");
+});
+app.use("*", require_key_scope(PULSE_KEY_SCOPES));
 
 type ForwardOpts = {
 	/** Upstream path, one entry per segment — ids go in as their own entry. */
@@ -193,6 +205,9 @@ const guard_owned_sub = async (c: Context<AppContext>, id: string): Promise<Resp
 
 /* --------------------------------------------------------------------- reads */
 
+/** Reports are per-user data: never store them in a shared cache. */
+const REPORT_CACHE = "private, max-age=60";
+
 app.get("/summary/:project_id", requireAuth, async (c) => {
 	const project_id = project_param(c);
 	if (!project_id) return c.json({ error: "Project ID required" }, 400);
@@ -200,7 +215,7 @@ app.get("/summary/:project_id", requireAuth, async (c) => {
 	const guard = await guard_project_owner(c, project_id);
 	if (guard) return guard;
 
-	c.header("Cache-Control", "public, max-age=60");
+	c.header("Cache-Control", REPORT_CACHE);
 	return forward_to_pulse(c, { path: ["summary", project_id], forward_query: true });
 });
 
@@ -221,7 +236,7 @@ app.get("/errors/:project_id", requireAuth, async (c) => {
 	const guard = await guard_project_owner(c, project_id);
 	if (guard) return guard;
 
-	c.header("Cache-Control", "public, max-age=60");
+	c.header("Cache-Control", REPORT_CACHE);
 	return forward_to_pulse(c, { path: ["errors", project_id], forward_query: true });
 });
 
@@ -242,7 +257,7 @@ app.get("/latency/:project_id", requireAuth, async (c) => {
 	const guard = await guard_project_owner(c, project_id);
 	if (guard) return guard;
 
-	c.header("Cache-Control", "public, max-age=60");
+	c.header("Cache-Control", REPORT_CACHE);
 	return forward_to_pulse(c, { path: ["latency", project_id], forward_query: true });
 });
 

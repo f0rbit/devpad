@@ -15,6 +15,7 @@ description: "devpad's D1/SQLite layer: the Database type, Drizzle schema, migra
 - All service functions in `packages/core/src/services/` take `db: Database`
 - `drizzle-orm` is deduplicated via root `package.json` overrides
 - Blog's `DrizzleDB` and Media's `Database` are both re-exports of the unified `Database` type
+- New project ids are always made by the server. In `upsertProject` a client-supplied id only selects an existing project; a test that needs a fixed id inserts the row directly.
 
 ### Drizzle / D1 invariants (Phase 8)
 

@@ -165,6 +165,7 @@ app.get("/session", async (c) => {
 	const session = c.get("session");
 
 	const api_key_scope = c.get("api_key_scope");
+	const api_key_project_id = c.get("api_key_project_id");
 	if (!user) {
 		return c.json({ authenticated: false, user: null, session: null });
 	}
@@ -193,6 +194,7 @@ app.get("/session", async (c) => {
 				},
 		session: session ? { id: session.id } : null,
 		...(api_key_scope && { scope: api_key_scope }),
+		...(api_key_project_id && { project_id: api_key_project_id }),
 	});
 });
 

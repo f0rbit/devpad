@@ -4,6 +4,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppContext } from "../../../bindings.js";
+import { require_mint_scope } from "../../../middleware/scope-guard.js";
 import { response, valid } from "../../../utils/response.js";
 import { withAuth } from "./auth.js";
 
@@ -24,8 +25,12 @@ tokensRouter.get(
 	}),
 );
 
+// A blog token is an API key, so issuing or re-enabling one follows the key-creation rule.
+const require_blog_mint = require_mint_scope("blog");
+
 tokensRouter.post(
 	"/",
+	require_blog_mint,
 	zValidator("json", AccessKeyCreateSchema),
 	withAuth(async (c, user, ctx) => {
 		const data = valid(c, "json") as z.infer<typeof AccessKeyCreateSchema>;
@@ -37,6 +42,7 @@ tokensRouter.post(
 
 tokensRouter.put(
 	"/:id",
+	require_blog_mint,
 	zValidator("param", TokenIdSchema),
 	zValidator("json", AccessKeyUpdateSchema),
 	withAuth(async (c, user, ctx) => {

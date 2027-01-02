@@ -45,6 +45,21 @@ describe("projects API client integration", () => {
 		});
 	});
 
+	test("the server assigns a new project's id, so a supplied id grants nothing", async () => {
+		const supplied = "chamber-production";
+		const result = await t.client.projects.upsert({ ...TestDataFactory.createRealisticProject(), id: supplied });
+		if (!result.ok) throw new Error(`Failed to create project: ${result.error.message}`);
+		t.cleanup.registerProject(result.value);
+
+		expect(result.value.id).not.toBe(supplied);
+		expect(result.value.id).toStartWith("project_");
+
+		const report = await fetch(`${TEST_BASE_URL}/pulse/summary/${supplied}`, {
+			headers: { Authorization: `Bearer ${t.client.getApiKey()}` },
+		});
+		expect(report.status).toBe(403);
+	});
+
 	test("should update an existing project", async () => {
 		const projectData = TestDataFactory.createRealisticProject();
 		const result = await t.client.projects.create(projectData);

@@ -238,40 +238,28 @@ export async function upsertProject(
 	const final_owner_id = data.owner_id ?? previous?.owner_id ?? owner_id;
 	if (!final_owner_id) return err({ kind: "validation", errors: { owner_id: ["No owner_id provided"] } });
 
-	const exists = !!previous;
-
-	const { id: raw_id, force: _force, ...fields } = data;
-	const id = raw_id === "" || raw_id == null ? undefined : raw_id;
+	// A supplied id only selects an existing project; the server assigns every new one.
+	const { id: _id, force: _force, ...fields } = data;
 	const protection = auth_channel === "user" ? { protected: true } : data.force ? { protected: false } : {};
-	const provenance_fields = exists
+	const provenance_fields = previous
 		? { modified_by: auth_channel, ...protection }
 		: { created_by: auth_channel, modified_by: auth_channel };
 	const upsert = {
 		...fields,
-		...(id ? { id } : {}),
 		updated_at: new Date().toISOString(),
 		owner_id: final_owner_id,
 		...provenance_fields,
 	};
 
-	let result: Project | null = null;
-	if (exists && id) {
-		const update_result = await db.update(project).set(upsert).where(eq(project.id, id)).returning();
-		result = update_result.length > 0 ? update_result[0] : null;
-	} else {
-		const insert_result = await db
-			.insert(project)
-			.values(upsert)
-			.onConflictDoUpdate({ target: [project.id], set: upsert })
-			.returning();
-		result = insert_result.length > 0 ? insert_result[0] : null;
-	}
+	const rows = previous
+		? await db.update(project).set(upsert).where(eq(project.id, previous.id)).returning()
+		: await db.insert(project).values(upsert).returning();
 
-	if (!result) return err({ kind: "db_error", message: "Project operation failed - no result returned" });
+	const new_project = rows.at(0);
+	if (!new_project) return err({ kind: "db_error", message: "Project operation failed - no result returned" });
 
-	const new_project = result;
-	const action_type: ActionType = !exists ? "CREATE_PROJECT" : "UPDATE_PROJECT";
-	const action_desc = !exists
+	const action_type: ActionType = !previous ? "CREATE_PROJECT" : "UPDATE_PROJECT";
+	const action_desc = !previous
 		? "Created project"
 		: data.specification
 			? "Updated specification"

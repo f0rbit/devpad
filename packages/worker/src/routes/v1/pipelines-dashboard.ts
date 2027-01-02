@@ -22,7 +22,7 @@
  *  6. Optionally enrich with pulse `GET /summary` — if pulse is unreachable
  *     or unconfigured, we still render the response with `pulse: null`
  *     (NOT a 503). The dashboard is run-data first; pulse is best-effort.
- *  6. Stamp `Cache-Control: public, max-age=30` (shorter than pulse's 60s
+ *  6. Stamp `Cache-Control: private, max-age=30` (shorter than pulse's 60s
  *     since pipeline state changes more frequently).
  *  7. Contract check (verification-hardening 2.3c): the assembled body is
  *     parsed with `pipelines_dashboard_wire` before it is relayed; drift
@@ -40,7 +40,12 @@ import type { AppContext } from "../../bindings.js";
 import { is_record } from "../../lib/is-record.js";
 import { upstream_url } from "../../lib/upstream-url.js";
 import { requireAuth } from "../../middleware/auth.js";
-import { is_project_scope_denied, project_scope_of } from "../../middleware/scope-guard.js";
+import {
+	is_project_scope_denied,
+	key_scope_denial,
+	PULSE_KEY_SCOPES,
+	project_scope_of,
+} from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
 
@@ -209,7 +214,7 @@ const relay_dashboard = (c: Context<AppContext>, body: unknown): Response => {
 		c.get("log")?.warning("pipelines_contract_violation", { route: "/pipelines/dashboard", issues: issue_paths });
 		return c.json({ error: "pipelines_contract_violation" }, 502);
 	}
-	c.header("Cache-Control", "public, max-age=30");
+	c.header("Cache-Control", "private, max-age=30");
 	return c.json(parsed.data);
 };
 
@@ -283,7 +288,14 @@ app.get("/dashboard", requireAuth, async (c) => {
 	}
 
 	const combined = aggregate_snapshots(per_package);
-	const pulse = await try_pulse_summary(c, project_id);
+	// Run data is open to any key type; the analytics summary only to those the proxy accepts.
+	const pulse_denied = key_scope_denial(
+		c.get("auth_channel"),
+		c.get("api_key_scope"),
+		c.get("api_key_project_id"),
+		PULSE_KEY_SCOPES,
+	);
+	const pulse = pulse_denied ? null : await try_pulse_summary(c, project_id);
 	return relay_dashboard(c, { ...combined, pulse });
 });
 

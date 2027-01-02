@@ -1,7 +1,16 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { ApiClient } from "@devpad/api";
 import { setupIntegration } from "../shared/base-integration-test";
+import { TEST_BASE_URL } from "./setup";
+import { mint_key_as_user } from "./user-keys";
 
 const t = setupIntegration();
+
+// Creating a blog token takes a `blog` or `all` key; the shared client's is `devpad`.
+const blog: { client: ApiClient } = { client: t.client };
+beforeAll(async () => {
+	blog.client = new ApiClient({ api_key: await mint_key_as_user("blog"), base_url: TEST_BASE_URL });
+});
 
 const uniqueSlug = () => `test-post-${String(Date.now())}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -47,7 +56,7 @@ describe("blog API client integration", () => {
 	});
 
 	test("should create a blog token", async () => {
-		const result = await t.client.blog.tokens.create({
+		const result = await blog.client.blog.tokens.create({
 			name: `test-token-${String(Date.now())}`,
 			note: "Integration test",
 		});
@@ -240,7 +249,7 @@ describe("blog API client integration", () => {
 		});
 
 		test("should create a token", async () => {
-			const result = await t.client.blog.tokens.create({
+			const result = await blog.client.blog.tokens.create({
 				name: `test-token-crud-${String(Date.now())}`,
 				note: "Integration test token",
 			});

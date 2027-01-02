@@ -25,6 +25,8 @@ type StubContext = {
 	owns_project: boolean;
 	pulse_api_base?: string;
 	pulse_internal_key?: string;
+	key_scope?: string;
+	key_project_id?: string;
 };
 
 type Captured = {
@@ -105,7 +107,8 @@ const build_app = (
 			c.set("user", user_stub as never);
 			c.set("session", null);
 			c.set("auth_channel", "api");
-			c.set("api_key_scope", "pulse");
+			c.set("api_key_scope", stub.key_scope ?? "pulse");
+			c.set("api_key_project_id", stub.key_project_id ?? null);
 		} else {
 			c.set("user", null as never);
 			c.set("session", null);
@@ -131,6 +134,8 @@ const default_upstream = (status = 200, body: unknown = { ok: true }): ((req: Ca
 			headers: { "content-type": "application/json" },
 		});
 };
+
+const cache_of = (response: Response): string => response.headers.get("cache-control") ?? "";
 
 describe("/v1/pulse/* proxy", () => {
 	let teardown: (() => void) | null = null;
@@ -265,6 +270,83 @@ describe("/v1/pulse/* proxy", () => {
 		expect(res.status).toBe(204);
 		expect(captured[0]?.url).toBe("https://pulse.test/admin/keys/pkid_abc?project_id=proj_abc");
 		expect(captured[0]?.method).toBe("DELETE");
+	});
+
+	const configured: StubContext = {
+		user_id: "user_1",
+		owns_project: true,
+		pulse_api_base: "https://pulse.test",
+		pulse_internal_key: "internal_secret",
+	};
+
+	const routes: ReadonlyArray<{ method: string; path: string; body?: string }> = [
+		{ method: "GET", path: "/summary/proj_abc" },
+		{ method: "GET", path: "/events/proj_abc" },
+		{ method: "GET", path: "/errors/proj_abc" },
+		{ method: "GET", path: "/logs/proj_abc" },
+		{ method: "GET", path: "/latency/proj_abc" },
+		{ method: "GET", path: "/admin/subs?project_id=proj_abc" },
+		{ method: "GET", path: "/admin/subs/sub_1" },
+		{ method: "POST", path: "/admin/subs", body: JSON.stringify({ project_id: "proj_abc" }) },
+		{ method: "PATCH", path: "/admin/subs/sub_1", body: "{}" },
+		{ method: "DELETE", path: "/admin/subs/sub_1" },
+		{ method: "GET", path: "/admin/keys?project_id=proj_abc" },
+		{ method: "POST", path: "/admin/keys", body: JSON.stringify({ project_id: "proj_abc" }) },
+		{ method: "DELETE", path: "/admin/keys/pkid_abc?project_id=proj_abc" },
+	];
+
+	const call_all = async (stub: StubContext) => {
+		const { app, captured } = build_app(stub, default_upstream(200, { project_id: "proj_abc" }));
+		teardown = (app as unknown as { restore_env: () => void }).restore_env;
+		const responses: Response[] = [];
+		for (const route of routes) {
+			const init = { method: route.method, body: route.body };
+			responses.push(await app.fetch(new Request(`http://test/v1/pulse${route.path}`, init)));
+		}
+		teardown();
+		return { responses, captured };
+	};
+
+	it("marks every route private, whether it succeeds or is refused", async () => {
+		for (const stub of [configured, { ...configured, owns_project: false }, { ...configured, user_id: null }]) {
+			const { responses } = await call_all(stub);
+			expect(responses.map(cache_of).filter((value) => !value.startsWith("private"))).toEqual([]);
+		}
+	});
+
+	it("keeps reports briefly cacheable by the browser and stores nothing else", async () => {
+		const { responses } = await call_all(configured);
+		expect(responses.map(cache_of).slice(0, 5)).toEqual([
+			"private, max-age=60",
+			"private, no-store",
+			"private, max-age=60",
+			"private, no-store",
+			"private, max-age=60",
+		]);
+	});
+
+	it("serves every route to devpad and all keys on an owned project", async () => {
+		for (const key_scope of ["devpad", "all"]) {
+			const { responses } = await call_all({ ...configured, key_scope });
+			expect(responses.map((response) => response.status).filter((status) => status !== 200)).toEqual([]);
+		}
+	});
+
+	it("refuses blog and media keys on every route without calling pulse", async () => {
+		for (const key_scope of ["blog", "media"]) {
+			const { responses, captured } = await call_all({ ...configured, key_scope });
+			expect(responses.map((response) => response.status).filter((status) => status !== 403)).toEqual([]);
+			expect(captured.length).toBe(0);
+		}
+	});
+
+	it("404s a project-scoped key on another project without calling pulse", async () => {
+		const { app, captured } = build_app({ ...configured, key_project_id: "proj_other" }, default_upstream());
+		teardown = (app as unknown as { restore_env: () => void }).restore_env;
+
+		const res = await app.fetch(new Request("http://test/v1/pulse/summary/proj_abc"));
+		expect(res.status).toBe(404);
+		expect(captured.length).toBe(0);
 	});
 
 	it("maps upstream 503 to 503 'pulse_unreachable'", async () => {

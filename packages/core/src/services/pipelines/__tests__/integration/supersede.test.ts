@@ -50,7 +50,8 @@ const T0 = "2026-06-01T00:00:00.000Z";
 const T1 = "2026-06-01T01:00:00.000Z";
 const T2 = "2026-06-01T02:00:00.000Z";
 const T3 = "2026-06-01T03:00:00.000Z";
-const T_FAR = "2027-01-01T00:00:00.000Z";
+// Compared with rows stamped by the real clock, so no date this suite can reach.
+const T_FAR = "9999-01-01T00:00:00.000Z";
 const NOW = "2026-06-02T00:00:00.000Z";
 
 const COMMIT_A = "a".repeat(40);

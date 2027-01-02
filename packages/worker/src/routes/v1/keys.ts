@@ -7,8 +7,11 @@ import { requireAuth } from "../../middleware/auth.js";
 import {
 	filter_to_scope,
 	is_project_scope_denied,
+	mint_scope_denial,
+	mintScopeDeniedResponse,
 	project_scope_of,
 	projectScopeDeniedResponse,
+	require_key_scope,
 } from "../../middleware/scope-guard.js";
 
 const app = new Hono<AppContext>();
@@ -19,7 +22,9 @@ const create_key_schema = z.object({
 	project_id: z.string().optional(),
 });
 
-app.get("/", requireAuth, async (c) => {
+const require_key_admin = require_key_scope(["devpad", "all"]);
+
+app.get("/", requireAuth, require_key_admin, async (c) => {
 	const db = c.get("db");
 	const auth_user = c.get("user");
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);
@@ -50,24 +55,21 @@ app.post("/", requireAuth, async (c) => {
 	if (is_project_scope_denied(project_scope_of(c), parsed.data.project_id ?? null))
 		return projectScopeDeniedResponse(c);
 
-	const result = await keys.createApiKey(
-		db,
-		auth_user.id,
-		parsed.data.scope ?? "devpad",
-		parsed.data.name,
-		parsed.data.project_id,
-	);
+	const requested = parsed.data.scope ?? "devpad";
+	if (mint_scope_denial(c.get("auth_channel"), c.get("api_key_scope"), requested)) return mintScopeDeniedResponse(c);
+
+	const result = await keys.createApiKey(db, auth_user.id, requested, parsed.data.name, parsed.data.project_id);
 	if (!result.ok) return c.json({ error: "Failed to create API key" }, 500);
 
 	c.get("log")?.info("api_key_minted", {
 		user_id: auth_user.id,
-		scope: parsed.data.scope ?? "devpad",
+		scope: requested,
 		project_id: parsed.data.project_id ?? null,
 	});
 	return c.json({ message: "API key created successfully", key: result.value });
 });
 
-app.delete("/:key_id", requireAuth, async (c) => {
+app.delete("/:key_id", requireAuth, require_key_admin, async (c) => {
 	const db = c.get("db");
 	const auth_user = c.get("user");
 	if (!auth_user) return c.json({ error: "Unauthorized" }, 401);

@@ -2,20 +2,19 @@ import { beforeAll } from "bun:test";
 import { ApiClient } from "@devpad/api";
 import type { IntegrationContext } from "../shared/base-integration-test";
 import { TEST_BASE_URL } from "./setup";
+import { mint_key_as_user } from "./user-keys";
 
 /**
  * Media routes accept only `all`/`media` API keys (task 1.5); the shared
  * integration client's key is `devpad`-scoped. Media suites mint an `all`
- * key through the shared client and talk to media with it. Register AFTER
- * `setupIntegration()` so the shared client exists when this hook runs.
+ * key as the signed-in user and talk to media with it. Register AFTER
+ * `setupIntegration()` so the test user exists when this hook runs.
  */
-export const setup_media_client = (t: IntegrationContext): { client: ApiClient } => {
+export const setup_media_client = (_t: IntegrationContext): { client: ApiClient } => {
 	const media: { client: ApiClient | null } = { client: null };
 
 	beforeAll(async () => {
-		const minted = await t.client.auth.keys.create({ name: "media-integration", scope: "all" });
-		if (!minted.ok) throw new Error(`mint media key failed: ${minted.error.message}`);
-		media.client = new ApiClient({ api_key: minted.value.key.raw_key, base_url: TEST_BASE_URL });
+		media.client = new ApiClient({ api_key: await mint_key_as_user("all"), base_url: TEST_BASE_URL });
 	});
 
 	return {
