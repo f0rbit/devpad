@@ -130,9 +130,9 @@ const fill_project_fields = (input: UpsertProjectInput, previous: Project | null
 
 // `devpad_projects_upsert` normaliser: `id` absent → create (project_id
 // defaults to the slugified name); `id` present → update, merging omitted
-// fields from the current project. An unknown id (404) is a create with a
-// caller-chosen id, as the route allows; any other fetch failure fails loudly
-// rather than null-filling a possibly-valid id.
+// fields from the current project. An unknown id (404) is a create, and the
+// server assigns the id; any other fetch failure fails loudly rather than
+// null-filling a possibly-valid id.
 export const normalise_project_upsert = async (
 	client: ApiClient,
 	input: UpsertProjectInput,
@@ -170,7 +170,7 @@ export const tools: Record<string, ToolDefinition> = {
 	devpad_projects_upsert: define_tool({
 		name: "devpad_projects_upsert",
 		description:
-			"Create or update a project. Omit id to create: only name is required (project_id defaults to the slugified name, other fields default to null/DB defaults). Supply the id of an existing project to update it: omitted fields keep their current values (an unknown id creates a project with that id). Set deleted=true to delete. Returns 409 if entity is protected by user - pass force=true to override.",
+			"Create or update a project. Omit id to create: only name is required (project_id defaults to the slugified name, other fields default to null/DB defaults). Supply the id of an existing project to update it: omitted fields keep their current values (an unknown id creates a new project with a server-assigned id). Set deleted=true to delete. Returns 409 if entity is protected by user - pass force=true to override.",
 		inputSchema: upsert_project_input,
 		execute: async (client, input) =>
 			unwrap(await client.projects.upsert(await normalise_project_upsert(client, input))),

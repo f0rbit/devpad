@@ -19,7 +19,7 @@ import pipelines_dashboard_routes from "../routes/v1/pipelines-dashboard.js";
  *   - 403 forbidden: ownership check happens BEFORE any pipeline_* read
  *   - 401 unauthorized when no user is set
  *   - pulse-unreachable → `pulse: null`, response still 200 (NOT 503)
- *   - Cache-Control: public, max-age=30 stamped on success
+ *   - Cache-Control: private, max-age=30 stamped on success
  */
 
 const PROJECT_ID = "proj_test";
@@ -112,6 +112,7 @@ const seed_baseline = async (db: Database, opts: { with_runs?: boolean } = {}): 
 
 type BuildOpts = {
 	authed?: boolean;
+	key_scope?: string;
 	pulse_api_base?: string;
 	pulse_internal_key?: string;
 	pulse_upstream?: ((req: { url: string; method: string }) => Response) | null;
@@ -154,7 +155,7 @@ const build_app = (
 			c.set("user", user_stub as never);
 			c.set("session", null);
 			c.set("auth_channel", "api");
-			c.set("api_key_scope", "pipelines");
+			c.set("api_key_scope", opts.key_scope ?? "devpad");
 		} else {
 			c.set("user", null as never);
 			c.set("session", null);
@@ -197,7 +198,7 @@ describe("/v1/pipelines/dashboard", () => {
 
 		const res = await app.fetch(new Request(`http://test/v1/pipelines/dashboard?project_id=${PROJECT_ID}`));
 		expect(res.status).toBe(200);
-		expect(res.headers.get("cache-control")).toBe("public, max-age=30");
+		expect(res.headers.get("cache-control")).toBe("private, max-age=30");
 
 		const raw: unknown = await res.json();
 		const body = raw as DashboardResponseBody;
@@ -206,6 +207,25 @@ describe("/v1/pipelines/dashboard", () => {
 		expect(body.latency_p50_ms).toBe(5 * 60_000);
 		expect(body.pulse).not.toBeNull();
 		expect(body.pulse?.totals.requests).toBe(99);
+	});
+
+	it.each(["blog", "media"])("a %s key gets the run data without the pulse summary", async (key_scope) => {
+		const db = make_db();
+		await seed_baseline(db, { with_runs: true });
+		const { app, restore, captured } = build_app(db, {
+			authed: true,
+			key_scope,
+			pulse_api_base: "https://pulse.test",
+			pulse_internal_key: "internal_secret",
+			pulse_upstream: () => Response.json({ totals: { requests: 99 } }),
+		});
+		teardown = restore;
+
+		const res = await app.fetch(new Request(`http://test/v1/pipelines/dashboard?project_id=${PROJECT_ID}`));
+		expect(res.status).toBe(200);
+		const body: unknown = await res.json();
+		expect(body).toMatchObject({ run_counts: { total: 1 }, pulse: null });
+		expect(captured).toEqual([]);
 	});
 
 	it("403: ownership check fails BEFORE any pipeline read", async () => {

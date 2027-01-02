@@ -8,6 +8,7 @@ import { setupIntegration } from "../shared/base-integration-test";
 import { createUserSessionCookie } from "../shared/test-utils";
 import { TestDataFactory } from "./factories";
 import { TEST_BASE_URL, TEST_USER_ID } from "./setup";
+import { mint_key_as_user } from "./user-keys";
 
 /**
  * task 1.5 — media routes: 401 (never 500) without auth, the API-key scope
@@ -41,12 +42,6 @@ const bearer = (key: string, init: RequestOptions = {}): RequestInit => ({
 const json_of = async (response: Response): Promise<unknown> => {
 	const body: unknown = await response.json();
 	return body;
-};
-
-const mint_key = async (scope: "devpad" | "blog" | "media" | "pulse" | "all", project_id?: string): Promise<string> => {
-	const result = await t.client.auth.keys.create({ name: `media-routes-${scope}`, scope, project_id });
-	if (!result.ok) throw new Error(`mint ${scope} key failed: ${result.error.message}`);
-	return result.value.key.raw_key;
 };
 
 const check_session = (): SessionIntrospectionResult => ({
@@ -85,12 +80,12 @@ describe("media routes (task 1.5)", () => {
 		state.project_id = project.value.id;
 
 		state.keys = {
-			devpad: await mint_key("devpad"),
-			blog: await mint_key("blog"),
-			pulse: await mint_key("pulse"),
-			media: await mint_key("media"),
-			all: await mint_key("all"),
-			project_scoped: await mint_key("all", state.project_id),
+			devpad: await mint_key_as_user("devpad"),
+			blog: await mint_key_as_user("blog"),
+			pulse: await mint_key_as_user("pulse"),
+			media: await mint_key_as_user("media"),
+			all: await mint_key_as_user("all"),
+			project_scoped: await mint_key_as_user("all", state.project_id),
 		};
 		// the shared client's key is `devpad`-scoped, which media now refuses
 		media.client = new ApiClient({ api_key: state.keys.all, base_url: TEST_BASE_URL });

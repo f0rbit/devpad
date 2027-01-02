@@ -61,6 +61,9 @@ export type ApiKeyScope = "devpad" | "blog" | "media" | "pulse" | "all";
 
 export type KeyScopeDenial = "scope" | "project_scoped";
 
+/** Key types that may see analytics data, by the proxy or by any route that embeds it. */
+export const PULSE_KEY_SCOPES: readonly ApiKeyScope[] = ["devpad", "pulse", "all"];
+
 export type KeyScopeOptions = {
 	/** `"deny"` additionally rejects a project-scoped key outright (account-level data). */
 	project_scoped?: "deny";
@@ -87,6 +90,36 @@ export const key_scope_denial = (
 	if (scope === null || !(allowed as readonly string[]).includes(scope)) return "scope";
 	return null;
 };
+
+/**
+ * Who may create a key of type `requested`: a signed-in person any type, an
+ * `all` key any type, any other API key only its own type.
+ */
+export const mint_scope_denial = (
+	channel: AuthChannel,
+	caller_scope: string | null,
+	requested: ApiKeyScope,
+): "scope" | null => {
+	if (channel === "user") return null;
+	if (channel === "api" && (caller_scope === "all" || caller_scope === requested)) return null;
+	return "scope";
+};
+
+export function mintScopeDeniedResponse(c: Context<AppContext>) {
+	c.get("log")?.warning("key_mint_denied", { path: c.req.path });
+	return c.json({ error: "insufficient_scope", message: "This API key can only create keys of its own type" }, 403);
+}
+
+/**
+ * Route middleware for routes that issue a `requested`-type key covering all
+ * of a user's projects, so project-scoped callers are denied too.
+ */
+export const require_mint_scope =
+	(requested: ApiKeyScope) => async (c: Context<AppContext>, next: () => Promise<void>) => {
+		if (mint_scope_denial(c.get("auth_channel"), c.get("api_key_scope"), requested)) return mintScopeDeniedResponse(c);
+		if (is_project_scope_denied(project_scope_of(c), null)) return projectScopeDeniedResponse(c);
+		return next();
+	};
 
 /**
  * Route middleware for `require_key_scope(allowed, opts?)` — a 403

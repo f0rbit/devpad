@@ -6,6 +6,7 @@ import type { AppContext, AuthChannel } from "../bindings.js";
 import {
 	filter_to_scope,
 	is_project_scope_denied,
+	mint_scope_denial,
 	project_scope_of,
 	type ProjectScope,
 } from "../middleware/scope-guard.js";
@@ -113,6 +114,29 @@ describe("is_project_scope_denied (task 3.4b-1)", () => {
 		expect(is_project_scope_denied(scope, "proj-a")).toBe(false);
 		expect(is_project_scope_denied(scope, "proj-b")).toBe(false);
 		expect(is_project_scope_denied(scope, "proj-c")).toBe(true);
+	});
+});
+
+describe("mint_scope_denial", () => {
+	const scopes = ["devpad", "blog", "media", "pulse", "all"] as const;
+	const allowed = (channel: AuthChannel, caller: string | null) =>
+		scopes.filter((requested) => mint_scope_denial(channel, caller, requested) === null);
+
+	test("a signed-in person may create any type", () => {
+		expect(allowed(USER, null)).toEqual([...scopes]);
+	});
+
+	test("an all key may create any type", () => {
+		expect(allowed(API, "all")).toEqual([...scopes]);
+	});
+
+	test("any other key may create only its own type", () => {
+		for (const scope of ["devpad", "blog", "media", "pulse"] as const) expect(allowed(API, scope)).toEqual([scope]);
+	});
+
+	test("a key with no scope, and the check principal, may create nothing", () => {
+		expect(allowed(API, null)).toEqual([]);
+		expect(allowed(CHECK, null)).toEqual([]);
 	});
 });
 
